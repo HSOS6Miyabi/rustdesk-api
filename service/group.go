@@ -60,6 +60,7 @@ func (us *GroupService) Delete(u *model.Group) error {
 				if err:=tx.Where("id IN ?",scoped).Delete(&model.AdminRole{}).Error;err!=nil{return err}
 			}
 		}
+		if err := removeGroupReferences(tx, []uint{u.Id}); err != nil { return err }
 		return tx.Delete(u).Error
 	})
 }

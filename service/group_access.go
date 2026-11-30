@@ -167,6 +167,11 @@ func removeMemberships(tx *gorm.DB, groupId uint, ids []uint) error {
 	if len(ids) == 0 {
 		return nil
 	}
+	if groupId == 1 {
+		var count int64
+		if err := tx.Model(&model.User{}).Where("id IN ? AND group_id = ?", ids, groupId).Count(&count).Error; err != nil { return err }
+		if count > 0 { return errors.New("移除默认分组成员前，请先更改该用户的主要分组") }
+	}
 	if err := tx.Where("group_id = ? AND user_id IN ?", groupId, ids).
 		Delete(&model.GroupMembership{}).Error; err != nil {
 		return err
@@ -259,23 +264,22 @@ func (gs *GroupService) ValidateAutoGroupIDs(value string) ([]uint, error) {
 
 // AutoJoinOAuthGroups runs after a successful, verified OAuth/OIDC login.
 func (gs *GroupService) AutoJoinOAuthGroups(userId uint, provider string) error {
-	oauth := AllService.OauthService.InfoByOp(provider)
-	if oauth == nil || oauth.Id == 0 || strings.TrimSpace(oauth.AutoGroupIds) == "" {
-		return nil
-	}
-	ids, err := gs.ValidateAutoGroupIDs(oauth.AutoGroupIds)
-	if err != nil {
-		return err
-	}
+	if userId == 0 { return errors.New("user ID is required") }
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := confirmUsers(tx, []uint{userId}); err != nil {
-			return err
-		}
-		for _, id := range ids {
+		var oauth model.Oauth
+		err := tx.Select("id", "auto_group_ids").Where("op = ?", provider).First(&oauth).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) { return nil }
+		if err != nil { return err }
+		ids, err := ParseGroupIDs(oauth.AutoGroupIds)
+		if err != nil || len(ids) == 0 { return err }
+		var groups []uint
+		if err := tx.Model(&model.Group{}).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ids).Order("id").Pluck("id", &groups).Error; err != nil { return err }
+		var user model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "group_id").First(&user, userId).Error; err != nil { return err }
+		for _, id := range groups {
+			if id == user.GroupId { continue }
 			row := &model.GroupMembership{GroupId: id, UserId: userId}
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error; err != nil {
-				return err
-			}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error; err != nil { return err }
 		}
 		return nil
 	})

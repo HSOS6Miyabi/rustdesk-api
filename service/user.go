@@ -264,8 +264,7 @@ func (us *UserService) Delete(u *model.User) error {
 				if err := tx.Where("group_id IN ?",ownedGroups).Delete(row).Error; err != nil { return err }
 			}
 			if err := tx.Where("id IN ?",ownedGroups).Delete(&model.Group{}).Error; err != nil { return err }
-			if err := tx.Where("type = ? AND to_id IN ?",model.ShareAddressBookRuleTypeGroup,ownedGroups).
-				Delete(&model.AddressBookCollectionRule{}).Error; err != nil { return err }
+			if err := removeGroupReferences(tx, ownedGroups); err != nil { return err }
 		}
 		if len(ownedCollections) > 0 {
 			if err := tx.Where("collection_id IN ?",ownedCollections).

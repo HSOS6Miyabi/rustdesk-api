@@ -26,7 +26,7 @@ func TestScopedAdministratorsCanModifyOnlyAssignedAccountsAndDevices(t *testing.
 	conn.SetMaxOpenConns(1)
 	if err := db.AutoMigrate(
 		&model.User{}, &model.Peer{}, &model.Group{},
-		&model.GroupMembership{}, &model.AdminRole{}, &model.AdminRoleAssignment{},
+		&model.GroupMembership{}, &model.GroupAnchor{}, &model.AdminRole{}, &model.AdminRoleAssignment{},
 		&model.DeviceDeployment{}, &model.UserToken{},
 	); err != nil { t.Fatal(err) }
 	oldDB, oldService := service.DB, service.AllService
