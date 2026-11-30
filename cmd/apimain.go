@@ -475,7 +475,7 @@ func DatabaseAutoUpdate() error {
 			if err := db.Exec("update oauths set issuer = 'https://accounts.google.com' where op = 'google' and issuer is null").Error; err != nil { return err }
 		}
 	}
-	return nil
+	return service.CleanGroupAnchors(db)
 }
 func Migrate(version uint) error {
 	global.Logger.Info("Migrating....", version)

@@ -64,7 +64,7 @@ func sharedOwnerSources(user *model.User) (map[uint][]SharedDeviceSource, error)
 	}
 	if len(anchorIds) > 0 {
 		var anchors []model.GroupAnchor
-		if err := DB.Where("group_id IN ?", anchorIds).Find(&anchors).Error; err != nil { return nil, err }
+		if err := validGroupAnchors(DB).Where("group_id IN ?", anchorIds).Find(&anchors).Error; err != nil { return nil, err }
 		for _, row := range anchors { addGroup(row.UserId, row.GroupId) }
 	}
 	var contacts []model.Contact

@@ -86,7 +86,7 @@ func (gs *GroupService) VisibleUserIds(user *model.User) ([]uint, error) {
 	}
 	if len(anchorIds) > 0 {
 		var anchors []uint
-		if err := DB.Model(&model.GroupAnchor{}).Where("group_id IN ?", anchorIds).
+		if err := validGroupAnchors(DB).Where("group_id IN ?", anchorIds).
 			Pluck("user_id", &anchors).Error; err != nil { return nil, err }
 		visible = append(visible, anchors...)
 	}
@@ -119,7 +119,7 @@ func (gs *GroupService) AnchorIds(groupId uint) ([]uint, error) {
 		return nil, errors.New("group is not an anchor group")
 	}
 	var ids []uint
-	err := DB.Model(&model.GroupAnchor{}).Where("group_id = ?", groupId).Pluck("user_id", &ids).Error
+	err := validGroupAnchors(DB).Where("group_id = ?", groupId).Pluck("user_id", &ids).Error
 	return ids, err
 }
 
@@ -138,14 +138,18 @@ func confirmUsers(tx *gorm.DB, ids []uint) error {
 }
 
 func (gs *GroupService) ReplaceAnchors(groupId uint, ids []uint) error {
-	group := gs.InfoById(groupId)
-	if group.Id == 0 || group.Type != model.GroupTypeAnchor {
-		return errors.New("group is not an anchor group")
-	}
 	ids = distinctUserIDs(ids)
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := confirmUsers(tx, ids); err != nil {
-			return err
+		group, err := lockMembershipGroup(tx, groupId)
+		if err != nil { return err }
+		if group.Type != model.GroupTypeAnchor { return errors.New("group is not an anchor group") }
+		if len(ids) > 0 {
+			var members []uint
+			secondary := tx.Model(&model.GroupMembership{}).Select("user_id").Where("group_id = ?", groupId)
+			if err := tx.Model(&model.User{}).Clauses(clause.Locking{Strength:"UPDATE"}).
+				Where("id IN ? AND (group_id = ? OR id IN (?))", ids, groupId, secondary).
+				Order("id").Pluck("id", &members).Error; err != nil { return err }
+			if len(members) != len(ids) { return errors.New("请先将所选用户加入本组，再设置公共成员") }
 		}
 		if err := tx.Where("group_id = ?", groupId).Delete(&model.GroupAnchor{}).Error; err != nil {
 			return err
@@ -167,6 +171,9 @@ func removeMemberships(tx *gorm.DB, groupId uint, ids []uint) error {
 		Delete(&model.GroupMembership{}).Error; err != nil {
 		return err
 	}
+	if err := tx.Where("group_id = ? AND user_id IN ?", groupId, ids).Delete(&model.GroupAnchor{}).Error; err != nil {
+		return err
+	}
 	// Every account retains its primary group. When a primary membership is
 	// removed, assign the existing default group.
 	if groupId == 1 {
@@ -177,14 +184,12 @@ func removeMemberships(tx *gorm.DB, groupId uint, ids []uint) error {
 }
 
 func (gs *GroupService) ChangeMembers(groupId uint, ids []uint, action string) error {
-	if gs.InfoById(groupId).Id == 0 {
-		return errors.New("group does not exist")
-	}
 	if action != "add" && action != "remove" && action != "replace" {
 		return errors.New("invalid member operation")
 	}
 	ids = distinctUserIDs(ids)
 	return DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockMembershipGroup(tx, groupId); err != nil { return err }
 		if err := confirmUsers(tx, ids); err != nil {
 			return err
 		}
@@ -210,7 +215,11 @@ func (gs *GroupService) ChangeMembers(groupId uint, ids []uint, action string) e
 		} else if action == "remove" {
 			return removeMemberships(tx, groupId, ids)
 		}
-		for _, id := range ids {
+		if len(ids) == 0 { return nil }
+		var additional []uint
+		if err := tx.Model(&model.User{}).Where("id IN ? AND group_id <> ?", ids, groupId).
+			Pluck("id", &additional).Error; err != nil { return err }
+		for _, id := range additional {
 			row := &model.GroupMembership{GroupId: groupId, UserId: id}
 			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error; err != nil {
 				return err

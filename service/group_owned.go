@@ -48,14 +48,10 @@ func (gs *GroupService) CreateOwnedGroup(ownerId uint, name string, kind int) (*
 		return nil, errors.New("owner account is unavailable")
 	}
 	group := &model.Group{Name: strings.TrimSpace(name), Type: kind, OwnerUserId: ownerId}
-	if err := gs.Create(group); err != nil {
-		return nil, err
-	}
-	// The creator belongs to the new group without losing their original primary group.
-	if err := gs.ChangeMembers(group.Id, []uint{ownerId}, "add"); err != nil {
-		_ = gs.Delete(group)
-		return nil, err
-	}
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(group).Error; err != nil { return err }
+		return tx.Create(&model.GroupMembership{GroupId:group.Id, UserId:ownerId}).Error
+	}); err != nil { return nil, err }
 	return group, nil
 }
 
@@ -63,13 +59,16 @@ func (gs *GroupService) UpdateOwnedGroup(ownerId, groupId uint, name string, kin
 	if !validGroupName(name) || !validGroupType(kind) {
 		return errors.New("invalid group configuration")
 	}
-	_, err := gs.OwnedGroup(ownerId, groupId)
-	if err != nil { return err }
-	result := DB.Model(&model.Group{}).Where("id = ? AND owner_user_id = ?", groupId, ownerId).
-		Updates(map[string]interface{}{"name": strings.TrimSpace(name), "type": kind})
-	if result.Error != nil { return result.Error }
-	if result.RowsAffected == 0 { return ErrGroupOwnership }
-	return nil
+	if ownerId == 0 || groupId == 0 { return ErrGroupOwnership }
+	return DB.Transaction(func(tx *gorm.DB) error {
+		group, err := lockMembershipGroup(tx, groupId)
+		if errors.Is(err, gorm.ErrRecordNotFound) { return ErrGroupOwnership }
+		if err != nil { return err }
+		if group.OwnerUserId != ownerId { return ErrGroupOwnership }
+		if err := tx.Model(group).Updates(map[string]interface{}{"name":strings.TrimSpace(name), "type":kind}).Error; err != nil { return err }
+		if kind != model.GroupTypeAnchor { return tx.Where("group_id = ?", groupId).Delete(&model.GroupAnchor{}).Error }
+		return nil
+	})
 }
 
 func (gs *GroupService) DeleteOwnedGroup(ownerId, groupId uint) error {

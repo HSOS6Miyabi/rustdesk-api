@@ -2733,7 +2733,7 @@
       const anchor=m.kind==="anchors";
       const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username)+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username)+' · ID '+esc(u.id)+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(u.id)?"checked":"")+'></div>').join("");
       const personalHint="";
-      const details='<p class="subtitle">'+(anchor?"只有选中的公共成员及其设备会显示给该组的成员，包括管理员。":"当前成员已经勾选。取消勾选可以移除成员，添加新用户后保存即可一次修改多人。")+'</p>'+personalHint+'<div class="field" style="margin-top:20px"><label for="user-filter">筛选已显示的用户</label><input id="user-filter" placeholder="输入用户名或编号"></div><form id="member-form"><div class="field" style="margin-top:16px"><label>搜索并添加用户</label>'+multiPicker("manual_ids")+'</div><div id="member-choices" style="margin-top:12px">'+rows+'</div></form>';
+      const details='<p class="subtitle">'+(anchor?"从本组成员中选择公共成员。组内其他成员可以看到这些账户及其设备。":"当前成员已经勾选。取消勾选可以移除成员，添加新用户后保存即可一次修改多人。")+'</p>'+personalHint+'<div class="field" style="margin-top:20px"><label for="user-filter">筛选已显示的用户</label><input id="user-filter" placeholder="输入用户名或编号"></div><form id="member-form">'+(anchor?"":'<div class="field" style="margin-top:16px"><label>搜索并添加用户</label>'+multiPicker("manual_ids")+'</div>')+'<div id="member-choices" style="margin-top:12px">'+rows+'</div></form>';
       const footer='<button class="btn" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="member-replace">'+(anchor?"保存公共成员":"保存群组成员")+'</button>';
       return modal(anchor?"设置公共成员":"批量管理成员",m.group.name,details,footer);
     }
@@ -2811,9 +2811,9 @@
     try{
       const rootPath=personal?"/my/group":"/group";
       const selected=await request(rootPath+"/"+(anchor?"anchors":"members")+"?group_id="+encodeURIComponent(id));
-      const rows=personal?(selected.users||[]):((await request("/user/list?page=1&page_size=500")).list||[]);
+      const rows=anchor?((await request(rootPath+"/members?group_id="+encodeURIComponent(id))).users||[]):personal?(selected.users||[]):((await request("/user/list?page=1&page_size=500")).list||[]);
       const displayed=new Set(rows.map(x=>Number(x.id)));
-      for(const member of selected.users||[]){
+      for(const member of anchor?[]:(selected.users||[])){
         if(!displayed.has(Number(member.id))){rows.push(member);displayed.add(Number(member.id));}
       }
       state.modal={kind:anchor?"anchors":"members",group,personal,selected:new Set((selected.user_ids||[]).map(Number)),users:rows};
@@ -2829,10 +2829,10 @@
   async function submitMembers(action){
     const m=state.modal,form=document.getElementById("member-form");if(!m||!form)return;
     let ids;try{
-      ids=[...new Set([...Array.from(form.querySelectorAll('input[name="selected"]:checked')).map(x=>Number(x.value)),...parseIds(form.elements.manual_ids.value)])];
+      ids=[...new Set([...Array.from(form.querySelectorAll('input[name="selected"]:checked')).map(x=>Number(x.value)),...(m.kind==="anchors"?[]:parseIds(form.elements.manual_ids.value))])];
     }catch(e){toast(e.message,true);return;}
     if(action==="remove"&&!window.confirm("确定从群组移除这 "+ids.length+" 名选中成员吗？"))return;
-    if(action==="replace"&&!window.confirm("确定将这个群组的成员设为选中的 "+ids.length+" 人吗？"))return;
+    if(action==="replace"&&!window.confirm("确定将"+(m.kind==="anchors"?"公共成员":"群组成员")+"设为选中的 "+ids.length+" 人吗？"))return;
     try{
       const base=m.personal?"/my/group":"/group";
       const url=m.kind==="anchors"?base+"/anchors":base+"/members/batch";

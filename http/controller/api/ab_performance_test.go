@@ -49,6 +49,7 @@ func TestAnchorScopeUsesOneBatchQueryForManyGroups(t *testing.T){
 	anchor:=&model.Group{Name:"Anchor",Type:model.GroupTypeAnchor}
 	if err:=db.Create(anchor).Error;err!=nil{t.Fatal(err)}
 	if err:=db.Create(&model.GroupMembership{UserId:viewer.Id,GroupId:anchor.Id}).Error;err!=nil{t.Fatal(err)}
+	if err:=db.Create(&model.GroupMembership{UserId:owner.Id,GroupId:anchor.Id}).Error;err!=nil{t.Fatal(err)}
 	if err:=db.Create(&model.GroupAnchor{UserId:owner.Id,GroupId:anchor.Id}).Error;err!=nil{t.Fatal(err)}
 	scope,hasAnchor,err=anchorDirectoryScope(viewer)
 	if err!=nil||!hasAnchor||!scope[owner.Id]{

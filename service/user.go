@@ -355,7 +355,11 @@ func (us *UserService) Update(u *model.User) error {
 			return errors.New("The last admin user cannot be disabled or demoted")
 		}
 	}
-	return DB.Model(u).Updates(u).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(u).Updates(u).Error; err != nil { return err }
+		if u.GroupId == 0 { return nil }
+		return tx.Where("user_id = ? AND NOT ("+anchorMemberExists+")", u.Id).Delete(&model.GroupAnchor{}).Error
+	})
 }
 
 // FlushToken 清空token

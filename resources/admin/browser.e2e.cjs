@@ -361,7 +361,7 @@ function serve(req, res) {
       });
     }
     if(route==="/my/group/members")return answer(res, {
-      user_ids:[3],users:[{id:3,username:"owner",nickname:"Owner"}]
+      user_ids:[3,11],users:[{id:3,username:"owner",nickname:"Owner"},{id:11,username:"alice",nickname:"Alice"}]
     });
     if(route==="/my/group/anchors")return answer(res, {
       user_ids:[11],users:[{id:11,username:"alice",nickname:"Alice"}]
@@ -509,6 +509,27 @@ test("desktop: ordinary users see owned groups and audit records, not global adm
     await page.waitForFunction(()=>!document.querySelector(".content .loading-table"));
     assert.match(await page.locator(".content").innerText(),/654321/);
     assert.match(await page.locator(".content").innerText(),/alice/);
+  }finally{await context.close();}
+});
+
+test("public members are selected from the owned group",async()=>{
+  const {context,page}=await pageForViewport(1440,900,false);
+  try{
+    await page.locator('nav button[data-view="mygroups"]').click();
+    await page.locator('button[data-action="anchors"]').first().click();
+    const form=page.locator("#member-form");
+    await form.waitFor();
+    assert.equal(await form.locator('[name="manual_ids"]').count(),0);
+    const owner=form.locator('[name="selected"][value="3"]');
+    const alice=form.locator('[name="selected"][value="11"]');
+    assert.equal(await owner.isChecked(),false);
+    assert.equal(await alice.isChecked(),true);
+    await alice.uncheck();
+    await owner.check();
+    page.once("dialog",dialog=>dialog.accept());
+    const posted=page.waitForRequest(req=>req.method()==="POST"&&new URL(req.url()).pathname.endsWith("/my/group/anchors"));
+    await page.locator('button[data-action="member-replace"]').click();
+    assert.deepEqual((await posted).postDataJSON().user_ids,[3]);
   }finally{await context.close();}
 });
 

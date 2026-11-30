@@ -15,6 +15,7 @@ func EnrichGroupDirectory(groups []*model.Group) error {
 	ids := make([]uint, 0, len(groups))
 	byID := make(map[uint]*model.Group, len(groups))
 	for _, group := range groups {
+		group.MemberCount, group.DeviceCount, group.AnchorCount = 0, 0, 0
 		ids = append(ids, group.Id)
 		byID[group.Id] = group
 	}
@@ -47,7 +48,7 @@ func EnrichGroupDirectory(groups []*model.Group) error {
 		GroupID     uint  `gorm:"column:group_id"`
 		AnchorCount int64 `gorm:"column:anchor_count"`
 	}
-	if err := DB.Model(&model.GroupAnchor{}).Select("group_id, COUNT(*) AS anchor_count").
+	if err := validGroupAnchors(DB).Select("group_id, COUNT(*) AS anchor_count").
 		Where("group_id IN ?", ids).Group("group_id").Scan(&anchors).Error; err != nil {
 		return err
 	}

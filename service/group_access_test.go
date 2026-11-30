@@ -50,7 +50,7 @@ func seedGroups(t *testing.T) map[string]*model.User {
 		"admin": {Username: "admin", GroupId: 3, IsAdmin: &admin, Status: 1},
 		"member": {Username: "member", GroupId: 3, IsAdmin: &ordinary, Status: 1},
 		"other": {Username: "other", GroupId: 3, IsAdmin: &ordinary, Status: 1},
-		"anchor": {Username: "public", GroupId: 1, IsAdmin: &ordinary, Status: 1},
+		"anchor": {Username: "public", GroupId: 3, IsAdmin: &ordinary, Status: 1},
 		"contact": {Username: "contact", GroupId: 1, IsAdmin: &ordinary, Status: 1},
 	}
 	for _, user := range users {

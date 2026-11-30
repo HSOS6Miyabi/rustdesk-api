@@ -11,7 +11,7 @@ import (
 
 type groupMembersRequest struct {
 	GroupId uint `json:"group_id" binding:"required"`
-	UserIds []uint `json:"user_ids"`
+	UserIds []uint `json:"user_ids" binding:"required,dive,gt=0"`
 	Action string `json:"action"`
 }
 

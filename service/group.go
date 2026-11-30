@@ -39,6 +39,7 @@ func (us *GroupService) Create(u *model.Group) error {
 func (us *GroupService) Delete(u *model.Group) error {
 	if u == nil || u.Id <= 1 { return errors.New("cannot delete the default group") }
 	return DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockMembershipGroup(tx, u.Id); err != nil { return err }
 		if err := tx.Model(&model.User{}).Where("group_id = ?", u.Id).
 			Update("group_id", uint(1)).Error; err != nil { return err }
 		if err := tx.Where("group_id = ?", u.Id).
@@ -65,7 +66,14 @@ func (us *GroupService) Delete(u *model.Group) error {
 
 // Update 更新
 func (us *GroupService) Update(u *model.Group) error {
-	return DB.Model(u).Updates(u).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockMembershipGroup(tx, u.Id); err != nil { return err }
+		if err := tx.Model(u).Updates(u).Error; err != nil { return err }
+		if u.Type != 0 && u.Type != model.GroupTypeAnchor {
+			return tx.Where("group_id = ?", u.Id).Delete(&model.GroupAnchor{}).Error
+		}
+		return nil
+	})
 }
 
 // DeviceGroupInfoById 根据用户id取用户信息

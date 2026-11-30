@@ -32,9 +32,10 @@ func TestOwnedGroupPermissionsAndMembership(t *testing.T) {
 	members, err := groups.OwnedGroupMembers(owner.Id, created.Id)
 	if err != nil || !includeID(members, other.Id) { t.Fatalf("member addition: %v %v", members, err) }
 
-	if err := groups.ChangeOwnedAnchors(owner.Id, created.Id, []uint{administrator.Id}); err != nil { t.Fatal(err) }
+	if err := groups.ChangeOwnedAnchors(owner.Id, created.Id, []uint{administrator.Id}); err == nil { t.Fatal("owner published a nonmember administrator") }
+	if err := groups.ChangeOwnedAnchors(owner.Id, created.Id, []uint{other.Id}); err != nil { t.Fatal(err) }
 	anchors, err := groups.OwnedGroupAnchors(owner.Id, created.Id)
-	if err != nil || !includeID(anchors, administrator.Id) { t.Fatalf("anchor addition: %v %v", anchors, err) }
+	if err != nil || !includeID(anchors, other.Id) { t.Fatalf("anchor addition: %v %v", anchors, err) }
 
 	if err := groups.ChangeOwnedMembers(owner.Id, created.Id, []uint{}, "replace"); err != nil { t.Fatal(err) }
 	members, err = groups.OwnedGroupMembers(owner.Id, created.Id)

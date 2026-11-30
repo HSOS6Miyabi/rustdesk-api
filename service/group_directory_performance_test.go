@@ -47,6 +47,7 @@ func TestDirectoryQueriesStayBoundedWithManyGroups(t *testing.T) {
 	anchor := &model.Group{Name:"Private public anchors",Type:model.GroupTypeAnchor}
 	if err := DB.Create(anchor).Error; err != nil { t.Fatal(err) }
 	if err := DB.Create(&model.GroupMembership{GroupId:anchor.Id,UserId:viewer.Id}).Error; err != nil { t.Fatal(err) }
+	if err := DB.Create(&model.GroupMembership{GroupId:anchor.Id,UserId:publicAnchor.Id}).Error; err != nil { t.Fatal(err) }
 	if err := DB.Create(&model.GroupAnchor{GroupId:anchor.Id,UserId:publicAnchor.Id}).Error; err != nil { t.Fatal(err) }
 
 	visible, err = AllService.GroupService.VisibleUserIds(viewer)
