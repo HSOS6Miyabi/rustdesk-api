@@ -526,6 +526,9 @@ test("public members are selected from the owned group",async()=>{
     assert.equal(await alice.isChecked(),true);
     await alice.uncheck();
     await owner.check();
+    await page.locator('[data-action="theme"]').first().dispatchEvent("click");
+    assert.equal(await alice.isChecked(),false);
+    assert.equal(await owner.isChecked(),true);
     page.once("dialog",dialog=>dialog.accept());
     const posted=page.waitForRequest(req=>req.method()==="POST"&&new URL(req.url()).pathname.endsWith("/my/group/anchors"));
     await page.locator('button[data-action="member-replace"]').click();

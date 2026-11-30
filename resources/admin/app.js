@@ -2731,7 +2731,7 @@
     }
     if(m.kind==="members"||m.kind==="anchors"){
       const anchor=m.kind==="anchors";
-      const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username)+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username)+' · ID '+esc(u.id)+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(u.id)?"checked":"")+'></div>').join("");
+      const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username)+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username)+' · ID '+esc(u.id)+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+'></div>').join("");
       const personalHint="";
       const details='<p class="subtitle">'+(anchor?"从本组成员中选择公共成员。组内其他成员可以看到这些账户及其设备。":"当前成员已经勾选。取消勾选可以移除成员，添加新用户后保存即可一次修改多人。")+'</p>'+personalHint+'<div class="field" style="margin-top:20px"><label for="user-filter">筛选已显示的用户</label><input id="user-filter" placeholder="输入用户名或编号"></div><form id="member-form">'+(anchor?"":'<div class="field" style="margin-top:16px"><label>搜索并添加用户</label>'+multiPicker("manual_ids")+'</div>')+'<div id="member-choices" style="margin-top:12px">'+rows+'</div></form>';
       const footer='<button class="btn" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="member-replace">'+(anchor?"保存公共成员":"保存群组成员")+'</button>';
@@ -3969,6 +3969,12 @@
   });
   document.addEventListener("change",async event=>{
     const el=event.target;
+    if(el.matches('#member-choices input[name="selected"]') && ["members","anchors"].includes(state.modal?.kind)){
+      const id=Number(el.value);
+      if(el.checked)state.modal.selected.add(id);
+      else state.modal.selected.delete(id);
+      return;
+    }
     if(deviceGroupManager?.handleChange(el))return;
     if(["type","source_type","target_type","scope_type"].includes(el.name)&&el.closest("#edit-form")){
       const form=el.closest("#edit-form");
