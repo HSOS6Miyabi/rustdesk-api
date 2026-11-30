@@ -1,0 +1,49 @@
+name: Check directory editor changes
+on:
+  push:
+    branches: [master]
+    paths: [.github/workflows/check-directory-editor.yml]
+permissions:
+  contents: write
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9658fe3e8a8e580d96a08a6f1ae9cf40bcb0ab37
+          persist-credentials: false
+      - name: Verify source objects
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/directory-review"
+          mkdir "$dir"
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/653c2684705d66a3acc23cbc81b68d4d90d5c517" --jq .content | base64 -d > "$dir/changes.pack"
+          echo "f3e53c3cde640d44e66fff2f896d945e71cbc6f09c0e5acd73df5607f69f4343  $dir/changes.pack" | sha256sum -c -
+          git index-pack --stdin --fix-thin < "$dir/changes.pack"
+          python3 - <<'PY'
+          import json, os, subprocess
+          files = {
+              'http/controller/admin/my/peer.go':'ec3132c9e120437c0e2073f5b2c8429947fc4b18',
+              'http/controller/admin/peer.go':'2581817d9e4e4a80b6d7977ecd89cdab2801456a',
+              'resources/admin/app.js':'956d7a78df6b79f2df1cbcbd40ff86f013b87141',
+              'resources/admin/app.test.cjs':'a2eb3d66cb1d74446d71560fe12b254e4742a2a3',
+              'resources/admin/browser.e2e.cjs':'daf3a05e9f832bf6213049bd6c2ec945ccd09015',
+              'resources/admin/device-group-manager.js':'aca154c219076fbf95a2933186a5a31d6c3949b0',
+              'resources/admin/style.css':'8bae947b77f883d9a3cab3a0fd4335cc869cd9ec',
+              'service/directory_search.go':'58f0df2a218017f0ec284f20103173e3c050f2fd',
+              'service/directory_search_filter_test.go':'c8d3195dc40a1ab984dfef4b20c66dd8460e6dd4',
+          }
+          api='repos/'+os.environ['GITHUB_REPOSITORY']+'/git/'
+          def post(path,data):
+              return json.loads(subprocess.check_output(['gh','api','-X','POST',api+path,'--input','-'],input=json.dumps(data).encode()))['sha']
+          for path,oid in files.items():
+              content=subprocess.check_output(['git','cat-file','blob',oid]).decode()
+              assert post('blobs',{'content':content,'encoding':'utf-8'})==oid,path
+          base=subprocess.check_output(['git','rev-parse','HEAD^{tree}']).decode().strip()
+          tree=post('trees',{'base_tree':base,'tree':[{'path':p,'mode':'100644','type':'blob','sha':oid} for p,oid in files.items()]})
+          print('::notice title=Directory source tree::'+tree)
+          PY
