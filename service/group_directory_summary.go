@@ -24,17 +24,14 @@ func EnrichGroupDirectory(groups []*model.Group) error {
 		MemberCount int64 `gorm:"column:member_count"`
 		DeviceCount int64 `gorm:"column:device_count"`
 	}
-	err := DB.Raw(`
-        SELECT membership.group_id,
-               COUNT(DISTINCT membership.user_id) AS member_count,
-               COUNT(DISTINCT peers.row_id) AS device_count
-        FROM (
-            SELECT id AS user_id, group_id FROM users WHERE group_id IN ?
-            UNION
-            SELECT user_id, group_id FROM group_memberships WHERE group_id IN ?
-        ) AS membership
-        LEFT JOIN peers ON peers.user_id = membership.user_id
-        GROUP BY membership.group_id`, ids, ids).Scan(&members).Error
+	primary := DB.Model(&model.User{}).Select("id AS user_id, group_id").Where("group_id IN ?", ids)
+	additional := DB.Model(&model.GroupMembership{}).Select("user_id, group_id").Where("group_id IN ?", ids).
+		Where("user_id IN (?)", DB.Model(&model.User{}).Select("id"))
+	devices := DB.Model(&model.Peer{}).Select("user_id, row_id")
+	err := DB.Table("(? UNION ?) AS membership", primary, additional).
+		Select("membership.group_id, COUNT(DISTINCT membership.user_id) AS member_count, COUNT(DISTINCT devices.row_id) AS device_count").
+		Joins("LEFT JOIN (?) AS devices ON devices.user_id = membership.user_id", devices).
+		Group("membership.group_id").Scan(&members).Error
 	if err != nil {
 		return err
 	}
@@ -69,6 +66,7 @@ func EnrichDeviceGroupDirectory(groups []*model.DeviceGroup) error {
 	stringIDs := make([]string, 0, len(groups))
 	byID := make(map[uint]*model.DeviceGroup, len(groups))
 	for _, group := range groups {
+		group.DeviceCount, group.PolicyName, group.ControlRoleName = 0, "", ""
 		ids = append(ids, group.Id)
 		stringIDs = append(stringIDs, strconv.FormatUint(uint64(group.Id), 10))
 		byID[group.Id] = group
@@ -90,10 +88,11 @@ func EnrichDeviceGroupDirectory(groups []*model.DeviceGroup) error {
 		GroupID    uint   `gorm:"column:group_id"`
 		PolicyName string `gorm:"column:policy_name"`
 	}
-	if err := DB.Table("device_policy_group_assignments AS assignment").
+	assignments := DB.Model(&model.DevicePolicyGroupAssignment{}).Select("group_id, policy_id").Where("group_id IN ?", ids)
+	if err := DB.Table("(?) AS assignment", assignments).
 		Select("assignment.group_id, policy.name AS policy_name").
-		Joins("JOIN device_policies AS policy ON policy.id = assignment.policy_id").
-		Where("assignment.group_id IN ?", ids).Scan(&policies).Error; err != nil {
+		Joins("JOIN (?) AS policy ON policy.id = assignment.policy_id", DB.Model(&model.DevicePolicy{}).Select("id, name")).
+		Scan(&policies).Error; err != nil {
 		return err
 	}
 	for _, entry := range policies {
@@ -105,10 +104,10 @@ func EnrichDeviceGroupDirectory(groups []*model.DeviceGroup) error {
 		TargetID string `gorm:"column:target_id"`
 		RoleName string `gorm:"column:role_name"`
 	}
-	if err := DB.Table("control_role_assignments AS assignment").
+	roleAssignments := DB.Model(&model.ControlRoleAssignment{}).Select("target_id, role_id").Where("target_type = ? AND target_id IN ?", "device_group", stringIDs)
+	if err := DB.Table("(?) AS assignment", roleAssignments).
 		Select("assignment.target_id, role.name AS role_name").
-		Joins("JOIN control_roles AS role ON role.id = assignment.role_id").
-		Where("assignment.target_type = ? AND assignment.target_id IN ?", "device_group", stringIDs).
+		Joins("JOIN (?) AS role ON role.id = assignment.role_id", DB.Model(&model.ControlRole{}).Select("id, name")).
 		Scan(&roles).Error; err != nil {
 		return err
 	}
@@ -118,32 +117,6 @@ func EnrichDeviceGroupDirectory(groups []*model.DeviceGroup) error {
 			if group := byID[uint(groupID)]; group != nil {
 				group.ControlRoleName = entry.RoleName
 			}
-		}
-	}
-	return nil
-}
-
-func EnrichUserDeviceCounts(users []*model.User) error {
-	if len(users) == 0 {
-		return nil
-	}
-	ids := make([]uint, 0, len(users))
-	byID := make(map[uint]*model.User, len(users))
-	for _, user := range users {
-		ids = append(ids, user.Id)
-		byID[user.Id] = user
-	}
-	var counts []struct {
-		UserID      uint  `gorm:"column:user_id"`
-		DeviceCount int64 `gorm:"column:device_count"`
-	}
-	if err := DB.Model(&model.Peer{}).Select("user_id, COUNT(*) AS device_count").
-		Where("user_id IN ?", ids).Group("user_id").Scan(&counts).Error; err != nil {
-		return err
-	}
-	for _, entry := range counts {
-		if user := byID[entry.UserID]; user != nil {
-			user.DeviceCount = entry.DeviceCount
 		}
 	}
 	return nil
