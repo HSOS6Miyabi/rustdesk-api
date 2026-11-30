@@ -10,7 +10,7 @@ import (
 	"gorm.io/gorm"
 	"strconv"
 	"time"
-	"strings"
+	"errors"
 )
 
 type Peer struct {
@@ -118,7 +118,7 @@ func (ct *Peer) List(c *gin.Context) {
 			if query.Alias!=""{tx=tx.Where("alias LIKE ?","%"+query.Alias+"%")}
 			tx = service.DirectoryPeerTime(tx, query.TimeAgo, time.Now().Unix())
 			if query.Uuids!=""{
-				tx=tx.Where("uuid IN ?",strings.Split(query.Uuids,","))
+				tx = service.DirectoryPeerUUIDs(tx, query.Uuids)
 			}
 			if err:=tx.Count(&records.Total).Error;err!=nil{response.Error(c,err.Error());return}
 			if err:=tx.Scopes(service.Paginate(query.Page,query.PageSize), service.SortScope(query.SortBy,query.SortDir)).
@@ -137,7 +137,7 @@ func (ct *Peer) List(c *gin.Context) {
 			tx.Where("hostname like ?", "%"+query.Hostname+"%")
 		}
 		if query.Uuids != "" {
-			tx.Where("uuid in (?)", query.Uuids)
+			service.DirectoryPeerUUIDs(tx, query.Uuids)
 		}
 		if query.Username != "" {
 			tx.Where("username like ?", "%"+query.Username+"%")
@@ -219,21 +219,7 @@ func (ct *Peer) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := service.AllService.PeerService.InfoByRowId(f.RowId)
-	if hasScopedManagementRole(c) && (u.RowId == 0 || !scopedManagement(c, u.UserId)) {
-		response.Fail(c, 403, "当前账户无权删除此设备")
-		return
-	}
-	if u.RowId > 0 {
-		err := service.AllService.PeerService.Delete(u)
-		if err == nil {
-			response.Success(c, nil)
-			return
-		}
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
-		return
-	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	ct.deleteRows(c, []uint{id})
 }
 
 // BatchDelete 批量删除
@@ -257,28 +243,29 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	if hasScopedManagementRole(c) {
-		var peers []model.Peer
-		if err := service.DB.Where("row_id IN ?", f.RowIds).Find(&peers).Error; err != nil {
-			response.Fail(c, 101, err.Error())
+	ct.deleteRows(c, f.RowIds)
+}
+
+func (ct *Peer) deleteRows(c *gin.Context, ids []uint) {
+	scope := service.AdminRoleAccess{Global: true}
+	if value, exists := c.Get("adminRoleScope"); exists {
+		var ok bool
+		if scope, ok = value.(service.AdminRoleAccess); !ok {
+			response.Fail(c, 403, "当前账户无权删除这些设备")
 			return
-		}
-		unique := make(map[uint]struct{}, len(f.RowIds))
-		for _, id := range f.RowIds { unique[id] = struct{}{} }
-		if len(peers) != len(unique) {
-			response.Fail(c, 403, "部分设备不存在或不在允许的管理范围内")
-			return
-		}
-		for _, peer := range peers {
-			if !scopedManagement(c, peer.UserId) {
-				response.Fail(c, 403, "部分设备不在允许的管理范围内")
-				return
-			}
 		}
 	}
-	err := service.AllService.PeerService.BatchDelete(f.RowIds)
+	err := service.AllService.PeerService.DeleteInScope(ids, scope)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if scope.Global {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		} else {
+			response.Fail(c, 403, "部分设备不存在或不在允许的管理范围内")
+		}
+		return
+	}
 	if err != nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		response.Error(c, err.Error())
 		return
 	}
 	response.Success(c, nil)

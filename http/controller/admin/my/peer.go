@@ -1,6 +1,7 @@
 package my
 
 import (
+	"errors"
 	"github.com/gin-gonic/gin"
 	"github.com/lejianwen/rustdesk-api/v2/http/request/admin"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
@@ -49,7 +50,7 @@ func (ct *Peer) List(c *gin.Context) {
 			tx.Where("hostname like ?", "%"+query.Hostname+"%")
 		}
 		if query.Uuids != "" {
-			tx.Where("uuid in (?)", query.Uuids)
+			service.DirectoryPeerUUIDs(tx, query.Uuids)
 		}
 	},query.SortBy,query.SortDir)
 	response.Success(c, res)
@@ -92,14 +93,14 @@ func (ct *Peer) Delete(c *gin.Context) {
 		return
 	}
 	user := service.AllService.UserService.CurUser(c)
-	peer := service.AllService.PeerService.InfoByRowId(input.RowId)
-	if peer.RowId == 0 || peer.UserId != user.Id {
-		response.Fail(c,403,"您没有删除该设备的权限")
+	err := service.AllService.PeerService.DeleteInScope([]uint{input.RowId}, service.AdminRoleAccess{UserIDs: []uint{user.Id}})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Fail(c, 403, "您没有删除该设备的权限")
 		return
 	}
-	if err := service.AllService.PeerService.Delete(peer); err != nil {
-		response.Error(c,err.Error())
+	if err != nil {
+		response.Error(c, err.Error())
 		return
 	}
-	response.Success(c,nil)
+	response.Success(c, nil)
 }

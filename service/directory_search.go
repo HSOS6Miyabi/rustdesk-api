@@ -45,3 +45,20 @@ func DirectoryPeerTime(tx *gorm.DB, seconds int, now int64) *gorm.DB {
 	}
 	return tx
 }
+
+// DirectoryPeerUUIDs matches the comma-separated UUIDs supplied by the directory endpoints.
+func DirectoryPeerUUIDs(tx *gorm.DB, raw string) *gorm.DB {
+	if raw == "" {
+		return tx
+	}
+	var values []string
+	for _, part := range strings.Split(raw, ",") {
+		if value := strings.TrimSpace(part); value != "" {
+			values = append(values, value)
+		}
+	}
+	if len(values) == 0 {
+		return tx.Where("1 = 0")
+	}
+	return tx.Where("uuid IN ?", values)
+}

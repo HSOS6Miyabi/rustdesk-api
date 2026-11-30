@@ -368,12 +368,12 @@ func (us *UserService) FlushToken(u *model.User) error {
 
 // FlushTokenByUuid 清空token
 func (us *UserService) FlushTokenByUuid(uuid string) error {
-	return DB.Where("device_uuid = ?", uuid).Delete(&model.UserToken{}).Error
+	return revokeDeviceTokens(DB, []string{uuid})
 }
 
 // FlushTokenByUuids 清空token
 func (us *UserService) FlushTokenByUuids(uuids []string) error {
-	return DB.Where("device_uuid in (?)", uuids).Delete(&model.UserToken{}).Error
+	return revokeDeviceTokens(DB, uuids)
 }
 
 // UpdatePassword 更新密码
