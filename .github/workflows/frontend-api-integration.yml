@@ -2,9 +2,7 @@ name: Frontend-driven API integration audit
 
 on:
   push:
-    branches:
-      - master
-      - 'feature/**'
+    branches: [master, 'feature/**']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -47,12 +45,31 @@ jobs:
           node --check resources/admin/passkey.js
           node --check resources/web2/app.js
           node --test resources/admin/app.test.cjs resources/web2/app.test.cjs resources/web/js/tests/bridge.test.cjs resources/web/js/tests/flutter-native.test.cjs
-      - name: Run existing Go tests
-        run: go test ./... -count=1
+      - name: Run Go tests
+        shell: bash
+        run: go test ./... -count=1 2>&1 | tee "$RUNNER_TEMP/go-tests.log"
       - name: Verify browser endpoints with real HTTP requests
+        if: ${{ !cancelled() }}
+        shell: bash
         run: |
           go build -o /tmp/rustdesk-api-contract ./cmd/apimain.go
-          python3 scripts/test_frontend_api_contract.py /tmp/rustdesk-api-contract
+          python3 scripts/test_frontend_api_contract.py /tmp/rustdesk-api-contract 2>&1 | tee "$RUNNER_TEMP/http-contract.log"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: api-test-logs
+          path: |
+            ${{ runner.temp }}/go-tests.log
+            ${{ runner.temp }}/http-contract.log
+          retention-days: 3
+  chromium:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Verify public member selection in Chromium
         run: |
           npm --prefix resources/admin install --no-save --no-package-lock --no-audit --no-fund playwright@1.56.0
