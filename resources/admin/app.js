@@ -187,9 +187,9 @@
   const deviceReferenceFields=new Set(["device_id","peer_id","from_peer","to_peer"]);
   const loginSessionPages=new Set(["sessions","mysessions"]);
   const deviceNamePairs={from_peer:"from_device_name",peer_id:"to_device_name",device_id:"to_device_name",to_peer:"to_device_name"};
-  function storedTableWidths(){
+  function storedPreferences(key){
     try{
-      const saved=JSON.parse(localStorage.getItem("rustdesk.console.table-widths")||"{}");
+      const saved=JSON.parse(localStorage.getItem(key)||"{}");
       return saved&&typeof saved==="object"&&!Array.isArray(saved)?saved:{};
     }catch{return {};}
   }
@@ -393,6 +393,7 @@
     const kinds=[...new Set(fields.flatMap(key=>examples.map(row=>referenceKind(key,row))).filter(Boolean))];
     await Promise.all(kinds.filter(kind=>!state.referenceLoaded[kind]).map(async kind=>{
       const source=referenceSources[kind];if(!source)return;
+      if(kind==="user"&&!canPageAction("users","view"))return;
       const path=kind==="user_group"&&!state.isAdmin?"/my/group/list":
         kind==="collection"&&!state.isAdmin?"/my/address_book_collection/list":source.path;
       state.referenceLoaded[kind]=true;
@@ -514,9 +515,9 @@
     page:"overview",bookTab:"entries",pageNo:1,
     pageSize:[20,50,100].includes(Number(localStorage.getItem("rustdesk.console.page-size")))?
       Number(localStorage.getItem("rustdesk.console.page-size")):100,rows:[],total:0,loading:false,error:"",
-    sort:{},navScroll:0,navCollapsed:JSON.parse(localStorage.getItem("rustdesk.console.nav-collapsed")||"{}"),
+    sort:{},navScroll:0,navCollapsed:storedPreferences("rustdesk.console.nav-collapsed"),
     query:"",sourceType:"all",sourceId:"0",contacts:{outgoing:[],incoming:[]},
-    groups:[],referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedTableWidths(),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeysError:"",
+    groups:[],referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeysError:"",
     options:{ops:[],need_captcha:false},captcha:null,config:{},
     theme:localStorage.getItem("rustdesk.console.theme")==="dark"?"dark":"light"
   };
@@ -882,6 +883,7 @@
   async function load(){
     const n=++seq,k=state.page,p=pages[activeKey()];
     state.loading=true;state.error="";render();
+    const next={},token=state.token;
     try{
       if(k==="overview"){
         const reqs=[request(endpoint(state.isAdmin?"devices":"mydevices")+"/list?page=1&page_size=5")];
@@ -889,36 +891,39 @@
         reqs.push(state.isAdmin?request("/group/list?page=1&page_size=1"):request("/contact/list"));
         const out=await Promise.allSettled(reqs);
         const val=i=>out[i].status==="fulfilled"?out[i].value:{};
-        state.metrics={devices:val(0).total,users:val(1).total,groups:val(2).total,recent:val(0).list||[]};
+        const contacts=val(2);
+        const people=out[2].status==="fulfilled"&&!state.isAdmin?
+          new Set([...(contacts.incoming||[]),...(contacts.outgoing||[])].map(user=>user.user_id)).size:undefined;
+        next.metrics={devices:val(0).total,users:val(1).total,groups:state.isAdmin?val(2).total:people,recent:val(0).list||[]};
       }else if(k==="contacts"){
-        state.contacts=await request("/contact/list");
+        next.contacts=await request("/contact/list");
       }else if(k==="shared"){
         const q=new URLSearchParams({page:state.pageNo,page_size:state.pageSize,search:state.query,source_type:state.sourceType,source_id:state.sourceId});
         const order=state.sort[k];if(order?.key){q.set("sort_by",order.key);q.set("sort_dir",order.dir===-1?"desc":"asc");}
         const result=await request("/shared_devices/list?"+q.toString());
-        state.rows=result.list||[];state.total=result.total||0;
-        if(!state.groups.length){try{state.groups=(await request("/shared_devices/sources")).sources||[];}catch{state.groups=[];}}
+        next.rows=result.list||[];next.total=result.total||0;
+        if(!state.groups.length){try{next.groups=(await request("/shared_devices/sources")).sources||[];}catch{next.groups=[];}}
       }else if(k==="push"){
         const [destinations,catalog,history,keys]=await Promise.all([
           request("/push/channels"), request("/push/events"),
           request("/push/history?"+new URLSearchParams({page:state.pageNo,page_size:state.pageSize}).toString()),
           request("/push/stream-keys")
         ]);
-        state.pushStreamKeys=keys.list||[];
-        state.pushChannels=destinations.list||[];
-        state.pushEvents=catalog||[];
-        state.pushHistory=history.list||[];
-        state.pushTotal=history.total||0;state.total=state.pushTotal;
+        next.pushStreamKeys=keys.list||[];
+        next.pushChannels=destinations.list||[];
+        next.pushEvents=catalog||[];
+        next.pushHistory=history.list||[];
+        next.pushTotal=history.total||0;next.total=next.pushTotal;
       }else if(k==="profile"){
         const results=await Promise.all([request("/mfa/status"),request("/mfa/email/status")]);
-        state.mfa=results[0];
-        state.emailVerification=results[1];
+        next.mfa=results[0];
+        next.emailVerification=results[1];
         try{
           const passkeys=await request("/passkey/list");
-          state.passkeys=passkeys.list||[];state.passkeysError="";
-        }catch(err){state.passkeys=[];state.passkeysError=err.message;}
+          next.passkeys=passkeys.list||[];next.passkeysError="";
+        }catch(err){next.passkeys=[];next.passkeysError=err.message;}
       }else if(k==="mail"){
-        state.mail=await request("/mail/settings");
+        next.mail=await request("/mail/settings");
       }else if(k==="clientBuilder"){
         const [profiles,tasks,versions,serverConfig]=await Promise.all([
           request("/client_builder/profiles?"+new URLSearchParams({page:state.clientProfilePageNo,page_size:state.pageSize})),
@@ -926,43 +931,44 @@
           request("/client_builder/versions").catch(()=>({list:[]})),
           request("/config/server").catch(()=>({}))
         ]);
-        state.clientServerDefaults={
+        next.clientServerDefaults={
           host:String(serverConfig.id_server||"").trim(),
           public_key:String(serverConfig.key||"").trim(),
           api_server:String(serverConfig.api_server||window.location?.origin||"").trim(),
           relay_server:String(serverConfig.relay_server||"").trim()
         };
-        state.clientProfiles=profiles.list||[];state.clientProfilesTotal=profiles.total||0;
-        state.clientTasks=tasks.list||[];state.clientTasksTotal=tasks.total||0;
-        state.clientVersions=Array.isArray(versions.list)?versions.list:[];
+        next.clientProfiles=profiles.list||[];next.clientProfilesTotal=profiles.total||0;
+        next.clientTasks=tasks.list||[];next.clientTasksTotal=tasks.total||0;
+        next.clientVersions=Array.isArray(versions.list)?versions.list:[];
       }else if(k==="notifications"){
         const [config,history]=await Promise.all([
           request("/notification/settings"),
           request("/notification/list?"+new URLSearchParams({page:state.pageNo,page_size:state.pageSize,
             ...(state.sort[k]?.key?{sort_by:state.sort[k].key,sort_dir:state.sort[k].dir===-1?"desc":"asc"}:{})}).toString())
         ]);
-        state.notifications=config;
-        state.rows=history.list||[];state.total=history.total||0;
+        next.notifications=config;
+        next.rows=history.list||[];next.total=history.total||0;
       }else if(k==="retention"){
-        state.retention=await request("/audit/retention");
+        next.retention=await request("/audit/retention");
       }else if(k==="settings"){
         const [settings,overview,history,failed]=await Promise.all([
           request("/settings/effective"),request("/settings/overview"),
           request("/settings/history?limit=15"),request("/settings/outbox?category="+state.settingsFailedCategory)
         ]);
-        state.settings=settings;state.settingsOverview=overview;
-        state.settingsHistory=history.list||[];state.settingsFailed=failed.list||[];
+        next.settings=settings;next.settingsOverview=overview;
+        next.settingsHistory=history.list||[];next.settingsFailed=failed.list||[];
       }else if(k==="server"){
-        state.server=await request("/config/server");
+        next.server=await request("/config/server");
       }else if(p.endpoint){
         const q=new URLSearchParams({page:state.pageNo,page_size:state.pageSize});
         if(p.search&&state.query)q.set(p.search,state.query);
         const order=state.sort[k];if(order?.key){q.set("sort_by",order.key);q.set("sort_dir",order.dir===-1?"desc":"asc");}
         const result=await request(endpoint(activeKey())+"/list?"+q.toString());
-        state.rows=result.list||[];state.total=result.total||0;
+        next.rows=result.list||[];next.total=result.total||0;
       }
-    }catch(e){state.error=e.message;state.rows=[];state.total=0;}
-    if(n!==seq)return;
+    }catch(e){next.error=e.message;next.rows=[];next.total=0;}
+    if(n!==seq||token!==state.token)return;
+    Object.assign(state,next);
     if(p?.columns||p?.fields)await loadPageReferences(p);
     if(n!==seq)return;
     await loadGeoIPLocations();
@@ -977,7 +983,7 @@
     const quick=shortcuts.map(k=>'<button type="button" data-view="'+k+'" class="quick-card"><span class="quick-icon">'+icon(pages[k].icon,21)+'</span><strong class="quick-label">'+esc(pages[k].name)+'</strong><span class="quick-arrow">'+icon("arrow",17)+'</span></button>').join("");
     const recent=(m.recent||[]).map(x=>'<div class="status-row recent-device-row"><div class="recent-device-identity">'+entityLink("device",x.id,[x.alias,x.hostname].map(v=>String(v||"").trim()).find(v=>v&&v!==x.id)||"未设置设备名称",true,x.id)+'</div><span class="pill muted recent-device-time">'+date(x.last_online_time)+'</span></div>').join("")||'<div class="empty">暂无设备</div>';
     return pageHeading("控制台概览","一个统一的空间，用于管理远程设备与共享关系。")+
-      '<div class="metric-grid">'+metric("设备数量",state.loading?"…":m.devices,"monitor")+metric(state.isAdmin?"用户数量":"地址簿条目",state.loading?"…":m.users,"users")+metric(state.isAdmin?"用户分组":"联系人数量",state.loading?"…":m.groups===undefined?state.contacts.incoming.length:m.groups,"layers")+metric("当前账户",state.user.username,"shield")+'</div>'+
+      '<div class="metric-grid">'+metric("设备数量",state.loading?"…":m.devices,"monitor")+metric(state.isAdmin?"用户数量":"地址簿条目",state.loading?"…":m.users,"users")+metric(state.isAdmin?"用户分组":"联系人数量",state.loading?"…":m.groups,"layers")+metric("当前账户",state.user.username,"shield")+'</div>'+
       '<div class="two-cols"><section class="panel"><div class="panel-header"><div><h2 class="panel-title">快速访问</h2><p class="panel-sub">常用管理功能</p></div></div><div class="quick-grid">'+quick+'</div></section><section class="panel"><div class="panel-header"><div><h2 class="panel-title">最近出现的设备</h2><p class="panel-sub">按最后活动时间显示</p></div><button data-view="'+(state.isAdmin?"devices":"mydevices")+'" class="btn btn-sm">查看全部</button></div><div class="tips">'+recent+'</div></section></div>';
   }
   function rowIdentifier(row){return String(row.row_id===undefined?row.id:row.row_id);}
@@ -990,22 +996,27 @@
       if(row.revoked_at)return '<span class="pill muted">已撤销</span>';
       return '<button class="btn btn-sm btn-danger" data-action="invitation-revoke" data-id="'+esc(row.id)+'">撤销邀请</button>';
     }
+    if(state.page==="connections"&&!canPageAction("connections","edit"))return "";
     if(state.page==="connections")return '<button type="button" class="btn btn-sm" data-action="audit-note" data-id="'+esc(row.id)+'">编辑备注</button>';
     if(state.page==="notifications"){
       return row.status==="failed"&&canPageAction("notifications","edit")?
         '<button type="button" class="btn btn-sm" data-action="notification-retry" data-id="'+esc(row.id)+'">重新发送</button>':"";
     }
     if(state.page==="apiTokens"){
+      if(!row.revoked_at&&!canPageAction("apiTokens","delete"))return "";
       return row.revoked_at?'<span class="pill muted">已撤销</span>':
         '<button type="button" class="btn btn-sm btn-danger" data-action="revoke-api-token" data-id="'+esc(row.id)+'">撤销令牌</button>';
     }
+    if(state.page==="activeSessions"&&!canPageAction("activeSessions","edit"))return "";
     if(["activeSessions","myactiveSessions"].includes(state.page))return '<button type="button" class="btn btn-sm btn-danger" data-action="session-disconnect" data-id="'+esc(row.conn_id)+'" data-device="'+esc(row.device_id)+'">结束连接</button>';
     if(["sessions","mysessions"].includes(state.page))return '<button type="button" class="btn btn-sm btn-danger" data-action="session-revoke" data-id="'+esc(row.id)+'">结束登录</button>';
+    if(state.page==="deployed"&&!canPageAction("deployed","edit"))return "";
     if(state.page==="deployed")return '<button type="button" class="btn btn-sm" data-action="deployment-toggle" data-id="'+esc(row.id)+'">'+(row.status==="approved"?"撤销部署":"恢复部署")+"</button>";
     if(p.readonly)return "";
     const id=esc(rowIdentifier(row));
     let out=["mydevices","shared"].includes(state.page)?'<button type="button" class="btn btn-sm btn-primary" data-action="device-connect" data-device-id="'+esc(row.id)+'" data-device-name="'+esc(row.alias||row.hostname||"")+'">连接设备</button>':"";
     const editable=pages[state.page]?.admin?canPageAction(state.page,"edit"):true;
+    if(state.page==="shared")return out;
     if(editable)out+='<button class="btn btn-sm" data-action="edit" data-id="'+id+'">编辑</button>';
     if(state.page==="devices"&&(state.isAdmin||hasPrivilege("devices.transfer"))){
       out+='<button class="btn btn-sm" data-action="transfer-device" data-id="'+id+'">转移设备</button>';
@@ -1433,7 +1444,7 @@
     const trashBatchActions=state.page==="trash"?
       '<button type="button" class="btn" data-action="trash-batch-restore">批量恢复</button>'+
       '<button type="button" class="btn" data-action="trash-batch-purge">批量永久删除</button>':"";
-    const deploymentBatchActions=state.page==="deployed"?
+    const deploymentBatchActions=state.page==="deployed"&&canPageAction("deployed","edit")?
       '<button type="button" class="btn" data-action="deployment-batch-approve">批量批准部署</button>'+
       '<button type="button" class="btn" data-action="deployment-batch-revoke">批量撤销部署</button>':"";
     const sharingBatchActions=state.page==="myRules"?
@@ -2732,6 +2743,10 @@
     if(m.kind==="members"||m.kind==="anchors"){
       const anchor=m.kind==="anchors";
       const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username)+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username)+' · ID '+esc(u.id)+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+'></div>').join("");
+      if(m.readOnly){
+        const list=m.users.map(u=>'<div class="status-row"><span>'+entityLink("user",u.id,u.nickname||u.username)+'<small class="cell-sub">@'+esc(u.username)+' · ID '+esc(u.id)+'</small></span></div>').join("");
+        return modal(anchor?"公共成员":"群组成员",m.group.name,list||'<p class="empty">暂无成员</p>','<button class="btn" data-action="close-modal">关闭</button>');
+      }
       const personalHint="";
       const details='<p class="subtitle">'+(anchor?"从本组成员中选择公共成员。组内其他成员可以看到这些账户及其设备。":"当前成员已经勾选。取消勾选可以移除成员，添加新用户后保存即可一次修改多人。")+'</p>'+personalHint+'<div class="field" style="margin-top:20px"><label for="user-filter">筛选已显示的用户</label><input id="user-filter" placeholder="输入用户名或编号"></div><form id="member-form">'+(anchor?"":'<div class="field" style="margin-top:16px"><label>搜索并添加用户</label>'+multiPicker("manual_ids")+'</div>')+'<div id="member-choices" style="margin-top:12px">'+rows+'</div></form>';
       const footer='<button class="btn" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="member-replace">'+(anchor?"保存公共成员":"保存群组成员")+'</button>';
@@ -2811,12 +2826,13 @@
     try{
       const rootPath=personal?"/my/group":"/group";
       const selected=await request(rootPath+"/"+(anchor?"anchors":"members")+"?group_id="+encodeURIComponent(id));
-      const rows=anchor?((await request(rootPath+"/members?group_id="+encodeURIComponent(id))).users||[]):personal?(selected.users||[]):((await request("/user/list?page=1&page_size=500")).list||[]);
+      const readOnly=!personal&&!canPageAction("groups","edit");
+      const rows=readOnly?(selected.users||[]):anchor?((await request(rootPath+"/members?group_id="+encodeURIComponent(id))).users||[]):(personal||!canPageAction("users","view"))?(selected.users||[]):((await request("/user/list?page=1&page_size=500")).list||[]);
       const displayed=new Set(rows.map(x=>Number(x.id)));
       for(const member of anchor?[]:(selected.users||[])){
         if(!displayed.has(Number(member.id))){rows.push(member);displayed.add(Number(member.id));}
       }
-      state.modal={kind:anchor?"anchors":"members",group,personal,selected:new Set((selected.user_ids||[]).map(Number)),users:rows};
+      state.modal={kind:anchor?"anchors":"members",group,personal,readOnly,selected:new Set((selected.user_ids||[]).map(Number)),users:rows};
       render();
     }catch(e){toast(e.message,true);}
   }
@@ -2831,6 +2847,7 @@
     let ids;try{
       ids=[...new Set([...Array.from(form.querySelectorAll('input[name="selected"]:checked')).map(x=>Number(x.value)),...(m.kind==="anchors"?[]:parseIds(form.elements.manual_ids.value))])];
     }catch(e){toast(e.message,true);return;}
+    if(m.readOnly)return;
     if(action==="remove"&&!window.confirm("确定从群组移除这 "+ids.length+" 名选中成员吗？"))return;
     if(action==="replace"&&!window.confirm("确定将"+(m.kind==="anchors"?"公共成员":"群组成员")+"设为选中的 "+ids.length+" 人吗？"))return;
     try{
@@ -2966,7 +2983,7 @@
     if(tab)tab.opener=null;
     else toast("浏览器阻止了打开新标签页，请在浏览器中允许该操作。",true);
   }
-  const deviceGroupManager=window.RustDeskDeviceGroupManager?.({state,request,render,modal,toast,esc,dateTime,deviceStatusDot,referenceText,canPageAction})||null;
+  const deviceGroupManager=window.RustDeskDeviceGroupManager?.({state,request,render,modal,toast,esc,dateTime,deviceStatusDot,referenceText,canPageAction,reloadDirectory:load})||null;
   document.addEventListener("click",async event=>{
     const clickTarget=event.target;
     if(clickTarget?.closest?.(".picker-overlay")&&!clickTarget.closest(".picker-dialog")){

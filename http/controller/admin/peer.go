@@ -116,11 +116,7 @@ func (ct *Peer) List(c *gin.Context) {
 			if query.Username!=""{tx=tx.Where("username LIKE ?","%"+query.Username+"%")}
 			if query.Ip!=""{tx=tx.Where("last_online_ip LIKE ?","%"+query.Ip+"%")}
 			if query.Alias!=""{tx=tx.Where("alias LIKE ?","%"+query.Alias+"%")}
-			if query.TimeAgo!=0 {
-				lt:=time.Now().Unix()-int64(query.TimeAgo)
-				if query.TimeAgo>0{tx=tx.Where("last_online_time < ?",lt)
-				}else{tx=tx.Where("last_online_time > ?",lt)}
-			}
+			tx = service.DirectoryPeerTime(tx, query.TimeAgo, time.Now().Unix())
 			if query.Uuids!=""{
 				tx=tx.Where("uuid IN ?",strings.Split(query.Uuids,","))
 			}
@@ -133,14 +129,7 @@ func (ct *Peer) List(c *gin.Context) {
 	}
 	res := service.AllService.PeerService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
 		service.DirectoryPeerKeyword(tx,query.Keyword)
-		if query.TimeAgo > 0 {
-			lt := time.Now().Unix() - int64(query.TimeAgo)
-			tx.Where("last_online_time < ?", lt)
-		}
-		if query.TimeAgo < 0 {
-			lt := time.Now().Unix() + int64(query.TimeAgo)
-			tx.Where("last_online_time > ?", lt)
-		}
+		service.DirectoryPeerTime(tx, query.TimeAgo, time.Now().Unix())
 		if query.Id != "" {
 			tx.Where("id like ?", "%"+query.Id+"%")
 		}

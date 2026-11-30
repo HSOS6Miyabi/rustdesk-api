@@ -41,14 +41,7 @@ func (ct *Peer) List(c *gin.Context) {
 	res := service.AllService.PeerService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", u.Id)
 		service.DirectoryPeerKeyword(tx,query.Keyword)
-		if query.TimeAgo > 0 {
-			lt := time.Now().Unix() - int64(query.TimeAgo)
-			tx.Where("last_online_time < ?", lt)
-		}
-		if query.TimeAgo < 0 {
-			lt := time.Now().Unix() + int64(query.TimeAgo)
-			tx.Where("last_online_time > ?", lt)
-		}
+		service.DirectoryPeerTime(tx, query.TimeAgo, time.Now().Unix())
 		if query.Id != "" {
 			tx.Where("id like ?", "%"+query.Id+"%")
 		}

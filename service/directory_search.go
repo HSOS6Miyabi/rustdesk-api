@@ -7,21 +7,41 @@ import (
 	"gorm.io/gorm"
 )
 
-// DirectoryUserKeyword narrows a previously authorized directory query.
-func DirectoryUserKeyword(tx *gorm.DB, value string) *gorm.DB {
+// directoryKeyword adds one parenthesized condition to the caller's authorized query.
+func directoryKeyword(tx *gorm.DB, value, numericColumn string, textColumns ...string) *gorm.DB {
 	keyword := strings.ToLower(strings.TrimSpace(value))
-	if keyword == "" { return tx }
-	id,_ := strconv.ParseUint(keyword,10,64)
-	like := "%" + keyword + "%"
-	return tx.Where("(id = ? OR LOWER(username) LIKE ? OR LOWER(nickname) LIKE ? OR LOWER(email) LIKE ?)", id,like,like,like)
+	if keyword == "" {
+		return tx
+	}
+	var conditions []string
+	var args []interface{}
+	if id, err := strconv.ParseUint(keyword, 10, 63); err == nil {
+		conditions = append(conditions, numericColumn+" = ?")
+		args = append(args, id)
+	}
+	pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(keyword) + "%"
+	for _, column := range textColumns {
+		conditions = append(conditions, "LOWER("+column+") LIKE ? ESCAPE '!'")
+		args = append(args, pattern)
+	}
+	return tx.Where("("+strings.Join(conditions, " OR ")+")", args...)
 }
 
-// DirectoryPeerKeyword searches only within the directory scope supplied by the caller.
+func DirectoryUserKeyword(tx *gorm.DB, value string) *gorm.DB {
+	return directoryKeyword(tx, value, "id", "username", "nickname", "email")
+}
+
 func DirectoryPeerKeyword(tx *gorm.DB, value string) *gorm.DB {
-	keyword := strings.ToLower(strings.TrimSpace(value))
-	if keyword == "" { return tx }
-	userID,_ := strconv.ParseUint(keyword,10,64)
-	like := "%" + keyword + "%"
-	return tx.Where("(user_id = ? OR LOWER(id) LIKE ? OR LOWER(alias) LIKE ? OR LOWER(hostname) LIKE ? OR LOWER(username) LIKE ? OR LOWER(os) LIKE ? OR LOWER(last_online_ip) LIKE ?)",
-		userID,like,like,like,like,like,like)
+	return directoryKeyword(tx, value, "user_id", "id", "alias", "hostname", "username", "os", "last_online_ip")
+}
+
+// DirectoryPeerTime filters older devices for positive intervals and recent devices for negative ones.
+func DirectoryPeerTime(tx *gorm.DB, seconds int, now int64) *gorm.DB {
+	if seconds > 0 {
+		return tx.Where("last_online_time < ?", now-int64(seconds))
+	}
+	if seconds < 0 {
+		return tx.Where("last_online_time > ?", now+int64(seconds))
+	}
+	return tx
 }

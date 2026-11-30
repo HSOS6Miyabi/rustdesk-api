@@ -3104,6 +3104,29 @@ test("device group management remains usable on narrow screens",async()=>{
     }));
     assert.ok(widths.drawer<=widths.viewport+1,"group editor wider than phone: "+JSON.stringify(widths));
     assert.ok(widths.document<=widths.viewport+1,"unexpected page overflow: "+JSON.stringify(widths));
+    const choices=page.locator('.device-group-selected');
+    const selectAll=page.getByRole('checkbox',{name:'选择本页设备'});
+    for(const width of [320,390]){
+      await page.setViewportSize({width,height:844});
+      const region=page.locator('.device-group-list-scroll');
+      assert.ok(await region.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+      assert.ok(await page.getByText('student',{exact:true}).first().isVisible());
+    }
+    await choices.first().focus();
+    await page.keyboard.press('Space');
+    assert.ok(await choices.first().evaluate(node=>node===document.activeElement));
+    assert.ok(await selectAll.evaluate(node=>node.indeterminate));
+    await selectAll.click();
+    assert.equal(await page.locator('.device-group-selected:checked').count(),2);
+    await selectAll.click();
+    assert.equal(await page.locator('.device-group-selected:checked').count(),0);
+    await page.route('**/api/admin/peer/list?**',route=>route.fulfill({json:{code:0,data:{total:1,list:[{row_id:501,id:'lab-workstation-1',group_id:3}]}}}));
+    await page.locator('[data-action="device-group-tab"][data-mode="add"]').click();
+    await page.waitForFunction(()=>document.querySelector('.device-group-selected')?.disabled);
+    assert.ok(await selectAll.isDisabled());
+    assert.equal(await selectAll.isChecked(),false);
+    await page.locator('[data-action="device-group-tab"][data-mode="members"]').click();
+    await choices.first().waitFor();
     const shot=path.join(__dirname,"test-screenshots","device-group-editor-mobile.png");
     fs.mkdirSync(path.dirname(shot),{recursive:true});
     await page.screenshot({path:shot,animations:"disabled"});

@@ -130,6 +130,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
     const location = new URL(String(url), "https://example.test");
     const endpoint = location.pathname.replace(/^\/api\/admin/, "");
     calls.push({ endpoint, method: options?.method || "GET", query:location.search });
+    if(behavior.beforeRequest)await behavior.beforeRequest(endpoint);
     if(endpoint==="/oidc/auth-query"){
       if(behavior.oidcNetworkError)throw Error("Network unavailable");
       if(behavior.oidcError)return {ok:true,status:200,async json(){
@@ -1429,4 +1430,54 @@ test("OIDC callback carries approved device metadata between mobile tabs",async(
   await app.settle();await app.settle();
   assert.deepEqual(app.assigned,["/webclient2/?id=464956471&name=meili"]);
   assert.equal(app.local.getItem("rustdesk.console.token"),"mobile-sso-token");
+});
+
+test('shared devices offer connection without owner management actions',async()=>{
+  const app=createConsole();
+  await app.settle();
+  app.fixtures['/shared_devices/list']={list:[{id:'shared-24',alias:'Team desk'}],total:1};
+  await app.open('shared');
+  assert.match(app.root.innerHTML,/data-action="device-connect"/);
+  assert.doesNotMatch(app.root.innerHTML,/data-action="(?:edit|delete)"/);
+});
+
+test('late directory results cannot replace the currently displayed records',async()=>{
+  const behavior={};
+  const app=createConsole(true,{}, {},behavior);
+  await app.settle();
+  app.fixtures['/user/list']={list:[{id:92,username:'late-account'}],total:1};
+  app.fixtures['/device_group/list']={list:[{id:11,name:'Current device group'}],total:1};
+  let release;
+  behavior.beforeRequest=endpoint=>endpoint==='/user/list'?new Promise(resolve=>{release=resolve;}):undefined;
+  await app.open('users');
+  assert.equal(typeof release,'function');
+  await app.open('devicegroups');
+  assert.match(app.root.innerHTML,/Current device group/);
+  release();await app.settle();
+  await app.action('theme');
+  assert.match(app.root.innerHTML,/Current device group/);
+});
+
+test('read-only delegates can inspect groups without directory or mutation privileges',async()=>{
+  const app=createConsole();
+  Object.assign(app.fixtures['/user/current'],{route_names:['user_groups.view','device_deployment.view','sessions.view','api_tokens.view','audits.view']});
+  app.fixtures['/group/members']={user_ids:[9],users:[{id:9,username:'team-member'}]};
+  for(const [path,row] of [['device_deployment',{id:3,device_id:'lab',status:'approved'}],['session',{id:1,conn_id:88,device_id:'lab'}],['api_token',{id:2,name:'automation'}]]){
+    app.fixtures['/'+path+'/list']={list:[row],total:1};
+  }
+  await app.settle();await app.open('groups');
+  await app.action('members',1);
+  assert.match(app.root.innerHTML,/team-member/);
+  assert.doesNotMatch(app.root.innerHTML,/data-action="member-replace"/);
+  assert.ok(!app.calls.some(r=>r.endpoint==='/user/list'));
+  for(const [view,action] of [['deployed','deployment-'],['activeSessions','session-disconnect'],['apiTokens','revoke-api-token'],['connections','audit-note']]){
+    await app.open(view);assert.doesNotMatch(app.root.innerHTML,new RegExp('data-action="'+action));
+  }
+});
+
+test('overview counts distinct contacts and tolerates damaged navigation preferences',async()=>{
+  const app=createConsole(false,{}, {'rustdesk.console.nav-collapsed':'{' });
+  app.fixtures['/contact/list']={incoming:[{user_id:4}],outgoing:[{user_id:4},{user_id:9}]};
+  await app.settle();
+  assert.match(app.root.innerHTML,/metric-value">2<\/div><div class="metric-label">联系人数量/);
 });
