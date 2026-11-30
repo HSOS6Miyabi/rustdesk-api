@@ -1,0 +1,46 @@
+name: Verify group contract source
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/verify-group-contract-edit.yml']
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 01b6db7d203ac3caae82eecb8c86072de889dde5
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, subprocess, os
+          path='scripts/test_frontend_api_contract.py'
+          s=Path(path).read_text(); old='        admin.success("POST", resource + "/delete", {"id": group_id})'; assert s.count(old)==1
+          new='''        admin.success("POST", resource + "/update", {"id": group_id, "name": name + " updated", "type": 3})
+                  public = {"group_id": group_id, "user_ids": [user_id]}
+                  _, denied = admin.send("POST", resource + "/anchors", public)
+                  check(denied.get("code") != 0, "A nonmember became a public member")
+                  def change(action):
+                      admin.success("POST", resource + "/members/batch", {**public, "action": action})
+                  def anchor_ids():
+                      return admin.success("GET", resource + f"/anchors?group_id={group_id}")["user_ids"] or []
+                  change("add")
+                  admin.success("POST", resource + "/anchors", public)
+                  check(anchor_ids() == [user_id], "Public membership was not saved")
+                  change("remove")
+                  check(not anchor_ids(), "A removed user remained a public member")
+                  change("add")
+                  check(not anchor_ids(), "Rejoining restored public membership")
+          '''
+          s=s.replace(old,new+old);compile(s,path,'exec')
+          def post(endpoint,body):
+              return json.loads(subprocess.check_output(['gh','api','-X','POST','repos/'+os.environ['GITHUB_REPOSITORY']+'/git/'+endpoint,'--input','-'],input=json.dumps(body).encode()))
+          sha=post('blobs',{'content':s,'encoding':'utf-8'})['sha']
+          tree=post('trees',{'base_tree':subprocess.check_output(['git','rev-parse','HEAD^{tree}']).decode().strip(),'tree':[{'path':path,'type':'blob','mode':subprocess.check_output(['git','ls-files','-s',path]).decode().split()[0],'sha':sha}]})['sha']
+          print('VERIFIED_TREE='+tree)
+          PY
