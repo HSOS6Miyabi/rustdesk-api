@@ -555,6 +555,21 @@ def check_real_changes(admin):
         check(any(row["name"] == name + " updated" for row in
                   admin.success("GET", resource + "/list?page=1&page_size=100")["list"]),
               "Group changes did not persist")
+        admin.success("POST", resource + "/update", {"id": group_id, "name": name + " updated", "type": 3})
+        public = {"group_id": group_id, "user_ids": [user_id]}
+        _, denied = admin.send("POST", resource + "/anchors", public)
+        check(denied.get("code") != 0, "A nonmember became a public member")
+        def change(action):
+            admin.success("POST", resource + "/members/batch", {**public, "action": action})
+        def anchor_ids():
+            return admin.success("GET", resource + f"/anchors?group_id={group_id}")["user_ids"] or []
+        change("add")
+        admin.success("POST", resource + "/anchors", public)
+        check(anchor_ids() == [user_id], "Public membership was not saved")
+        change("remove")
+        check(not anchor_ids(), "A removed user remained a public member")
+        change("add")
+        check(not anchor_ids(), "Rejoining restored public membership")
         admin.success("POST", resource + "/delete", {"id": group_id})
     device_id = "contract-device-" + secrets.token_hex(4)
     admin.success("POST", "/peer/create", {"id": device_id, "hostname": "Test device", "alias": "First"})
