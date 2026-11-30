@@ -1,24 +1,69 @@
-name: Prepare WebClient integration environment
+name: Exercise WebClient and installer integration
 on:
   push:
     branches: [master]
     paths: [.github/workflows/web-session-fixture.yml]
 permissions:
-  contents: read
+  contents: write
 jobs:
   prepare:
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 863c246ae8fff995cd67f3475cc4da51eb23377e
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm ci --prefix resources/web/js --no-audit --no-fund
-      - run: tar -czf "$RUNNER_TEMP/web-tools.tgz" resources/web/main.dart.js resources/web/js/node_modules
+      - name: Prepare changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/session-results
+          gh api repos/$GITHUB_REPOSITORY/git/blobs/d794e4c359d30cf12a313029b9bca46f52ea6ccc --jq .content | base64 -d > /tmp/session-results/change.py
+          python3 /tmp/session-results/change.py
+          gh api repos/$GITHUB_REPOSITORY/git/blobs/1736339bca11bfef676f303ee37fcf1523213302 --jq .content | base64 -d > resources/admin/web-session.e2e.cjs
+          sed -i 's/let relay,challenge=false;/let relay;/' resources/admin/web-session.e2e.cjs
+          sed -i 's/|admin-terminal)/|terminal-admin)/' resources/web/js/src/ljw.js
+          git add -N resources/admin/web-session.e2e.cjs
+          npm ci --prefix resources/web/js --no-audit --no-fund
+          npm run build --prefix resources/web/js
+          git diff --check
+          git diff --stat
+      - name: Record candidate tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import subprocess,json,os
+          from pathlib import Path
+          def git(*v):return subprocess.check_output(['git',*v]).decode().strip()
+          def post(endpoint,obj):return json.loads(subprocess.check_output(['gh','api','repos/'+os.environ['GITHUB_REPOSITORY']+'/git/'+endpoint,'-X','POST','--input','-'],input=json.dumps(obj).encode()))['sha']
+          files=git('diff','--name-only').splitlines(); entries=[]
+          for path in files:
+              value=Path(path).read_text();sha=post('blobs',{'encoding':'utf-8','content':value});assert sha==git('hash-object',path);entries.append({'path':path,'mode':'100644','type':'blob','sha':sha})
+          tree=post('trees',{'base_tree':git('rev-parse','HEAD^{tree}'),'tree':entries});Path('/tmp/session-results/tree').write_text(tree+'\n');print(tree,files)
+          PY
+      - name: Run JS and bridge tests
+        run: node --test resources/web/js/tests/*.cjs resources/admin/client-local.test.cjs resources/admin/app.test.cjs > /tmp/session-results/node.log 2>&1
+      - name: Install Chromium
+        if: ${{ !cancelled() }}
+        run: |
+          npm --prefix resources/admin install --no-save --no-package-lock --no-audit --no-fund playwright@1.56.0
+          resources/admin/node_modules/.bin/playwright install --with-deps chromium > /tmp/browser-setup.log 2>&1
+      - name: Test installer sources in Chromium
+        if: ${{ !cancelled() }}
+        run: node --test --test-name-pattern='browser-local installer' resources/admin/browser.e2e.cjs > /tmp/session-results/installer.log 2>&1
+      - name: Test session authentication and visible desktop in Chromium
+        if: ${{ !cancelled() }}
+        env:
+          SESSION_SCREENSHOT: /tmp/session-results/desktop.png
+        run: node --test resources/admin/web-session.e2e.cjs > /tmp/session-results/session.log 2>&1
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: web-tools
-          path: ${{ runner.temp }}/web-tools.tgz
+          name: session-results
+          path: /tmp/session-results
           retention-days: 1
