@@ -664,11 +664,27 @@
     }
     return '<div class="workspace"><div class="sidebar-backdrop '+(state.mobile?"show":"")+'" data-action="mobile-close"></div><aside class="sidebar '+(state.mobile?"open":"")+'"><div class="side-head">'+brand()+'</div><nav class="side-scroll" aria-label="导航">'+nav+'</nav><div class="side-bottom"><div class="side-avatar"><span class="avatar">'+esc(username[0]||"R").toUpperCase()+'</span><div class="side-account"><strong>'+esc(username)+'</strong><small>'+(state.isAdmin?"系统管理员":"普通用户")+'</small></div></div></div></aside><div class="main"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-only" data-action="mobile-open" aria-label="打开导航">'+icon("menu")+'</button><span>'+esc(pages[state.page].section)+'</span><span>/</span><span class="crumb-current">'+esc(pages[state.page].name)+'</span></div><div class="top-actions"><button class="icon-btn" data-action="refresh" title="刷新">'+icon("refresh")+'</button><button class="icon-btn" data-action="theme" title="切换主题">'+icon(state.theme==="dark"?"sun":"moon")+'</button><button class="top-user" data-view="profile"><span class="mini-avatar">'+esc(username[0]||"R").toUpperCase()+'</span>'+esc(username)+'</button><button class="icon-btn" data-action="logout" title="退出登录">'+icon("logout")+'</button></div></header><main class="content">'+renderPage()+'<footer class="data-attribution">IP 地理位置数据：<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a><span class="console-revision"> · 控制台资源版本：'+esc(document.querySelector('meta[name="rustdesk-console-revision"]')?.content?.slice(0,12)||"当前版本")+'</span></footer></main></div></div>'+renderModal();
   }
+  let clientInstallerFile = null;
+  function syncInstallerSource(){
+    const source=document.getElementById('client-source-description');
+    if(!source)return;
+    source.textContent=clientInstallerFile?'本地文件：'+clientInstallerFile.name+'。可使用上方表单或下方已保存的配置。':'使用本地文件可直接在浏览器中生成；未选择文件时，可从下方已保存的配置获取官方安装包。';
+    document.querySelector('[data-action="client-clear-file"]').hidden=!clientInstallerFile;
+    document.querySelector('[data-action="client-build-local"]').disabled=!clientInstallerFile;
+    for(const btn of document.querySelectorAll('[data-action="client-build"]'))btn.textContent=clientInstallerFile?'用此配置在本机生成':'获取官方安装包';
+    for(const btn of document.querySelectorAll('[data-action="client-retry"]'))btn.disabled=!!clientInstallerFile;
+  }
   function render(){
+    if(state.page!=="clientBuilder"||!state.token||!state.user)clientInstallerFile=null;
+    const fileInput=clientInstallerFile&&document.getElementById('client-local-file');
     if(!state.token||!state.user){login();return;}
     const oldScroll=root.querySelector(".side-scroll");
     if(oldScroll)state.navScroll=oldScroll.scrollTop;
     root.innerHTML=shell();
+    if(state.page==='clientBuilder'){
+      if(fileInput?.files?.[0]===clientInstallerFile && fileInput)document.getElementById('client-local-file')?.replaceWith(fileInput);
+      syncInstallerSource();
+    }
     const newScroll=root.querySelector(".side-scroll");
     if(newScroll)newScroll.scrollTop=state.navScroll;
   }
@@ -1768,6 +1784,15 @@
       toast("已生成 CSV 文件");
     }catch(err){toast(err.message,true);}
   }
+  async function saveLocalInstaller(file,platform,settings){
+    if(!window.RustDeskLocalBuilder?.build)throw Error('本地安装包组件未加载');
+    const result=await window.RustDeskLocalBuilder.build(file,platform,settings);
+    const link=document.createElement('a'),url=URL.createObjectURL(result.blob);
+    try{
+      link.href=url;link.download=result.name;document.body.append(link);link.click();
+    }finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+    toast('已生成 '+result.name);
+  }
   function clientBuilderPage(){
     const current=state.clientEditing||{},profiles=state.clientProfiles||[],tasks=state.clientTasks||[];
     const knownVersions=Array.isArray(state.clientVersions)?state.clientVersions:[];
@@ -1808,7 +1833,7 @@
       '<span class="cell-sub">'+esc(profile.platform)+' · RustDesk '+esc(profile.version)+' · '+esc(profile.host)+'</span></span>'+
       '<span class="head-actions">'+
       '<button class="btn btn-sm" data-action="client-edit" data-id="'+esc(profile.id)+'">编辑</button>'+
-      '<button class="btn btn-sm btn-primary" data-action="client-build" data-id="'+esc(profile.id)+'">创建安装包任务</button>'+
+      '<button class="btn btn-sm btn-primary" data-action="client-build" data-id="'+esc(profile.id)+'">获取官方安装包</button>'+
       '<button class="btn btn-sm btn-danger" data-action="client-delete" data-id="'+esc(profile.id)+'">删除配置</button>'+
       '</span></div>').join("")||'<p class="tips">暂无客户端配置，可以填写上方表单创建。</p>';
     const status={pending:"等待处理",building:"正在获取官方安装包",ready:"安装包已准备好",failed:"处理失败"};
@@ -1824,11 +1849,11 @@
       '<button type="button" class="btn" data-action="refresh">刷新任务状态</button>')+
       '<section class="panel"><div class="panel-header"><h2 class="panel-title">客户端预设配置</h2></div>'+fields+'</section>'+
       '<section class="panel" style="margin-top:16px"><div class="panel-header"><h2 class="panel-title">使用本地安装文件生成</h2></div>'+
-      '<div class="tips"><p>直接选择本机 RustDesk 安装文件，浏览器会生成带服务器配置的文件。安装文件不会上传到服务器，也不会计算 SHA-256。</p>'+
+      '<div class="tips"><p>Windows 保留 EXE 内容，将配置写入文件名。Linux 和 macOS 将原安装文件与配置脚本打包为 ZIP。</p>'+
       '<div class="field"><label for="client-local-file">本地安装文件（Windows EXE、Linux DEB 或 macOS DMG）</label>'+
       '<input type="file" id="client-local-file" accept=".exe,.deb,.dmg" aria-label="选择本地安装文件">'+
-      '<small>在上方填写服务器地址、公钥和目标平台。使用本地文件时无须选择官方版本或保存配置，原始安装文件内容保持不变。</small></div>'+
-      '<div class="head-actions"><button type="button" class="btn btn-primary" data-action="client-build-local">在浏览器生成并下载</button></div></div></section>'+
+      '<small id="client-source-description" aria-live="polite"></small></div>'+
+      '<div class="head-actions"><button type="button" class="btn btn-primary" data-action="client-build-local" disabled>使用上方配置生成</button><button type="button" class="btn" data-action="client-clear-file" hidden>清除本地文件</button></div></div></section>'+
       '<section class="panel" style="margin-top:16px"><div class="panel-header"><h2 class="panel-title">已保存的配置</h2></div>'+
       '<div class="tips">'+profileList+'</div>'+pagination({scope:"profiles",current:state.clientProfilePageNo,total:state.clientProfilesTotal})+'</section>'+
       '<section class="panel" style="margin-top:16px"><div class="panel-header"><h2 class="panel-title">历史构建任务及安装包</h2></div>'+
@@ -3519,39 +3544,38 @@
       }catch(e){toast(e.message,true);}
       return;
     }
+    if(a==='client-clear-file'){
+      clientInstallerFile=null;
+      const input=document.getElementById('client-local-file');
+      if(input)input.value='';
+      syncInstallerSource();return;
+    }
     if(a==="client-build-local"){
       try{
-        const form=document.querySelector("#client-profile-form");
-        const input=document.querySelector("#client-local-file");
-        const file=input?.files?.[0];
-        if(!form||!file)throw Error("请先选择本地 RustDesk 安装文件");
-        const local=window.RustDeskLocalBuilder;
-        if(!local||typeof local.build!=="function")throw Error("浏览器本地安装包生成组件未加载");
-        const settings={};
-        for(const key of ["host","public_key","api_server","relay_server"]){
-          settings[key]=String(form.elements.namedItem(key)?.value||"").trim();
-        }
-        const platform=String(form.elements.namedItem("platform")?.value||"");
-        const result=await local.build(file,platform,settings);
-        const link=document.createElement("a"),url=URL.createObjectURL(result.blob);
-        link.href=url;
-        link.download=result.name;
-        document.body.append(link);
-        link.click();
-        link.remove();
-        setTimeout(()=>URL.revokeObjectURL(url),30000);
-        toast("安装文件已在浏览器中生成并下载");
+        if(!clientInstallerFile)throw Error('请先选择本地 RustDesk 安装文件');
+        const form=document.getElementById('client-profile-form');
+        const settings=Object.fromEntries(new FormData(form));
+        await saveLocalInstaller(clientInstallerFile,settings.platform,settings);
       }catch(error){toast(error.message,true);}
       return;
     }
     if(a==="client-build"){
       const profile_id=Number(el.dataset.id);
       if(!Number.isSafeInteger(profile_id)||profile_id<=0)return;
+      if(clientInstallerFile){
+        try{
+          const profile=state.clientProfiles.find(item=>Number(item.id)===profile_id);
+          if(!profile)throw Error('未找到所选配置');
+          await saveLocalInstaller(clientInstallerFile,profile.platform,profile);
+        }catch(error){toast(error.message,true);}
+        return;
+      }
       try{await request("/client_builder/tasks","POST",{profile_id});toast("安装包任务已创建");await load();}
       catch(e){toast(e.message,true);}
       return;
     }
     if(a==="client-retry"){
+      if(clientInstallerFile)return;
       const id=Number(el.dataset.id);
       if(!Number.isSafeInteger(id)||id<=0)return;
       try{await request("/client_builder/tasks/retry","POST",{id});toast("任务已重新提交");await load();}
@@ -3986,6 +4010,9 @@
   });
   document.addEventListener("change",async event=>{
     const el=event.target;
+    if(el.id==='client-local-file'){
+      clientInstallerFile=el.files?.[0]||null;syncInstallerSource();return;
+    }
     if(el.matches('#member-choices input[name="selected"]') && ["members","anchors"].includes(state.modal?.kind)){
       const id=Number(el.value);
       if(el.checked)state.modal.selected.add(id);

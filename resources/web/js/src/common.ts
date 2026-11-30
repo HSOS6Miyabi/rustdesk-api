@@ -39,6 +39,7 @@ export function translate(locale: string, text: string): string {
   let en = LANGS.en as any;
   let dict = (LANGS as any)[lang];
   if (!dict) dict = en;
+  if (text === "verify_rustdesk_password_tip") text = "Please enter your password";
   let res = dict[text];
   if (!res && lang != "en") res = en[text];
   return res || text;

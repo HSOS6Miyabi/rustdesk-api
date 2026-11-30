@@ -181,6 +181,7 @@ export default class Connection {
   }
 
   async _start(id: string) {
+    this._peerInfo=undefined;this._hash=undefined;this._firstFrame=false;
     if (!this._options) {
       this._options = globals.getPeers()[id] || {};
     }
@@ -529,9 +530,14 @@ export default class Connection {
           this.handlePeerInfo(r.peer_info);
         }
       } else if ((msg as any)?.peer_info) {
-        this.handlePeerInfo((msg as any).peer_info);
+        const info=(msg as any).peer_info as message.PeerInfo;
+        if(this._peerInfo){
+          this._peerInfo.displays=info.displays;
+          globals.pushEvent('sync_peer_info',{displays:info.displays});
+        }
       } else if (msg?.video_frame) {
-        this.handleVideoFrame(msg?.video_frame!);
+        if(this._peerInfo)this.handleVideoFrame(msg.video_frame);
+        else this.sendVideoReceived();
       } else if (msg?.cliprdr) {
         if(["desktop","camera"].includes(this._sessionMode))
           await this._fileClipboard?.handle(msg.cliprdr);
@@ -579,7 +585,7 @@ export default class Connection {
       } else if (msg?.cursor_position) {
         globals.pushEvent("cursor_position", msg?.cursor_position);
       } else if (msg?.misc) {
-        if (!this.handleMisc(msg?.misc)) break;
+        if (this.handleMisc(msg.misc) === false) break;
       } else if(msg?.file_action?.send_confirm) {
         this._fileBridge?.confirm(msg.file_action.send_confirm);
       } else if((msg as any)?.terminal_response){
@@ -768,6 +774,7 @@ export default class Connection {
     // If this API is unavailable, use the compatible RGBA image callback.
     if(typeof (window as any).onVideoFrame==="function"){
       (window as any).onVideoFrame(display,frame);
+      this.firstDecodedFrame();
       return true;
     }
     if(typeof window.onRgba!=="function")return false;
@@ -783,14 +790,17 @@ export default class Connection {
     await frame.copyTo(this._nativePixels,{format:"RGBA",
       layout:[{offset:0,stride:width*4}]});
     window.onRgba(display,this._nativePixels);
+    this.firstDecodedFrame();
     return false;
   }
 
+  private firstDecodedFrame(){
+    if(this._firstFrame)return;
+    this._firstFrame=true;
+    this.msgbox("","","");
+  }
+
   handleVideoFrame(vf: message.VideoFrame) {
-    if(!this._firstFrame){
-      this.msgbox("","","");
-      this._firstFrame=true;
-    }
     const available=[
       ["h265",vf.h265s?.frames],["h264",vf.h264s?.frames],
       ["av1",vf.av1s?.frames],["vp9",vf.vp9s?.frames],
@@ -840,6 +850,7 @@ export default class Connection {
       (frame:any,decodeMs:number)=>{
         const started=performance.now();
         this.draw(frame);
+        this.firstDecodedFrame();
         this._performanceStats.decoded+=frames!.length;
         this.reportVideoPerformance(decodeMs,performance.now()-started,codec,"WebAssembly");
       });
@@ -870,13 +881,14 @@ export default class Connection {
   }
 
   handlePeerInfo(pi: message.PeerInfo) {
-    this._peerInfo = pi;
     if (pi.displays.length == 0 && (this._sessionMode==="desktop"||this._sessionMode==="camera")) {
       this.msgbox("error", "Remote Error", "No Display");
       return;
     }
-    this.msgbox("success", "Successful", "Connected, waiting for image...");
-    globals.pushEvent("peer_info", pi);
+    this._peerInfo=pi;
+    globals.pushEvent("peer_info", {...pi,features:pi.features??{},resolutions:[]});
+    if(this._sessionMode==="desktop"||this._sessionMode==="camera")
+      this.msgbox("success", "Successful", "Connected, waiting for image...");
     if(["desktop","camera"].includes(this._sessionMode))this._fileClipboard?.onConnected();
     if(this._sessionMode==="file")this.readRemoteDir("",false);
     const p = this.shouldAutoLogin();
@@ -901,7 +913,7 @@ export default class Connection {
     return "";
   }
 
-  handleMisc(misc: message.Misc) {
+  handleMisc(misc: message.Misc): boolean {
     if (misc.audio_format) {
       globals.initAudio(
         misc.audio_format.channels,
@@ -936,10 +948,10 @@ export default class Connection {
           name = "audio";
           break;
         default:
-          return;
+          return true;
       }
       globals.pushEvent("permission", { [name]: p.enabled });
-    } else if (misc.switch_display) {
+    } else if (misc.switch_display && this._peerInfo) {
       this.loadVideoDecoder().catch(error=>this.msgbox("error","Video Decoder",String(error)));
       globals.pushEvent("switch_display", misc.switch_display);
     } else if (misc.close_reason) {

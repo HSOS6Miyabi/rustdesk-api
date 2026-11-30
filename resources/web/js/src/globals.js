@@ -26,7 +26,7 @@ export function isDesktop() {
 export function msgbox(type, title, text) {
     if (!type || (type == 'error' && !text)) return;
     var hasRetry = checkIfRetry(type, title, text) ? 'true' : '';
-    if (typeof window.onGlobalEvent === "function") window.onGlobalEvent(JSON.stringify({name: 'msgbox', type, title, text, hasRetry}));
+    if (typeof window.onGlobalEvent === "function") window.onGlobalEvent(JSON.stringify({name: 'msgbox', type, title, text, link:'', hasRetry}));
 }
 
 function jsonfyForDart(payload) {
@@ -64,6 +64,9 @@ if (YUVCanvas.WebGLFrameSink.isAvailable()) {
     gl = canvas.getContext("webgl");
 } else {
     yuvWorker = new Worker("./yuv.js");
+    yuvWorker.onerror = () => {
+      if (getConn()) msgbox('error', 'Connection Error', 'Video decoder unavailable');
+    };
 }
 let testSpeed = [0, 0];
 
@@ -887,6 +890,8 @@ function _getByName(name, arg) {
         case 'login_method':
         case 'conn_session_id':
             return '';
+        case 'get_conn_status':
+            return {status_num:getConn()?._peerInfo ? 1 : 0};
         case 'api_server':
             return localStorage.getItem('api-server') || '';
         case 'platform':

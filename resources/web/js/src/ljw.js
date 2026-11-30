@@ -51,7 +51,6 @@ if (share_token) {
 
 let fetching = false
 export function getServerConf(token){
-    console.log('getServerConf', token)
     if(fetching){
         return
     }
@@ -88,7 +87,7 @@ export function getServerConf(token){
                     }
                 })
                 localStorage.setItem('peers', JSON.stringify(oldPeers))
-                if (needUpdate) {
+                if (needUpdate && !window.curConn && !/^#\/(connect|view-camera|file-transfer|terminal|terminal-admin)\//.test(window.location.hash)) {
                     window.location.reload()
                 }
             }

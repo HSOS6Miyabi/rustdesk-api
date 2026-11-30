@@ -2014,6 +2014,16 @@ test("browser-local installer packages download without sending their source fil
     let download=await downloadPromise;
     assert.match(download.suggestedFilename(),/^rustdesk-licensed-[A-Za-z0-9_-]+[.]exe$/);
     assert.deepEqual(fs.readFileSync(await download.path()),content);
+    const saved=page.locator('[data-action="client-build"][data-id="2"]');
+    await page.locator('#client-host').fill('unsaved.example.test');
+    assert.equal(await saved.textContent(),'用此配置在本机生成');
+    downloadPromise=page.waitForEvent('download');await saved.click();download=await downloadPromise;
+    const config=JSON.parse(Buffer.from(download.suggestedFilename().slice(17,-4).split('').reverse().join(''),'base64url'));
+    assert.equal(config.host,'desk.example.test:21116');
+    assert.deepEqual(fs.readFileSync(await download.path()),content);
+    await page.locator('[data-action="client-edit"][data-id="2"]').click();
+    assert.equal(await input.evaluate(node=>node.files[0].name),'rustdesk-test.exe');
+    assert.ok(await page.locator('[data-action="client-retry"]').isDisabled());
     await page.locator("#client-platform").selectOption("linux-x64");
     await input.setInputFiles({name:"rustdesk-test.deb",mimeType:"application/octet-stream",
       buffer:Buffer.concat([Buffer.from("!<arch>\n"),Buffer.alloc(256,19)])});
@@ -2024,7 +2034,13 @@ test("browser-local installer packages download without sending their source fil
     const zipped=fs.readFileSync(await download.path());
     assert.equal(zipped.readUInt32LE(0),0x04034b50);
     assert.ok(zipped.includes(Buffer.from("install-and-configure.sh")));
-    assert.equal(uploadRequests.length,0,"the installer must never be uploaded to API endpoints");
+    await saved.click();
+    await page.locator('.toast.error').filter({hasText:'所选平台需要合法的 .exe 安装文件名'}).waitFor();
+    assert.equal(uploadRequests.length,0,"local generation must not upload a file or create a server task");
+    await page.locator('[data-action="client-clear-file"]').click();
+    assert.equal(await saved.textContent(),'获取官方安装包');
+    const posted=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/client_builder/tasks'));
+    await saved.click();assert.deepEqual((await posted).postDataJSON(),{profile_id:2});
   }finally{await context.close();}
 });
 

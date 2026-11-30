@@ -1,73 +1,52 @@
-var wasmExports;
+"use strict";
 
-fetch('yuv.wasm').then(function (res) { return res.arrayBuffer(); })
-  .then(function (file) { return WebAssembly.instantiate(file); })
-  .then(function (wasm) {
-    wasmExports = wasm.instance.exports;
-    console.log('yuv ready');
-  });
+let converter;
+let pendingFrame;
+const buffers = new Map();
 
-var yPtr, yPtrLen, uPtr, uPtrLen, vPtr, vPtrLen, outPtr, outPtrLen;
-let testSpeed = [0, 0];
-function I420ToARGB(yb) {
-  if (!wasmExports) return;
-  var tm0 = new Date().getTime();
-  var { malloc, free, memory } = wasmExports;
-  var HEAPU8 = new Uint8Array(memory.buffer);
-  let n = yb.y.bytes.length;
-  if (yPtrLen != n) {
-    if (yPtr) free(yPtr);
-    yPtrLen = n;
-    yPtr = malloc(n);
+function reserve(name, size) {
+  let buffer = buffers.get(name);
+  if (!buffer || buffer.capacity < size) {
+    if (buffer) { converter.free(buffer.ptr); buffers.delete(name); }
+    const ptr = converter.malloc(size);
+    if (!ptr) throw new Error("Insufficient memory for video frame");
+    buffer = {ptr, capacity: size};
+    buffers.set(name, buffer);
   }
-  HEAPU8.set(yb.y.bytes, yPtr);
-  n = yb.u.bytes.length;
-  if (uPtrLen != n) {
-    if (uPtr) free(uPtr);
-    uPtrLen = n;
-    uPtr = malloc(n);
-  }
-  HEAPU8.set(yb.u.bytes, uPtr);
-  n = yb.v.bytes.length;
-  if (vPtrLen != n) {
-    if (vPtr) free(vPtr);
-    vPtrLen = n;
-    vPtr = malloc(n);
-  }
-  HEAPU8.set(yb.v.bytes, vPtr);
-  var w = yb.format.displayWidth;
-  var h = yb.format.displayHeight;
-  n = w * h * 4;
-  if (outPtrLen != n) {
-    if (outPtr) free(outPtr);
-    outPtrLen = n;
-    outPtr = malloc(n);
-    HEAPU8.fill(255, outPtr, outPtr + n);
-  }
-  // var res = wasmExports.I420ToARGB(yPtr, yb.y.stride, uPtr, yb.u.stride, vPtr, yb.v.stride, outPtr, w * 4, w, h);
-  // var res = wasmExports.AVX_YUV_to_ARGB(outPtr, yPtr, yb.y.stride, uPtr, yb.u.stride, vPtr, yb.v.stride, w, h);
-  var res = wasmExports.yuv420_rgb24_std(w, h, yPtr, uPtr, vPtr, yb.y.stride, yb.v.stride, outPtr, w * 4, 1);
-  var out = HEAPU8.slice(outPtr, outPtr + n);
-  testSpeed[1] += new Date().getTime() - tm0;
-  testSpeed[0] += 1;
-  if (testSpeed[0] > 30) {
-    console.log('yuv: ' + parseInt('' + testSpeed[1] / testSpeed[0]));
-    testSpeed = [0, 0];
-  }
-  return out;
+  return buffer.ptr;
 }
 
-var currentFrame;
-self.addEventListener('message', (e) => {
-  currentFrame = e.data;
+function present(frame) {
+  const {displayWidth: width, displayHeight: height} = frame.format;
+  const size = width * height * 4;
+  if (!Number.isSafeInteger(size) || size <= 0 || size > 128 * 1024 * 1024) {
+    throw new RangeError("Invalid video frame dimensions");
+  }
+  const y = reserve("Y", frame.y.bytes.length);
+  const u = reserve("U", frame.u.bytes.length);
+  const v = reserve("V", frame.v.bytes.length);
+  const dest = reserve("output", size);
+  // An allocation may grow WebAssembly memory and invalidate earlier views.
+  const heap = new Uint8Array(converter.memory.buffer);
+  heap.set(frame.y.bytes, y); heap.set(frame.u.bytes, u); heap.set(frame.v.bytes, v);
+  converter.yuv420_rgb24_std(width, height, y, u, v, frame.y.stride, frame.v.stride, dest, width * 4, 1);
+  // The bundled converter writes B,G,R,x; Flutter consumes opaque R,G,B,A.
+  const input = new Uint32Array(converter.memory.buffer, dest, size / 4);
+  const output = new Uint32Array(input.length);
+  for (let i = 0; i < input.length; i++) {
+    const px = input[i];
+    output[i] = 0xff000000 | ((px & 255) << 16) | (px & 0xff00) | ((px >>> 16) & 255);
+  }
+  self.postMessage(new Uint8Array(output.buffer), [output.buffer]);
+}
+
+self.addEventListener("message", ({data}) => {
+  if (converter) present(data);
+  else pendingFrame = data;
 });
 
-function run() {
-  if (currentFrame) {
-    self.postMessage(I420ToARGB(currentFrame));
-    currentFrame = undefined;
-  }
-  setTimeout(run, 1);
-}
-
-run();
+fetch("yuv.wasm").then(async response => {
+  if (!response.ok) throw new Error(`Video converter returned HTTP ${response.status}`);
+  converter = (await WebAssembly.instantiate(await response.arrayBuffer())).instance.exports;
+  if (pendingFrame) { const frame = pendingFrame; pendingFrame = undefined; present(frame); }
+}).catch(error => { setTimeout(() => { throw error; }, 0); });
