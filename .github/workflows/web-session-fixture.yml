@@ -1,0 +1,24 @@
+name: Prepare WebClient integration environment
+on:
+  push:
+    branches: [master]
+    paths: [.github/workflows/web-session-fixture.yml]
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix resources/web/js --no-audit --no-fund
+      - run: tar -czf "$RUNNER_TEMP/web-tools.tgz" resources/web/main.dart.js resources/web/js/node_modules
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-tools
+          path: ${{ runner.temp }}/web-tools.tgz
+          retention-days: 1
