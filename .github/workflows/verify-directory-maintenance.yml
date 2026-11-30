@@ -1,0 +1,88 @@
+name: Validate directory maintenance changes
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/verify-directory-maintenance.yml']
+permissions:
+  contents: write
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: af9eb0193b7f64c20286ad6e5c19ba1d7bc66cf6
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Prepare directory changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/$GITHUB_REPOSITORY/git/blobs/74c227a06af44e5687bcf0cedcfee5628230a76f --jq .content | base64 -d > service/group_reference_cleanup.go
+          gh api repos/$GITHUB_REPOSITORY/git/blobs/0ae808a8652c0bd93fefef5056dba6d8abaaf38c --jq .content | base64 -d > service/group_reference_cleanup_test.go
+          python3 - <<'PY'
+          from pathlib import Path
+          def edit(path,old,new):
+              p=Path(path); s=p.read_text();assert s.count(old)==1,(path,old);p.write_text(s.replace(old,new))
+          p='http/controller/admin/admin_role_scoped_writes_test.go'
+          edit(p,'&model.GroupMembership{}, &model.AdminRole{}','&model.GroupMembership{}, &model.GroupAnchor{}, &model.AdminRole{}')
+          p='service/group.go';edit(p,'\t\treturn tx.Delete(u).Error','\t\tif err := removeGroupReferences(tx, []uint{u.Id}); err != nil { return err }\n\t\treturn tx.Delete(u).Error')
+          p='service/user.go';old='if err := tx.Where("type = ? AND to_id IN ?",model.ShareAddressBookRuleTypeGroup,ownedGroups).\n\t\t\t\tDelete(&model.AddressBookCollectionRule{}).Error; err != nil { return err }';edit(p,old,'if err := removeGroupReferences(tx, ownedGroups); err != nil { return err }')
+          p='service/group_access.go';old='\tif err := tx.Where("group_id = ? AND user_id IN ?", groupId, ids).\n\t\tDelete(&model.GroupMembership{}).Error; err != nil {'
+          edit(p,old,'\tif groupId == 1 {\n\t\tvar count int64\n\t\tif err := tx.Model(&model.User{}).Where("id IN ? AND group_id = ?", ids, groupId).Count(&count).Error; err != nil { return err }\n\t\tif count > 0 { return errors.New("移除默认分组成员前，请先更改该用户的主要分组") }\n\t}\n'+old)
+          s=Path(p).read_text();i=s.index('\toauth := AllService.OauthService.InfoByOp(provider)',s.index('func (gs *GroupService) AutoJoinOAuthGroups'));assert s[i:].strip().endswith('})\n}');s=s[:i]+'''\tif userId == 0 { return errors.New("user ID is required") }
+          	return DB.Transaction(func(tx *gorm.DB) error {
+          		var oauth model.Oauth
+          		err := tx.Select("id", "auto_group_ids").Where("op = ?", provider).First(&oauth).Error
+          		if errors.Is(err, gorm.ErrRecordNotFound) { return nil }
+          		if err != nil { return err }
+          		ids, err := ParseGroupIDs(oauth.AutoGroupIds)
+          		if err != nil || len(ids) == 0 { return err }
+          		var groups []uint
+          		if err := tx.Model(&model.Group{}).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ids).Order("id").Pluck("id", &groups).Error; err != nil { return err }
+          		var user model.User
+          		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "group_id").First(&user, userId).Error; err != nil { return err }
+          		for _, id := range groups {
+          			if id == user.GroupId { continue }
+          			row := &model.GroupMembership{GroupId: id, UserId: userId}
+          			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error; err != nil { return err }
+          		}
+          		return nil
+          	})
+          }
+          ''';Path(p).write_text(s)
+          p='service/group_reference_cleanup_test.go';old='\tviewer := u["contact"]';edit(p,old,'\t// Older installations may still have a deleted group in a provider configuration.\n\tif err := DB.Model(provider).Update("auto_group_ids", "2,3").Error; err != nil { t.Fatal(err) }\n'+old)
+          PY
+          gofmt -w service/group_reference_cleanup{,_test}.go
+          git add service/group_reference_cleanup{,_test}.go service/group.go service/user.go service/group_access.go http/controller/admin/admin_role_scoped_writes_test.go
+          git diff --cached --check
+      - name: Run Go tests and build
+        run: |
+          go test ./... -count=1 > "$RUNNER_TEMP/directory-tests.log" 2>&1 || { grep -A8 -E 'FAIL|undefined:' "$RUNNER_TEMP/directory-tests.log" | tail -100; exit 1; }
+          go build -o "$RUNNER_TEMP/apimain" ./cmd/apimain.go
+          python3 scripts/test_frontend_api_contract.py "$RUNNER_TEMP/apimain"
+      - name: Record the tested tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, os
+          from pathlib import Path
+          def git(*args):return subprocess.check_output(['git',*args]).decode().strip()
+          def post(kind,obj):return json.loads(subprocess.check_output(['gh','api','-X','POST','repos/'+os.environ['GITHUB_REPOSITORY']+'/git/'+kind,'--input','-'],input=json.dumps(obj).encode()))['sha']
+          entries=[]
+          for path in git('diff','--cached','--name-only').splitlines():
+              oid=post('blobs',{'content':Path(path).read_text(),'encoding':'utf-8'});assert oid==git('hash-object',path)
+              entries.append({'path':path,'mode':'100644','type':'blob','sha':oid})
+          tree=post('trees',{'base_tree':git('rev-parse','HEAD^{tree}'),'tree':entries});assert tree==git('write-tree');Path(os.environ['RUNNER_TEMP'],'tree.txt').write_text(tree+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: directory-results
+          path: |
+            ${{ runner.temp }}/tree.txt
+            ${{ runner.temp }}/directory-tests.log
+          retention-days: 1
