@@ -1,4 +1,4 @@
-name: Exercise WebClient and installer integration
+name: Verify Flutter desktop negotiation
 on:
   push:
     branches: [master]
@@ -6,64 +6,42 @@ on:
 permissions:
   contents: write
 jobs:
-  prepare:
+  desktop:
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 863c246ae8fff995cd67f3475cc4da51eb23377e
+          ref: 673d6f2ae41aba7fb7025bf7e808858f9b5b8fe4
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Prepare changes
+      - name: Exercise authentication and video
         env:
-          GH_TOKEN: ${{ github.token }}
+          SESSION_SCREENSHOT: /tmp/protocol/desktop.png
         run: |
-          mkdir -p /tmp/session-results
-          gh api repos/$GITHUB_REPOSITORY/git/blobs/d794e4c359d30cf12a313029b9bca46f52ea6ccc --jq .content | base64 -d > /tmp/session-results/change.py
-          python3 /tmp/session-results/change.py
-          gh api repos/$GITHUB_REPOSITORY/git/blobs/1736339bca11bfef676f303ee37fcf1523213302 --jq .content | base64 -d > resources/admin/web-session.e2e.cjs
-          sed -i 's/let relay,challenge=false;/let relay;/' resources/admin/web-session.e2e.cjs
-          sed -i 's/|admin-terminal)/|terminal-admin)/' resources/web/js/src/ljw.js
-          git add -N resources/admin/web-session.e2e.cjs
-          npm ci --prefix resources/web/js --no-audit --no-fund
-          npm run build --prefix resources/web/js
-          git diff --check
-          git diff --stat
-      - name: Record candidate tree
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
+          mkdir -p /tmp/protocol
           python3 - <<'PY'
-          import subprocess,json,os
           from pathlib import Path
-          def git(*v):return subprocess.check_output(['git',*v]).decode().strip()
-          def post(endpoint,obj):return json.loads(subprocess.check_output(['gh','api','repos/'+os.environ['GITHUB_REPOSITORY']+'/git/'+endpoint,'-X','POST','--input','-'],input=json.dumps(obj).encode()))['sha']
-          files=git('diff','--name-only').splitlines(); entries=[]
-          for path in files:
-              value=Path(path).read_text();sha=post('blobs',{'encoding':'utf-8','content':value});assert sha==git('hash-object',path);entries.append({'path':path,'mode':'100644','type':'blob','sha':sha})
-          tree=post('trees',{'base_tree':git('rev-parse','HEAD^{tree}'),'tree':entries});Path('/tmp/session-results/tree').write_text(tree+'\n');print(tree,files)
+          p=Path('resources/admin/web-session.e2e.cjs');s=p.read_text().replace("field(19,field(2,'fixture-relay'))","field(19,join(field(2,'fixture-relay'),field(7,'1.5.3')))")
+          s=s.replace("page.on('pageerror',e=>errors.push(e.message));","page.on('pageerror',e=>{if(errors.length<8)errors.push(e.stack||String(e));});page.on('console',m=>{if(['error','warning'].includes(m.type())) console.log(m.type(),m.text().slice(0,450));});")
+          s=s.replace("    relay.send(field(19", "    if(process.env.SESSION_SCREENSHOT){await page.waitForTimeout(350);await page.screenshot({path:process.env.SESSION_SCREENSHOT.replace('desktop.png','password.png')});}\n    relay.send(field(19")
+          p.write_text(s)
           PY
-      - name: Run JS and bridge tests
-        run: node --test resources/web/js/tests/*.cjs resources/admin/client-local.test.cjs resources/admin/app.test.cjs > /tmp/session-results/node.log 2>&1
-      - name: Install Chromium
-        if: ${{ !cancelled() }}
-        run: |
           npm --prefix resources/admin install --no-save --no-package-lock --no-audit --no-fund playwright@1.56.0
-          resources/admin/node_modules/.bin/playwright install --with-deps chromium > /tmp/browser-setup.log 2>&1
-      - name: Test installer sources in Chromium
-        if: ${{ !cancelled() }}
-        run: node --test --test-name-pattern='browser-local installer' resources/admin/browser.e2e.cjs > /tmp/session-results/installer.log 2>&1
-      - name: Test session authentication and visible desktop in Chromium
-        if: ${{ !cancelled() }}
+          resources/admin/node_modules/.bin/playwright install --with-deps chromium >/tmp/install.log 2>&1
+          node --test resources/admin/web-session.e2e.cjs > /tmp/protocol/test.log 2>&1
+      - name: Save protocol test
+        if: always()
         env:
-          SESSION_SCREENSHOT: /tmp/session-results/desktop.png
-        run: node --test resources/admin/web-session.e2e.cjs > /tmp/session-results/session.log 2>&1
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp resources/admin/web-session.e2e.cjs /tmp/protocol/
+          jq -Rs '{content:.,encoding:"utf-8"}' resources/admin/web-session.e2e.cjs | gh api repos/$GITHUB_REPOSITORY/git/blobs --input - --jq .sha > /tmp/protocol/test.sha
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: session-results
-          path: /tmp/session-results
+          name: protocol
+          path: /tmp/protocol
           retention-days: 1
