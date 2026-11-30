@@ -1,0 +1,34 @@
+name: Check peer removal changes
+on:
+  push:
+    branches: [master]
+    paths: [.github/workflows/check-peer-removal.yml]
+permissions:
+  contents: write
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 344adb7c54c6b439c67eb3e20358c97f12638fda
+          persist-credentials: false
+      - name: Check controller and service changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json,subprocess,os
+          from pathlib import Path
+          def save(p,s,sha):
+              assert subprocess.check_output(['git','hash-object','--stdin'],input=s.encode()).decode().strip()==sha,p
+              api='repos/'+os.environ['GITHUB_REPOSITORY']+'/git/blobs'
+              assert json.loads(subprocess.check_output(['gh','api','-X','POST',api,'--input','-'],input=json.dumps({'content':s,'encoding':'utf-8'}).encode()))['sha']==sha
+          p=Path('http/controller/admin/peer.go');s=p.read_text().replace('\t"strings"','\t"errors"').replace('tx=tx.Where("uuid IN ?",strings.Split(query.Uuids,","))','tx = service.DirectoryPeerUUIDs(tx, query.Uuids)').replace('tx.Where("uuid in (?)", query.Uuids)','service.DirectoryPeerUUIDs(tx, query.Uuids)');a=s.index('\tu := service.AllService.PeerService.InfoByRowId(f.RowId)',s.index('func (ct *Peer) Delete(c'));b=s.index('\n}',a);s=s[:a]+'\tct.deleteRows(c, []uint{id})'+s[b:];a=s.index('\tif hasScopedManagementRole(c)',s.index('func (ct *Peer) BatchDelete'));b=s.index('\n}',a)
+          new='\tct.deleteRows(c, f.RowIds)\n}\n\nfunc (ct *Peer) deleteRows(c *gin.Context, ids []uint) {\n\tscope := service.AdminRoleAccess{Global: true}\n\tif value, exists := c.Get("adminRoleScope"); exists {\n\t\tvar ok bool\n\t\tif scope, ok = value.(service.AdminRoleAccess); !ok {\n\t\t\tresponse.Fail(c, 403, "当前账户无权删除这些设备")\n\t\t\treturn\n\t\t}\n\t}\n\terr := service.AllService.PeerService.DeleteInScope(ids, scope)\n\tif errors.Is(err, gorm.ErrRecordNotFound) {\n\t\tif scope.Global {\n\t\t\tresponse.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))\n\t\t} else {\n\t\t\tresponse.Fail(c, 403, "部分设备不存在或不在允许的管理范围内")\n\t\t}\n\t\treturn\n\t}\n\tif err != nil {\n\t\tresponse.Error(c, err.Error())\n\t\treturn\n\t}\n\tresponse.Success(c, nil)'
+          save(p,s[:a]+new+s[b:],'f437902afef8ac378053c9a73089b09bd6ce13b9')
+          p=Path('http/controller/admin/my/peer.go');s=p.read_text().replace('import (','import (\n\t"errors"',1).replace('tx.Where("uuid in (?)", query.Uuids)','service.DirectoryPeerUUIDs(tx, query.Uuids)');a=s.index('\tpeer := service.AllService.PeerService.InfoByRowId(input.RowId)');s=s[:a]+'\terr := service.AllService.PeerService.DeleteInScope([]uint{input.RowId}, service.AdminRoleAccess{UserIDs: []uint{user.Id}})\n\tif errors.Is(err, gorm.ErrRecordNotFound) {\n\t\tresponse.Fail(c, 403, "您没有删除该设备的权限")\n\t\treturn\n\t}\n\tif err != nil {\n\t\tresponse.Error(c, err.Error())\n\t\treturn\n\t}\n\tresponse.Success(c, nil)\n}\n';save(p,s,'717cc66dfd9c354ae17c3ee47a85e76379301afc')
+          p=Path('service/peer.go');s=p.read_text();a=s.index('\tif u==nil||u.RowId==0');b=s.index('\n}',a);s=s[:a]+'\tif u == nil || u.RowId == 0 {\n\t\treturn gorm.ErrRecordNotFound\n\t}\n\treturn ps.DeleteInScope([]uint{u.RowId}, AdminRoleAccess{Global: true})'+s[b:];a=s.index('\tif len(ids)==0',s.index('func (ps *PeerService) BatchDelete'));b=s.index('\n}',a);save(p,s[:a]+'\treturn ps.DeleteInScope(ids, AdminRoleAccess{Global: true})'+s[b:],'1f11d6accff8fb4844700b34d52099fa532c55b1')
+          p=Path('service/user.go');s=p.read_text().replace('return DB.Where("device_uuid = ?", uuid).Delete(&model.UserToken{}).Error','return revokeDeviceTokens(DB, []string{uuid})').replace('return DB.Where("device_uuid in (?)", uuids).Delete(&model.UserToken{}).Error','return revokeDeviceTokens(DB, uuids)');save(p,s,'0af6d78cada5372ef04c41d477732fea3657c72a')
+          PY
