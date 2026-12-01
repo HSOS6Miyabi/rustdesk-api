@@ -167,3 +167,35 @@ other = "Prohibido."
 description = "Register success, wait admin confirm."
 one = "Registro exitoso, espere la confirmación del administrador."
 other = "Registro exitoso, espere la confirmación del administrador."
+[AuthorizationLanguage]
+other = "es"
+
+[AuthorizationHeading]
+other = "Autorización de cuenta"
+
+[AuthorizationSuccessTitle]
+other = "Autorización completada"
+
+[AuthorizationFailedTitle]
+other = "No se pudo completar el inicio de sesión"
+
+[AuthorizationReturnHint]
+other = "Vuelve a RustDesk. El cliente completará el inicio de sesión automáticamente."
+
+[AuthorizationRetryHint]
+other = "Vuelve a RustDesk e inicia una nueva solicitud de acceso."
+
+[AuthorizationLinkedTitle]
+other = "Cuenta vinculada"
+
+[AuthorizationLinkedHint]
+other = "Tu identidad se ha vinculado. Puedes volver a la página donde empezaste."
+
+[AuthorizationClose]
+other = "Cerrar esta página"
+
+[AuthorizationConsole]
+other = "Abrir consola"
+
+[AuthorizationCloseHint]
+other = "Puedes cerrar esta pestaña manualmente y volver a RustDesk."

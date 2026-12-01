@@ -167,3 +167,36 @@ other = "Заблокировано."
 description = "Register success wait admin confirm."
 one = "Регистрация прошла успешно, ожидайте подтверждения администратора."
 other = "Регистрация прошла успешно, ожидайте подтверждения администратора."
+
+[AuthorizationLanguage]
+other = "ru"
+
+[AuthorizationHeading]
+other = "Авторизация учётной записи"
+
+[AuthorizationSuccessTitle]
+other = "Авторизация завершена"
+
+[AuthorizationFailedTitle]
+other = "Не удалось завершить вход"
+
+[AuthorizationReturnHint]
+other = "Вернитесь в RustDesk. Клиент автоматически завершит вход."
+
+[AuthorizationRetryHint]
+other = "Вернитесь в RustDesk и начните новый запрос на вход."
+
+[AuthorizationLinkedTitle]
+other = "Учётная запись привязана"
+
+[AuthorizationLinkedHint]
+other = "Учётная запись привязана. Вы можете вернуться на исходную страницу."
+
+[AuthorizationClose]
+other = "Закрыть страницу"
+
+[AuthorizationConsole]
+other = "Открыть консоль"
+
+[AuthorizationCloseHint]
+other = "Вы можете закрыть эту вкладку вручную и вернуться в RustDesk."

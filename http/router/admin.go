@@ -214,6 +214,7 @@ func OauthBind(rg *gin.RouterGroup) {
 	{
 		cont := &admin.Oauth{}
 		aR.POST("/confirm", cont.Confirm)
+		aR.POST("/cancel", cont.Cancel)
 		aR.POST("/bind", cont.ToBind)
 		aR.POST("/bindConfirm", cont.BindConfirm)
 		aR.POST("/unbind", cont.Unbind)

@@ -6,3 +6,5 @@ release
 data/rustdeskapi.db
 # The complete GeoIP database is included in release packages and Docker builds.
 resources/geoip/*.mmdb
+
+/oauth-test-results/
