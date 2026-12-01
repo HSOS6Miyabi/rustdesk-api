@@ -9,6 +9,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/request/admin"
 	adminReq "github.com/lejianwen/rustdesk-api/v2/http/request/admin"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
+	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
 )
 
@@ -24,10 +25,22 @@ func (o *Oauth) Info(c *gin.Context) {
 	}
 	v := service.AllService.OauthService.GetOauthCache(code)
 	if v == nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
-	response.Success(c, v)
+	response.Success(c, authorizationDetails(v))
+}
+
+// authorizationDetails contains only the information displayed during consent.
+func authorizationDetails(v *service.OauthCacheItem) gin.H {
+	return gin.H{
+		"id": v.Id, "op": v.Op, "action": v.Action,
+		"device_name": v.DeviceName, "device_os": v.DeviceOs, "device_type": v.DeviceType,
+		"name": v.Name, "username": v.Username, "email": v.Email,
+		"authorized": v.UserId != 0,
+		"can_bind":   v.Action == service.OauthActionTypeLogin && v.Op != model.OauthTypeWebauth && v.OpenId != "",
+		"return_to":  service.SafeConsoleReturnPath(v.ReturnTo),
+	}
 }
 
 func (o *Oauth) ToBind(c *gin.Context) {
@@ -58,9 +71,9 @@ func (o *Oauth) ToBind(c *gin.Context) {
 		Verifier: verifier,
 		Nonce:    nonce,
 	}, 5*60); err != nil {
-        response.Error(c, "无法保存授权状态，请重试")
-        return
-    }
+		response.Error(c, "无法保存授权状态，请重试")
+		return
+	}
 
 	response.Success(c, gin.H{
 		"code": state,
@@ -85,13 +98,21 @@ func (o *Oauth) Confirm(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
+	if v.Action != service.OauthActionTypeLogin || v.Op != model.OauthTypeWebauth || v.UserId != 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
+	if u == nil || u.Id == 0 || !service.AllService.UserService.CheckUserEnable(u) {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
+	}
 	v.UserId = u.Id
 	if err := service.AllService.OauthService.SetOauthCache(j.Code, v, 0); err != nil {
-        response.Error(c, "无法更新授权状态，请重试")
-        return
-    }
-	response.Success(c, v)
+		response.Error(c, "无法更新授权状态，请重试")
+		return
+	}
+	response.Success(c, authorizationDetails(v))
 }
 
 func (o *Oauth) BindConfirm(c *gin.Context) {
@@ -111,8 +132,17 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
+	if oauthCache.Action != service.OauthActionTypeLogin || oauthCache.Op == model.OauthTypeWebauth ||
+		oauthCache.OpenId == "" || oauthCache.UserId != 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	oauthUser := oauthCache.ToOauthUser()
 	user := service.AllService.UserService.CurUser(c)
+	if user == nil || user.Id == 0 || !service.AllService.UserService.CheckUserEnable(user) {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
+	}
 	err = oauthService.BindOauthUser(user.Id, oauthUser, oauthCache.Op)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "BindFail"))
@@ -121,10 +151,31 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 
 	oauthCache.UserId = user.Id
 	if err := oauthService.SetOauthCache(j.Code, oauthCache, 0); err != nil {
-        response.Error(c, "无法更新授权状态，请重试")
-        return
-    }
-	response.Success(c, oauthCache)
+		response.Error(c, "无法更新授权状态，请重试")
+		return
+	}
+	response.Success(c, authorizationDetails(oauthCache))
+}
+
+// Cancel ends a pending browser authorization request.
+func (o *Oauth) Cancel(c *gin.Context) {
+	var form adminReq.OauthConfirmForm
+	if err := c.ShouldBindJSON(&form); err != nil || form.Code == "" {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	pending := service.AllService.OauthService.GetOauthCache(form.Code)
+	if pending == nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+		return
+	}
+	if pending.Action != service.OauthActionTypeLogin || pending.UserId != 0 ||
+		(pending.Op != model.OauthTypeWebauth && pending.OpenId == "") {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	service.AllService.OauthService.DeleteOauthCache(form.Code)
+	response.Success(c, nil)
 }
 
 func (o *Oauth) Unbind(c *gin.Context) {
@@ -240,7 +291,9 @@ func (o *Oauth) List(c *gin.Context) {
 		return
 	}
 	res := service.AllService.OauthService.List(query.Page, query.PageSize, nil, query.SortBy, query.SortDir)
-	for _, provider := range res.Oauths { provider.ClientSecret = "" }
+	for _, provider := range res.Oauths {
+		provider.ClientSecret = ""
+	}
 	response.Success(c, res)
 }
 
@@ -276,7 +329,9 @@ func (o *Oauth) Update(c *gin.Context) {
 		response.Fail(c, 101, "OAuth provider not found")
 		return
 	}
-	if strings.TrimSpace(u.ClientSecret) == "" { u.ClientSecret = existing.ClientSecret }
+	if strings.TrimSpace(u.ClientSecret) == "" {
+		u.ClientSecret = existing.ClientSecret
+	}
 	if _, err := service.AllService.GroupService.ValidateAutoGroupIDs(u.AutoGroupIds); err != nil {
 		response.Fail(c, 101, err.Error())
 		return

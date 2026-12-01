@@ -259,7 +259,7 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, err.Error()))
 		return
 	}
-	returnTo := service.SafeWebClientReturnPath(f.ReturnTo)
+	returnTo := service.SafeConsoleReturnPath(f.ReturnTo)
 
 	if err := service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
 		Action:     service.OauthActionTypeLogin,
@@ -293,6 +293,11 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 // @Failure 500 {object} response.Response
 // @Router /admin/oidc/auth-query [get]
 func (ct *Login) OidcAuthQuery(c *gin.Context) {
+	pending := service.AllService.OauthService.GetOauthCache(c.Query("code"))
+	if pending == nil || pending.DeviceType != model.LoginLogClientWebAdmin {
+		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+		return
+	}
 	o := &api.Oauth{}
 	u, ut := o.OidcAuthQueryPre(c)
 	if ut == nil {
