@@ -84,3 +84,17 @@ ldap:
     sync: false         # If true, the user will be synchronized to the database when the user logs in. If false, the user will be synchronized to the database when the user be created.
     admin-group: "cn=admin,dc=example,dc=com" # The group name of the admin group, if the user is in this group, the user will be an admin.
     allow-group: "cn=users,dc=example,dc=com" # The group name of the users group, if the user is in this group, the user will be an login. 
+
+# Application-owned private files. Restart the API after changing these settings.
+storage:
+  type: local
+  local-dir: data/files
+  max-bytes: 67108864
+  timeout-seconds: 60
+  s3-endpoint: ""
+  s3-region: us-east-1
+  s3-bucket: ""
+  s3-prefix: ""
+  s3-access-key-id: ""
+  s3-secret-access-key: ""
+  s3-session-token: ""

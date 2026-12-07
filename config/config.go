@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"github.com/spf13/viper"
+	"github.com/lejianwen/rustdesk-api/v2/lib/storage"
 	"strings"
 	"time"
 )
@@ -46,6 +47,7 @@ type Config struct {
 	Redis      Redis
 	Cache      Cache
 	Oss        Oss
+	Storage    storage.Options
 	Jwt        Jwt
 	Rustdesk   Rustdesk
 	Proxy      Proxy
@@ -70,6 +72,11 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	v.AutomaticEnv()
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.SetEnvPrefix("RUSTDESK_API")
+	v.SetDefault("storage.type", "local")
+	v.SetDefault("storage.local-dir", storage.DefaultDirectory)
+	v.SetDefault("storage.max-bytes", storage.DefaultMaxBytes)
+	v.SetDefault("storage.timeout-seconds", storage.DefaultTimeoutSeconds)
+	v.SetDefault("storage.s3-region", storage.DefaultRegion)
 	// Bind every declared application field. AutomaticEnv alone does not
 	// enumerate environment-only keys during Viper.Unmarshal.
 	for _, setting := range SettingDefinitions() {
