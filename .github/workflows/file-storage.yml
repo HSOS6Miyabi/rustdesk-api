@@ -45,7 +45,15 @@ jobs:
         run: go test -race ./lib/storage -count=1 -v
       - name: Verify all test objects were removed
         run: |
-          aws --endpoint-url "$STORAGE_TEST_S3_ENDPOINT" s3api list-objects-v2 --bucket "$STORAGE_TEST_S3_BUCKET" --query KeyCount --output text | grep -x 0
+          aws --endpoint-url "$STORAGE_TEST_S3_ENDPOINT" s3api list-objects-v2 --bucket "$STORAGE_TEST_S3_BUCKET" --output json > "$RUNNER_TEMP/storage-test/objects.json"
+          python3 - "$RUNNER_TEMP/storage-test/objects.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as file:
+              result = json.load(file)
+          # POSIX-backed gateways may represent empty directories as zero-byte markers.
+          files = [obj for obj in result.get("Contents", []) if not (obj["Key"].endswith("/") and obj["Size"] == 0)]
+          assert not files, files
+          PY
       - name: Stop test server
         if: always()
         run: |
