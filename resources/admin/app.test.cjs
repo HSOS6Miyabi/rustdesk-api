@@ -130,7 +130,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
     const location = new URL(String(url), "https://example.test");
     const endpoint = location.pathname.replace(/^\/api\/admin/, "");
     calls.push({ endpoint, method: options?.method || "GET", query:location.search });
-    if(behavior.beforeRequest)await behavior.beforeRequest(endpoint);
+    if(behavior.beforeRequest)await behavior.beforeRequest(endpoint,options);
     if(endpoint==="/oidc/auth-query"){
       if(behavior.oidcNetworkError)throw Error("Network unavailable");
       if(behavior.oidcError)return {ok:true,status:200,async json(){
@@ -1480,4 +1480,37 @@ test('overview counts distinct contacts and tolerates damaged navigation prefere
   app.fixtures['/contact/list']={incoming:[{user_id:4}],outgoing:[{user_id:4},{user_id:9}]};
   await app.settle();
   assert.match(app.root.innerHTML,/metric-value">2<\/div><div class="metric-label">联系人数量/);
+});
+
+
+test("storage settings save edited backend and credentials in a single request",async()=>{
+  const writes=[];
+  const app=createConsole(true,{}, {}, {beforeRequest(endpoint,options){
+    if(endpoint==="/settings/overrides")writes.push(JSON.parse(options.body));
+  }});
+  const fields=[
+    {key:"storage.type",name:"文件存储类型",current_value:"local"},
+    {key:"storage.s3-endpoint",name:"S3 服务地址",current_value:""},
+    {key:"storage.s3-bucket",name:"S3 存储桶",current_value:""},
+    {key:"storage.s3-access-key-id",name:"S3 访问标识",sensitive:true},
+    {key:"storage.s3-secret-access-key",name:"S3 访问密钥",sensitive:true},
+    {key:"storage.s3-session-token",name:"S3 临时会话令牌",sensitive:true,override_enabled:true},
+    {key:"storage.local-dir",name:"本地文件目录",current_value:"data/files"}
+  ];
+  app.fixtures["/settings/effective"].items.push(...fields.map(x=>({category:"文件存储",active:true,bootstrap:true,value_type:"string",source:"配置文件",...x})));
+  await app.settle();await app.open("settings");
+  await app.events.click({target:{closest:()=>({dataset:{action:"settings-tab",tab:"storage"}})}});
+  await app.events.click({target:{closest:()=>({dataset:{action:"settings-category",category:"文件存储"}})}});
+  assert.match(app.root.innerHTML,/保存文件存储配置/);
+  assert.match(app.root.innerHTML,/清空此凭据/);
+  const values={"storage.type":"s3","storage.s3-endpoint":"https://storage.example.test","storage.s3-bucket":"avatars","storage.s3-access-key-id":"new-access","storage.s3-secret-access-key":"new-secret","storage.s3-session-token":"","storage.local-dir":"data/files"};
+  const original=app.document.getElementById;
+  app.document.getElementById=id=>id==="setting-value-storage.s3-session-token-clear"?{checked:true}:
+    Object.prototype.hasOwnProperty.call(values,id.replace("setting-value-",""))?{value:values[id.replace("setting-value-","")]}:original(id);
+  await app.action("storage-settings-save");
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].bootstrap_version,0);
+  assert.deepEqual(Object.fromEntries(writes[0].changes.map(x=>[x.key,x.value])),{
+    "storage.type":"s3","storage.s3-endpoint":"https://storage.example.test","storage.s3-bucket":"avatars","storage.s3-access-key-id":"new-access","storage.s3-secret-access-key":"new-secret","storage.s3-session-token":""
+  });
 });

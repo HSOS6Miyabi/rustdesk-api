@@ -2175,6 +2175,7 @@
       const status=item.pending_restart?
         '<span class="pill warn">待重启生效</span>':
         '<span class="pill muted">运行中</span>';
+      const storageField=item.key.startsWith("storage.");
       return '<article class="panel settings-item" data-setting-item="'+esc(item.key)+'">'+
         '<div class="panel-header settings-item-head"><div><h2 class="panel-title">'+esc(item.name)+'</h2>'+
         '<p class="panel-sub"><code>'+esc(item.key)+'</code></p></div>'+status+'</div>'+
@@ -2188,7 +2189,9 @@
         (item.bootstrap?'本机启动设置':'数据库中的应用设置')+' · 修改后重新启动 API</p>'+
         (item.active?
           '<div class="field"><label for="'+esc(id)+'">网页覆盖值</label>'+input+'</div>'+
-          '<div class="settings-item-actions"><button type="button" class="btn btn-primary btn-sm" data-action="setting-save" data-id="'+esc(item.key)+'">保存并启用覆盖</button>'+
+          (storageField&&item.sensitive?'<label class="settings-item-meta"><input type="checkbox" id="'+esc(id+'-clear')+'"> 清空此凭据</label>':"")+
+          '<div class="settings-item-actions">'+(storageField?'<button type="button" class="btn btn-primary btn-sm" data-action="storage-settings-save">保存文件存储配置</button>':
+          '<button type="button" class="btn btn-primary btn-sm" data-action="setting-save" data-id="'+esc(item.key)+'">保存并启用覆盖</button>')+
           (item.override_enabled?'<button type="button" class="btn btn-sm" data-action="setting-reset" data-id="'+esc(item.key)+'">关闭网页覆盖</button>':"")+
           '</div>':'<p class="settings-item-meta">此项尚未在当前程序中使用。</p>')+
         '</div></article>';
@@ -3204,6 +3207,33 @@
       if(!pages[activeKey()]?.columns?.some(([column])=>column===key))return;
       state.sort[state.page]={key,dir:order.key===key&&order.dir===1?-1:1};
       state.pageNo=1;await load();return;
+    }
+    if(a==="storage-settings-save"){
+      const current=state.settings;
+      if(!current)return;
+      const changes=[];
+      for(const item of current.items.filter(x=>x.active&&x.key.startsWith("storage."))){
+        const field=document.getElementById("setting-value-"+item.key);
+        if(!field)continue;
+        const clear=item.sensitive&&document.getElementById("setting-value-"+item.key+"-clear")?.checked;
+        if(item.sensitive){
+          if(clear)changes.push({key:item.key,enabled:true,value:""});
+          else if(field.value!=="")changes.push({key:item.key,enabled:true,value:field.value});
+        }else{
+          const saved=item.override_enabled?item.stored_value:item.current_value;
+          if(field.value!==String(saved??""))changes.push({key:item.key,enabled:true,value:field.value});
+        }
+      }
+      if(!changes.length){toast("没有需要保存的文件存储配置");return;}
+      if(!window.confirm("保存全部已编辑的文件存储配置？切换存储位置前，请先迁移现有文件。保存后需要重新启动 API。"))return;
+      const payload={bootstrap_version:current.bootstrap_version,database_version:current.database_version,changes};
+      el.disabled=true;
+      try{
+        await request("/settings/validate","POST",payload);
+        await request("/settings/overrides","PATCH",payload);
+        toast("已保存文件存储配置，重启 API 后生效");await load();
+      }catch(e){toast(e.message,true);}finally{el.disabled=false;}
+      return;
     }
     if(a==="setting-save"||a==="setting-reset"){
       const item=state.settings?.items?.find(x=>x.key===el.dataset.id);
