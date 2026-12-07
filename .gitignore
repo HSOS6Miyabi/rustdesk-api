@@ -6,3 +6,7 @@ release
 data/rustdeskapi.db
 # The complete GeoIP database is included in release packages and Docker builds.
 resources/geoip/*.mmdb
+
+# Application-owned files and private startup configuration.
+/data/files/
+/data/settings-bootstrap.json*

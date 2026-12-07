@@ -172,3 +172,34 @@ func TestInvalidStorageConfiguration(t *testing.T) {
 		if s, err := New(opts); err == nil { s.Close(); t.Fatalf("invalid configuration accepted: %s", opts.Type) }
 	}
 }
+
+func TestLocalStorageIsolation(t *testing.T) {
+	parent := t.TempDir()
+	public := filepath.Join(parent, "resources")
+	private := filepath.Join(parent, "private")
+	if err := os.MkdirAll(public, 0700); err != nil { t.Fatal(err) }
+	store, err := New(Options{LocalDir: private})
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	if err := store.CheckIsolation(public); err != nil { t.Fatal(err) }
+	for _, path := range []string{parent, private, filepath.Join(private, "uncreated", "public")} {
+		if err := store.CheckIsolation(path); err == nil { t.Fatalf("accepted overlapping directory %s", path) }
+	}
+	alias := filepath.Join(parent, "alias")
+	if err := os.Symlink(private, alias); err == nil {
+		if err := store.CheckIsolation(filepath.Join(alias, "public")); err == nil { t.Fatal("accepted symlink to private directory") }
+	}
+}
+
+// Run against a real S3-compatible server when an integration endpoint is supplied.
+func TestS3Integration(t *testing.T) {
+	endpoint := os.Getenv("STORAGE_TEST_S3_ENDPOINT")
+	if endpoint == "" { t.Skip("S3 integration endpoint is not configured") }
+	store, err := New(Options{Type: "s3", S3Endpoint: endpoint,
+		S3Bucket: os.Getenv("STORAGE_TEST_S3_BUCKET"), S3Prefix: "integration",
+		S3AccessKeyID: os.Getenv("STORAGE_TEST_S3_ACCESS_KEY"),
+		S3SecretAccessKey: os.Getenv("STORAGE_TEST_S3_SECRET_KEY"), TimeoutSeconds: 10})
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	roundTrip(t, store)
+}

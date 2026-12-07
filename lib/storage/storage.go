@@ -13,6 +13,7 @@ import (
 	"io"
 	"mime"
 	"path/filepath"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -124,6 +125,41 @@ func NewKey(namespace, extension string) (string, error) {
 	}
 	if err := ValidateKey(key); err != nil { return "", err }
 	return key, nil
+}
+
+// CheckIsolation rejects a local storage directory overlapping any public resource
+// tree, including aliases introduced through existing symbolic links.
+func (s *Store) CheckIsolation(publicDirs ...string) error {
+	local, ok := s.backend.(*localBackend)
+	if !ok { return nil }
+	for _, dir := range publicDirs {
+		if dir == "" { continue }
+		resolved, err := resolvePath(dir)
+		if err != nil { return err }
+		if pathContains(local.root, resolved) || pathContains(resolved, local.root) {
+			return errors.New("local file storage must be separate from public resource directories")
+		}
+	}
+	return nil
+}
+
+// Resolve existing ancestors as well as paths that have not been created yet.
+func resolvePath(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil { return "", err }
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err == nil { return resolved, nil }
+	if !os.IsNotExist(err) { return "", err }
+	parent := filepath.Dir(absolute)
+	if parent == absolute { return "", err }
+	resolved, err = resolvePath(parent)
+	if err != nil { return "", err }
+	return filepath.Join(resolved, filepath.Base(absolute)), nil
+}
+
+func pathContains(parent, child string) bool {
+	relative, err := filepath.Rel(parent, child)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
 func (s *Store) MaxBytes() int64 { return s.maxBytes }

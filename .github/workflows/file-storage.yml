@@ -1,0 +1,47 @@
+name: Verify file storage
+on:
+  push:
+    branches: [master, 'feature/**']
+    paths: ['lib/storage/**', 'service/file_storage.go', 'config/**', 'conf/config.yaml', '.github/workflows/file-storage.yml']
+  pull_request:
+    paths: ['lib/storage/**', 'service/file_storage.go', 'config/**', 'conf/config.yaml', '.github/workflows/file-storage.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      STORAGE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+      STORAGE_TEST_S3_BUCKET: rustdesk-test
+      STORAGE_TEST_S3_ACCESS_KEY: storage-test-user
+      STORAGE_TEST_S3_SECRET_KEY: storage-test-password
+      AWS_ACCESS_KEY_ID: storage-test-user
+      AWS_SECRET_ACCESS_KEY: storage-test-password
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_PAGER: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Start a private S3-compatible test server
+        run: |
+          docker run -d --name rustdesk-storage-test -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER="$AWS_ACCESS_KEY_ID" -e MINIO_ROOT_PASSWORD="$AWS_SECRET_ACCESS_KEY" \
+            quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z server /data
+          for i in $(seq 1 40); do
+            if curl -fsS "$STORAGE_TEST_S3_ENDPOINT/minio/health/ready"; then break; fi
+            sleep 1
+          done
+          aws --endpoint-url "$STORAGE_TEST_S3_ENDPOINT" s3api create-bucket --bucket "$STORAGE_TEST_S3_BUCKET"
+      - name: Exercise local and real S3 storage under the race detector
+        run: go test -race ./lib/storage -count=1 -v
+      - name: Verify all test objects were removed
+        run: |
+          aws --endpoint-url "$STORAGE_TEST_S3_ENDPOINT" s3api list-objects-v2 --bucket "$STORAGE_TEST_S3_BUCKET" --query KeyCount --output text | grep -x 0
+      - name: Stop test server
+        if: always()
+        run: docker rm -f rustdesk-storage-test || true
