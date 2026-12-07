@@ -31,7 +31,7 @@ jobs:
         run: |
           docker run -d --name rustdesk-storage-test -p 127.0.0.1:9000:9000 \
             -e MINIO_ROOT_USER="$AWS_ACCESS_KEY_ID" -e MINIO_ROOT_PASSWORD="$AWS_SECRET_ACCESS_KEY" \
-            quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z server /data
+            docker.io/minio/minio:RELEASE.2025-04-22T22-12-26Z server /data
           for i in $(seq 1 40); do
             if curl -fsS "$STORAGE_TEST_S3_ENDPOINT/minio/health/ready"; then break; fi
             sleep 1
