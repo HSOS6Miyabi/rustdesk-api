@@ -14,6 +14,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var invitationUsername = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{2,63}$`)
@@ -24,17 +25,6 @@ func InviteUser(email string,groupID,inviterID uint,days int)error{
 	if err!=nil||parsed.Address!=email||len(email)>253{return errors.New("valid invitee email address is required")}
 	if inviterID==0||days<1||days>30{return errors.New("invalid invitation parameters")}
 	if groupID==0{groupID=1}
-	var groupCount int64
-	if err:=DB.Model(&model.Group{}).Where("id = ?",groupID).Count(&groupCount).Error;err!=nil{return err}
-	if groupCount!=1{return errors.New("user group does not exist")}
-	var exists int64
-	if err:=DB.Model(&model.User{}).Where("email = ?",email).Count(&exists).Error;err!=nil{return err}
-	if exists!=0{return errors.New("email already belongs to an account")}
-	now:=time.Now().Unix()
-	if err:=DB.Model(&model.UserInvitation{}).Where(
-		"email = ? AND accepted_at = 0 AND revoked_at = 0 AND expires_at > ?",email,now).
-		Count(&exists).Error;err!=nil{return err}
-	if exists!=0{return errors.New("an active invitation already exists for this email")}
 	settings,err:=currentMailSettings()
 	if err!=nil{return err}
 	if !settings.Enabled||settings.BaseURL==""{
@@ -48,8 +38,13 @@ func InviteUser(email string,groupID,inviterID uint,days int)error{
 		TokenHash:passwordResetHash(raw),ExpiresAt:time.Now().AddDate(0,0,days).Unix(),
 	}
 	if err := DB.Transaction(func(tx *gorm.DB) error {
+		// Account deletion locks the inviter and owned groups before revoking invitations.
+		var inviter model.User
+		err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Select("id", "status").
+			Where("id = ? AND status = ?", inviterID, model.COMMON_STATUS_ENABLE).Take(&inviter).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) { return errors.New("inviter account is unavailable") }
+		if err != nil { return err }
 		if _, err := lockMembershipGroup(tx, groupID); err != nil { return err }
-		// Recheck the pending invitation and account after acquiring the group lock.
 		var count int64
 		if err := tx.Model(&model.User{}).Where("email = ?", email).Count(&count).Error; err != nil { return err }
 		if count != 0 { return errors.New("email already belongs to an account") }

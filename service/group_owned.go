@@ -49,12 +49,13 @@ func (gs *GroupService) CreateOwnedGroup(ownerId uint, name string, kind int) (*
 	if ownerId == 0 || !validGroupName(name) || !validGroupType(kind) {
 		return nil, errors.New("invalid group configuration")
 	}
-	user := &model.User{}
-	if err := DB.Where("id = ? AND status = ?", ownerId, model.COMMON_STATUS_ENABLE).First(user).Error; err != nil {
-		return nil, errors.New("owner account is unavailable")
-	}
 	group := &model.Group{Name: strings.TrimSpace(name), Type: kind, OwnerUserId: ownerId}
 	if err := DB.Transaction(func(tx *gorm.DB) error {
+		var user model.User
+		err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Select("id", "status").
+			Where("id = ? AND status = ?", ownerId, model.COMMON_STATUS_ENABLE).Take(&user).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) { return errors.New("owner account is unavailable") }
+		if err != nil { return err }
 		if err := tx.Create(group).Error; err != nil { return err }
 		return tx.Create(&model.GroupMembership{GroupId:group.Id, UserId:ownerId}).Error
 	}); err != nil { return nil, err }

@@ -269,7 +269,8 @@ func (us *UserService) Delete(u *model.User) error {
 		}
 		deletedAvatar = locked.Avatar
 		var ownedGroups []uint
-		if err := tx.Model(&model.Group{}).Where("owner_user_id = ?", u.Id).
+		if err := tx.Model(&model.Group{}).Clauses(clause.Locking{Strength:"UPDATE"}).
+			Where("owner_user_id = ?", u.Id).Order("id ASC").
 			Pluck("id", &ownedGroups).Error; err != nil { return err }
 		var ownedCollections []uint
 		if err := tx.Model(&model.AddressBookCollection{}).Where("user_id = ?",u.Id).

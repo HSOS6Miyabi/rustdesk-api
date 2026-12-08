@@ -105,3 +105,24 @@ func TestInvitationCannotCreateAccountInDeletedGroup(t *testing.T) {
 		if err := DB.Model(&model.User{}).Where("email = ?",row.Email).Count(&count).Error; err != nil || count != 0 { t.Fatalf("orphan account was created: %d %v",count,err) }
 	}
 }
+
+func TestInvitationRequiresExistingEnabledInviter(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.UserInvitation{},&model.SMTPSetting{}); err != nil { t.Fatal(err) }
+	users := seedGroups(t)
+	if _,err := SaveMailSettings(MailSettingsInput{
+		Enabled:true,Host:"127.0.0.1",Port:1,Security:"none",
+		SenderEmail:"team@example.test",BaseURL:"https://desk.example.test",
+	}); err != nil { t.Fatal(err) }
+	if err := DB.Model(users["other"]).Update("status",model.COMMON_STATUS_DISABLED).Error; err != nil { t.Fatal(err) }
+	for _,id := range []uint{users["other"].Id,999999} {
+		err := InviteUser("new@example.test",2,id,1)
+		if err == nil || err.Error()!="inviter account is unavailable" {
+			t.Fatalf("unavailable inviter %d: %v",id,err)
+		}
+	}
+	var count int64
+	if err := DB.Model(&model.UserInvitation{}).Count(&count).Error; err != nil || count!=0 {
+		t.Fatalf("unavailable inviter created an invitation: %d %v",count,err)
+	}
+}
