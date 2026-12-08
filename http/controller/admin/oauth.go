@@ -55,6 +55,10 @@ func (o *Oauth) ToBind(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	if f.Op == model.OauthTypeWebauth {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 
 	utr := service.AllService.UserService.UserThirdInfo(u.Id, f.Op)
@@ -159,6 +163,10 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 		return
 	}
 
+	if err := service.AllService.GroupService.AutoJoinOAuthGroups(user.Id, oauthCache.Op); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "BindFail"))
+		return
+	}
 	oauthCache.Action = service.OauthActionTypeLogin
 	oauthCache.UserId = user.Id
 	if err := oauthService.SetOauthCache(j.Code, oauthCache, 0); err != nil {

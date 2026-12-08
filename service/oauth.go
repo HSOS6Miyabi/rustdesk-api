@@ -17,6 +17,7 @@ import (
 
 	// "golang.org/x/oauth2/google"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	// "io"
 	"fmt"
 	"net/http"
@@ -51,6 +52,8 @@ type OauthCacheItem struct {
 	Username   string `json:"username"`
 	Name       string `json:"name"`
 	Email      string `json:"email"`
+	VerifiedEmail bool `json:"verified_email,omitempty"`
+	Picture string `json:"picture,omitempty"`
 	Verifier   string `json:"verifier"` // used for oauth pkce
 	Nonce      string `json:"nonce"`
     expiresAt time.Time
@@ -63,6 +66,8 @@ func (oci *OauthCacheItem) ToOauthUser() *model.OauthUser {
 		Username: oci.Username,
 		Name:     oci.Name,
 		Email:    oci.Email,
+		VerifiedEmail: oci.VerifiedEmail,
+		Picture: oci.Picture,
 	}
 }
 
@@ -326,23 +331,25 @@ func (os *OauthService) GetOauthConfig(op string) (err error, oauthInfo *model.O
 
 func getHTTPClientWithProxy() *http.Client {
 	//add timeout 30s
-	timeout := time.Duration(60) * time.Second
-	if Config.Proxy.Enable {
+	timeout := 30 * time.Second
+	fallback := *http.DefaultClient
+	fallback.Timeout = timeout
+	if Config != nil && Config.Proxy.Enable {
 		if Config.Proxy.Host == "" {
 			Logger.Warn("Proxy is enabled but proxy host is empty.")
-			return http.DefaultClient
+			return &fallback
 		}
 		proxyURL, err := url.Parse(Config.Proxy.Host)
 		if err != nil {
 			Logger.Warn("Invalid proxy URL: ", err)
-			return http.DefaultClient
+			return &fallback
 		}
 		transport := &http.Transport{
 			Proxy: http.ProxyURL(proxyURL),
 		}
 		return &http.Client{Transport: transport, Timeout: timeout}
 	}
-	return http.DefaultClient
+	return &fallback
 }
 func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.Provider, code string, verifier string, nonce string, userData interface{}) (err error, client *http.Client) {
 
@@ -364,6 +371,9 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 
 	// 获取 ID Token， github没有id_token
 	rawIDToken, ok := token.Extra("id_token").(string)
+	profile, isOIDC := userData.(*model.OidcUser)
+	if isOIDC && (!ok || rawIDToken == "") { return errors.New("IdTokenVerifyError"), nil }
+	var subject string
 	if ok && rawIDToken != "" {
 		// 验证 ID Token
 		v := provider.Verifier(&oidc.Config{ClientID: oauthConfig.ClientID})
@@ -372,6 +382,7 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 			Logger.Warn("IdTokenVerifyError: ", err2)
 			return errors.New("IdTokenVerifyError"), nil
 		}
+		subject = idToken.Subject
 		if nonce != "" {
 			// 验证 nonce
 			var claims struct {
@@ -403,11 +414,13 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 	}()
 
 	// 解析用户信息
-	if err = json.NewDecoder(resp.Body).Decode(userData); err != nil {
+	if resp.StatusCode != http.StatusOK { return errors.New("GetOauthUserInfoError"), nil }
+	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(userData); err != nil {
 		Logger.Warn("failed decoding user info: ", err)
 		return errors.New("DecodeOauthUserInfoError"), nil
 	}
 
+	if isOIDC && (subject == "" || profile.Sub != subject) { return errors.New("IdTokenVerifyError"), nil }
 	return nil, client
 }
 
@@ -472,14 +485,37 @@ func (os *OauthService) UserThirdInfo(op string, openId string) *model.UserThird
 }
 
 // BindOauthUser: Bind third party account
-func (os *OauthService) BindOauthUser(userId uint, oauthUser *model.OauthUser, op string) error {
-	utr := &model.UserThird{}
-	err, oauthType := os.GetTypeByOp(op)
-	if err != nil {
-		return err
+func lockOAuthProvider(tx *gorm.DB, op string) (*model.Oauth, error) {
+	var provider model.Oauth
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("op = ?", op).Take(&provider).Error
+	if err != nil { return nil, err }
+	return &provider, nil
+}
+
+func bindOAuthUserTx(tx *gorm.DB, userId uint, oauthUser *model.OauthUser, provider *model.Oauth) error {
+	if userId == 0 || oauthUser == nil || strings.TrimSpace(oauthUser.OpenId) == "" {
+		return errors.New("invalid OAuth identity")
 	}
-	utr.FromOauthUser(userId, oauthUser, oauthType, op)
-	return DB.Create(utr).Error
+	var user model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, userId).Error; err != nil { return err }
+	if user.Status != model.COMMON_STATUS_ENABLE { return errors.New("UserDisabled") }
+	var bindings []model.UserThird
+	if err := tx.Where("op = ? AND (open_id = ? OR user_id = ?)", provider.Op, oauthUser.OpenId, userId).Find(&bindings).Error; err != nil { return err }
+	if len(bindings) != 0 {
+		if len(bindings) == 1 && bindings[0].UserId == userId && bindings[0].OpenId == oauthUser.OpenId { return nil }
+		return errors.New("OauthHasBindOtherUser")
+	}
+	var binding model.UserThird
+	binding.FromOauthUser(userId, oauthUser, provider.OauthType, provider.Op)
+	return tx.Create(&binding).Error
+}
+
+func (os *OauthService) BindOauthUser(userId uint, oauthUser *model.OauthUser, op string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		provider, err := lockOAuthProvider(tx, op)
+		if err != nil { return err }
+		return bindOAuthUserTx(tx, userId, oauthUser, provider)
+	})
 }
 
 // UnBindOauthUser: Unbind third party account

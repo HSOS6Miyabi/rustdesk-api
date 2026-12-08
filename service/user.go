@@ -476,60 +476,48 @@ func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
 
 // RegisterByOauth 注册
 func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (error, *model.User) {
-	Lock.Lock("registerByOauth")
-	defer Lock.UnLock("registerByOauth")
-	ut := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId)
-	if ut.Id != 0 {
-		return nil, us.InfoById(ut.UserId)
+	if oauthUser == nil || strings.TrimSpace(oauthUser.OpenId) == "" { return errors.New("invalid OAuth identity"), nil }
+	profile := *oauthUser
+	profile.Email = strings.ToLower(strings.TrimSpace(profile.Email))
+	if !profile.VerifiedEmail { profile.Email = "" }
+
+	// LDAP synchronization and username availability checks use their own connections.
+	// Complete them before acquiring a transaction connection.
+	if profile.Email != "" && Config != nil && Config.Ldap.Enable {
+		_, err := AllService.LdapService.GetUserInfoByEmailLocal(profile.Email)
+		if err != nil && !errors.Is(err, ErrLdapNotEnabled) && !errors.Is(err, ErrLdapUserNotFound) { return err, nil }
 	}
-	err, oauthType := AllService.OauthService.GetTypeByOp(op)
-	if err != nil {
-		return err, nil
-	}
-	//check if this email has been registered
-	email := oauthUser.Email
-	// only email is not empty
-	if email != "" {
-		email = strings.ToLower(email)
-		// update email to oauthUser, in case it contain upper case
-		oauthUser.Email = email
-		// call this, if find user by email, it will update the email to local database
-		user, ldapErr := AllService.LdapService.GetUserInfoByEmailLocal(email)
-		// If we enable ldap, and the error is not ErrLdapUserNotFound, return the error because we could not sure if the user is not found in ldap
-		if !(errors.Is(ldapErr, ErrLdapNotEnabled) || errors.Is(ldapErr, ErrLdapUserNotFound) || ldapErr == nil) {
-			return ldapErr, user
+	name := us.formatUsername(profile.Username)
+	if name == "" { name = "oauth_" + utils.RandomString(16) }
+	name = us.GenerateUsernameByOauth(name)
+	var user model.User
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		provider, err := lockOAuthProvider(tx, op)
+		if err != nil { return err }
+		var bindings []model.UserThird
+		if err := tx.Where("op = ? AND open_id = ?", op, profile.OpenId).Limit(2).Find(&bindings).Error; err != nil { return err }
+		if len(bindings) > 1 { return errors.New("ambiguous OAuth identity") }
+		if len(bindings) == 1 {
+			if err := tx.First(&user, bindings[0].UserId).Error; err != nil { return err }
+			if user.Status != model.COMMON_STATUS_ENABLE { return errors.New("UserDisabled") }
+			return nil
+		}
+		if provider.AutoRegister == nil || !*provider.AutoRegister { return errors.New("OauthRegisterFailed") }
+		if profile.Email != "" {
+			var matches []model.User
+			if err := tx.Where("LOWER(email) = ?", profile.Email).Limit(2).Find(&matches).Error; err != nil { return err }
+			if len(matches) > 1 { return errors.New("ambiguous OAuth email") }
+			if len(matches) == 1 { user = matches[0] }
 		}
 		if user.Id == 0 {
-			// this means the user is not found in ldap, maybe ldao is not enabled
-			user = us.InfoByEmail(email)
+			user = model.User{Username: name, GroupId: 1}
+			profile.ToUser(&user, false)
+			if err := tx.Create(&user).Error; err != nil { return err }
 		}
-		if user.Id != 0 {
-			ut.FromOauthUser(user.Id, oauthUser, oauthType, op)
-			DB.Create(ut)
-			return nil, user
-		}
-	}
-
-	tx := DB.Begin()
-	ut = &model.UserThird{}
-	ut.FromOauthUser(0, oauthUser, oauthType, op)
-	// The initial username should be formatted
-	username := us.formatUsername(oauthUser.Username)
-	usernameUnique := us.GenerateUsernameByOauth(username)
-	user := &model.User{
-		Username: usernameUnique,
-		GroupId:  1,
-	}
-	oauthUser.ToUser(user, false)
-	tx.Create(user)
-	if user.Id == 0 {
-		tx.Rollback()
-		return errors.New("OauthRegisterFailed"), user
-	}
-	ut.UserId = user.Id
-	tx.Create(ut)
-	tx.Commit()
-	return nil, user
+		return bindOAuthUserTx(tx, user.Id, &profile, provider)
+	})
+	if err != nil { return err, nil }
+	return nil, &user
 }
 
 // GenerateUsernameByOauth 生成用户名
@@ -688,7 +676,7 @@ func (us *UserService) VerifyJWT(token string) (uint, error) {
 
 // IsUsernameExists 判断用户名是否存在, it will check the internal database and LDAP(if enabled)
 func (us *UserService) IsUsernameExists(username string) bool {
-	return us.IsUsernameExistsLocal(username) || AllService.LdapService.IsUsernameExists(username)
+	return us.IsUsernameExistsLocal(username) || (Config != nil && Config.Ldap.Enable && AllService.LdapService.IsUsernameExists(username))
 }
 
 func (us *UserService) IsUsernameExistsLocal(username string) bool {
