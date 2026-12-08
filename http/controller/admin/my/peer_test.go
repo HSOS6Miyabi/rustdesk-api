@@ -58,7 +58,10 @@ func TestPersonalDeviceFiltersAndPartialEdits(t *testing.T) {
 		rec := send(http.MethodGet, "/list?"+filter, "")
 		var response struct {
 			Code int `json:"code"`
-			Data model.PeerList `json:"data"`
+			Data struct {
+				Total int64 `json:"total"`
+				Peers []struct { Id string `json:"id"` } `json:"list"`
+			} `json:"data"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || response.Code != 0 ||
 			response.Data.Total != 1 || len(response.Data.Peers) != 1 || response.Data.Peers[0].Id != "mine" {
