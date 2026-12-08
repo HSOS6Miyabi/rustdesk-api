@@ -1041,7 +1041,6 @@
   async function captcha(){const epoch=accountEpoch;try{const result=await request("/captcha");if(epoch===accountEpoch)state.captcha=result.captcha;}catch{if(epoch===accountEpoch)state.captcha=null;}}
   async function handleLogin(form){
     const data=Object.fromEntries(new FormData(form).entries());data.platform="web";
-    const submit=form.querySelector('button[type="submit"]');if(submit.disabled)return;submit.disabled=true;
     const epoch=accountEpoch;
     try{
       const result=await request("/login","POST",data);
@@ -1059,7 +1058,6 @@
       if(returnToWebClient())return;
       state.page="overview";location.hash="#/overview";render();await load();toast("登录成功");
     }catch(e){if(epoch===accountEpoch){toast(e.message,true);await getOptions();if(epoch===accountEpoch)render();}}
-    finally{submit.disabled=false;}
   }
   async function passkeyLogin(){
     if(!window.RustDeskPasskeys?.supported()){toast("请使用支持 Passkey 的 HTTPS 浏览器",true);return;}
