@@ -154,6 +154,29 @@ func TestOwnedGroupCannotRemoveAdministratorMembership(t *testing.T) {
 	after, err := svc.MemberIds(group.Id)
 	if err != nil || !includeID(after, adminUser.Id) { t.Fatalf("administrator membership changed: %v %v", after, err) }
 
+	// Retaining an existing administrator must not prevent changes to other members.
+	other := users["other"]
+	if err := svc.ChangeOwnedMembers(owner.Id, group.Id, []uint{adminUser.Id, other.Id}, "replace"); err != nil {
+		t.Fatal(err)
+	}
+	after, err = svc.MemberIds(group.Id)
+	if err != nil || len(after) != 3 || !includeID(after, owner.Id) || !includeID(after, adminUser.Id) || !includeID(after, other.Id) {
+		t.Fatalf("incorrect replacement: %v %v", after, err)
+	}
+	if err := svc.DeleteOwnedGroup(owner.Id, group.Id); err == nil {
+		t.Fatal("ordinary group owner deleted a group with an administrator member")
+	}
+	after, err = svc.MemberIds(group.Id)
+	if err != nil || len(after) != 3 || !includeID(after, adminUser.Id) {
+		t.Fatalf("group changed after rejected deletion: %v %v", after, err)
+	}
+	if err := svc.ChangeMembers(group.Id, []uint{adminUser.Id}, "remove"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteOwnedGroup(owner.Id, group.Id); err != nil {
+		t.Fatal(err)
+	}
+
 	// An administrator owning their own group may retain their own membership.
 	adminGroup, err := svc.CreateOwnedGroup(adminUser.Id, "admin-owned", model.GroupTypeAnchor)
 	if err != nil { t.Fatal(err) }

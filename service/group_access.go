@@ -127,11 +127,15 @@ func (gs *GroupService) MemberIds(groupId uint) ([]uint, error) {
 	if gs.InfoById(groupId).Id == 0 {
 		return nil, errors.New("group does not exist")
 	}
+	return groupMembershipIDs(DB, groupId)
+}
+
+func groupMembershipIDs(tx *gorm.DB, groupId uint) ([]uint, error) {
 	var primary, additional []uint
-	if err := DB.Model(&model.User{}).Where("group_id = ?", groupId).Pluck("id", &primary).Error; err != nil {
+	if err := tx.Model(&model.User{}).Where("group_id = ?", groupId).Pluck("id", &primary).Error; err != nil {
 		return nil, err
 	}
-	if err := DB.Model(&model.GroupMembership{}).Where("group_id = ?", groupId).
+	if err := tx.Model(&model.GroupMembership{}).Where("group_id = ?", groupId).
 		Pluck("user_id", &additional).Error; err != nil {
 		return nil, err
 	}
@@ -216,41 +220,89 @@ func removeMemberships(tx *gorm.DB, groupId uint, ids []uint) error {
 }
 
 func (gs *GroupService) ChangeMembers(groupId uint, ids []uint, action string) error {
+	return gs.changeMembers(groupId, ids, action, 0)
+}
+
+func (gs *GroupService) changeMembers(groupId uint, ids []uint, action string, ownerId uint) error {
 	if action != "add" && action != "remove" && action != "replace" {
 		return errors.New("invalid member operation")
 	}
 	ids = distinctUserIDs(ids)
+	if ownerId != 0 {
+		if action == "replace" {
+			ids = distinctUserIDs(append(ids, ownerId))
+		}
+		if action == "remove" {
+			for _, id := range ids {
+				if id == ownerId {
+					return errors.New("the owner cannot remove themselves from their group")
+				}
+			}
+		}
+	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if _, err := lockMembershipGroup(tx, groupId); err != nil { return err }
+		group, err := lockMembershipGroup(tx, groupId)
+		if ownerId != 0 && errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrGroupOwnership
+		}
+		if err != nil {
+			return err
+		}
+		if ownerId != 0 && group.OwnerUserId != ownerId {
+			return ErrGroupOwnership
+		}
 		if err := confirmUsers(tx, ids); err != nil {
 			return err
 		}
 		if action == "replace" {
-			var currentPrimary, currentAdditional []uint
-			if err := tx.Model(&model.User{}).Where("group_id = ?", groupId).
-				Pluck("id", &currentPrimary).Error; err != nil {
-				return err
-			}
-			if err := tx.Model(&model.GroupMembership{}).Where("group_id = ?", groupId).
-				Pluck("user_id", &currentAdditional).Error; err != nil {
+			current, err := groupMembershipIDs(tx, groupId)
+			if err != nil {
 				return err
 			}
 			keep := make(map[uint]bool, len(ids))
-			for _, id := range ids { keep[id] = true }
+			for _, id := range ids {
+				keep[id] = true
+			}
 			var obsolete []uint
-			for _, id := range distinctUserIDs(append(currentPrimary, currentAdditional...)) {
-				if !keep[id] { obsolete = append(obsolete, id) }
+			existing := make(map[uint]bool, len(current))
+			for _, id := range current {
+				existing[id] = true
+				if !keep[id] {
+					obsolete = append(obsolete, id)
+				}
+			}
+			if ownerId != 0 {
+				changed := append([]uint{}, obsolete...)
+				for _, id := range ids {
+					if !existing[id] {
+						changed = append(changed, id)
+					}
+				}
+				if err := verifyNonAdminMembers(tx, changed, ownerId); err != nil {
+					return err
+				}
 			}
 			if err := removeMemberships(tx, groupId, obsolete); err != nil {
 				return err
 			}
-		} else if action == "remove" {
-			return removeMemberships(tx, groupId, ids)
+		} else {
+			if ownerId != 0 {
+				if err := verifyNonAdminMembers(tx, ids, ownerId); err != nil {
+					return err
+				}
+			}
+			if action == "remove" {
+				return removeMemberships(tx, groupId, ids)
+			}
 		}
-		if len(ids) == 0 { return nil }
+		if len(ids) == 0 {
+			return nil
+		}
 		var additional []uint
 		if err := tx.Model(&model.User{}).Where("id IN ? AND group_id <> ?", ids, groupId).
-			Pluck("id", &additional).Error; err != nil { return err }
+			Pluck("id", &additional).Error; err != nil {
+			return err
+		}
 		memberships := make([]model.GroupMembership, 0, len(additional))
 		for _, id := range additional {
 			memberships = append(memberships, model.GroupMembership{GroupId: groupId, UserId: id})
