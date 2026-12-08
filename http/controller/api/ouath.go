@@ -36,6 +36,11 @@ func (o *Oauth) OidcAuth(c *gin.Context) {
 		return
 	}
 
+	if f.DeviceInfo.Type == model.LoginLogClientWebAdmin || (f.Op == model.OauthTypeWebauth && (f.Id == "" || f.Uuid == "")) {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	c.Header("Cache-Control", "no-store")
 	oauthService := service.AllService.OauthService
 
 	err, state, verifier, nonce, url := oauthService.BeginAuth(f.Op)
@@ -65,7 +70,8 @@ func (o *Oauth) OidcAuth(c *gin.Context) {
 	})
 }
 
-func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken) {
+func (o *Oauth) OidcAuthQueryPre(c *gin.Context, browser ...bool) (*model.User, *model.UserToken) {
+	c.Header("Cache-Control", "no-store")
 	var u *model.User
 	var ut *model.UserToken
 	q := &api.OidcAuthQuery{}
@@ -83,8 +89,10 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken)
 		return nil, nil
 	}
 
-	if v.Op == model.OauthTypeWebauth && v.DeviceType != model.LoginLogClientWebAdmin &&
-		(q.Id != v.Id || q.Uuid != v.Uuid) {
+	isBrowser := len(browser) != 0 && browser[0]
+	if v.Action != service.OauthActionTypeLogin || isBrowser != (v.DeviceType == model.LoginLogClientWebAdmin) ||
+		(!isBrowser && (q.Id != v.Id || q.Uuid != v.Uuid)) ||
+		(v.Op == model.OauthTypeWebauth && !global.Config.App.WebSso) {
 		response.Error(c, response.TranslateMsg(c, "ParamsError"))
 		return nil, nil
 	}
@@ -109,7 +117,10 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken)
 	}
 
 	// 删除 OAuth 缓存
-	service.AllService.OauthService.DeleteOauthCache(q.Code)
+	if err := service.AllService.OauthService.ConsumeOauthCache(q.Code, v); err != nil {
+		response.Error(c, response.TranslateMsg(c, "OauthExpired"))
+		return nil, nil
+	}
 
 	// 创建登录日志并生成用户令牌
 	ut = service.AllService.UserService.Login(u, &model.LoginLog{
@@ -204,10 +215,20 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 		})
 		return
 	}
+	if oauthCache.Op == model.OauthTypeWebauth || (oauthCache.Action != service.OauthActionTypeLogin && oauthCache.Action != service.OauthActionTypeBind) ||
+		(oauthCache.Action == service.OauthActionTypeLogin && (oauthCache.UserId != 0 || oauthCache.OpenId != "")) {
+		renderOAuthResult(c, false, gin.H{"message": "OauthExpired"})
+		return
+	}
 	nonce := oauthCache.Nonce
 	op := oauthCache.Op
 	action := oauthCache.Action
 	verifier := oauthCache.Verifier
+	oauthCache.Action = service.OauthActionTypeProcessing
+	if err := oauthService.SetOauthCache(cacheKey, oauthCache, 0); err != nil {
+		renderOAuthResult(c, false, gin.H{"message": "OauthExpired"})
+		return
+	}
 	var user *model.User
 	// 获取用户信息
 	code := c.Query("code")
@@ -219,6 +240,11 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 		})
 		return
 	}
+	if oauthUser == nil || oauthUser.OpenId == "" {
+		renderOAuthResult(c, false, gin.H{"message": "OauthFailed"})
+		return
+	}
+	oauthCache.Action = action
 	userId := oauthCache.UserId
 	openid := oauthUser.OpenId
 	if action == service.OauthActionTypeBind {
@@ -234,10 +260,14 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 		}
 		//绑定
 		user = service.AllService.UserService.InfoById(userId)
-		if user == nil {
+		if user == nil || user.Id == 0 || !service.AllService.UserService.CheckUserEnable(user) {
 			renderOAuthResult(c, false, gin.H{
 				"message": "ItemNotFound",
 			})
+			return
+		}
+		if err := oauthService.ConsumeOauthCache(cacheKey, oauthCache); err != nil {
+			renderOAuthResult(c, false, gin.H{"message": "OauthExpired"})
 			return
 		}
 		//绑定
@@ -264,7 +294,7 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 		user = service.AllService.UserService.InfoByOauthId(op, openid)
 		if user == nil {
 			oauthConfig := oauthService.InfoByOp(op)
-			if !*oauthConfig.AutoRegister {
+			if oauthConfig.Id == 0 || oauthConfig.AutoRegister == nil || !*oauthConfig.AutoRegister {
 				//c.String(http.StatusInternalServerError, "还未绑定用户，请先绑定")
 				oauthCache.UpdateFromOauthUser(oauthUser)
 				if err := oauthService.SetOauthCache(cacheKey, oauthCache, 0); err != nil {
@@ -283,6 +313,10 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 				})
 				return
 			}
+		}
+		if user == nil || user.Id == 0 || !service.AllService.UserService.CheckUserEnable(user) {
+			renderOAuthResult(c, false, gin.H{"message": "UserDisabled"})
+			return
 		}
 		if err := service.AllService.GroupService.AutoJoinOAuthGroups(user.Id, op); err != nil {
 			renderOAuthResult(c, false, gin.H{"message": err.Error()})

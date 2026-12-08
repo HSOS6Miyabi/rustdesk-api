@@ -254,6 +254,11 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 		return
 	}
 
+	if f.Op == model.OauthTypeWebauth {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	c.Header("Cache-Control", "no-store")
 	err, state, verifier, nonce, url := service.AllService.OauthService.BeginAuth(f.Op)
 	if err != nil {
 		response.Error(c, response.TranslateMsg(c, err.Error()))
@@ -264,12 +269,12 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 	if err := service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
 		Action:     service.OauthActionTypeLogin,
 		Op:         f.Op,
-		Id:         f.Id,
+		Id:         "webadmin",
 		DeviceType: model.LoginLogClientWebAdmin,
 		ReturnTo:   returnTo,
 		// DeviceOs: ct.Platform(c),
 		DeviceOs: f.DeviceInfo.Os,
-		Uuid:     f.Uuid,
+		Uuid:     "",
 		Verifier: verifier,
 		Nonce:    nonce,
 	}, 5*60); err != nil {
@@ -299,7 +304,7 @@ func (ct *Login) OidcAuthQuery(c *gin.Context) {
 		return
 	}
 	o := &api.Oauth{}
-	u, ut := o.OidcAuthQueryPre(c)
+	u, ut := o.OidcAuthQueryPre(c, true)
 	if ut == nil {
 		return
 	}

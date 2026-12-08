@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +54,7 @@ type OauthCacheItem struct {
 	Verifier   string `json:"verifier"` // used for oauth pkce
 	Nonce      string `json:"nonce"`
     expiresAt time.Time
+    original string
 }
 
 func (oci *OauthCacheItem) ToOauthUser() *model.OauthUser {
@@ -90,6 +90,7 @@ func oauthCacheStore() cache.Handler {
 const (
     OauthActionTypeLogin = "login"
     OauthActionTypeBind  = "bind"
+    OauthActionTypeProcessing = "processing"
 )
 
 func (oci *OauthCacheItem) UpdateFromOauthUser(oauthUser *model.OauthUser) {
@@ -107,18 +108,21 @@ func validOAuthCacheKey(key string) bool {
 // Each result is an independent copy that callers can update and save.
 func (os *OauthService) GetOauthCache(key string) *OauthCacheItem {
     if !validOAuthCacheKey(key) { return nil }
-    var entry oauthCachedValue
-    err := oauthCacheStore().Get(oauthCachePrefix+key, &entry)
+    var raw json.RawMessage
+    err := oauthCacheStore().Get(oauthCachePrefix+key, &raw)
     if err != nil {
         if Logger != nil && !errors.Is(err, redis.Nil) && !errors.Is(err, io.EOF) {
             Logger.WithError(err).Warn("cannot read OAuth authorization state")
         }
         return nil
     }
+    var entry oauthCachedValue
+    if len(raw) == 0 || json.Unmarshal(raw, &entry) != nil { return nil }
     if entry.ExpiresAt.IsZero() || !time.Now().Before(entry.ExpiresAt) {
         return nil
     }
     entry.Item.expiresAt = entry.ExpiresAt
+    entry.Item.original = string(raw)
     return &entry.Item
 }
 
@@ -140,23 +144,74 @@ func (os *OauthService) SetOauthCache(key string, item *OauthCacheItem, expire u
     if ttl < 1 { ttl = 1 }
     saved := *item
     saved.expiresAt = expiresAt
-    return oauthCacheStore().Set(oauthCachePrefix+key,
-        oauthCachedValue{Item: saved, ExpiresAt: expiresAt}, ttl)
+    next := oauthCachedValue{Item: saved, ExpiresAt: expiresAt}
+    encoded, err := cache.EncodeValue(next)
+    if err != nil { return err }
+    if item.original == "" {
+        if err := oauthCacheStore().Set(oauthCachePrefix+key, next, ttl); err != nil { return err }
+    } else if err := compareOAuthState(key, item.original, encoded, ttl); err != nil {
+        return err
+    }
+    item.expiresAt = expiresAt
+    item.original = encoded
+    return nil
 }
 
-func (os *OauthService) DeleteOauthCache(key string) {
-    if !validOAuthCacheKey(key) { return }
-    if err := oauthCacheStore().Delete(oauthCachePrefix+key); err != nil && Logger != nil {
-        Logger.WithError(err).Warn("cannot delete OAuth authorization state")
+// OAuth state transitions must use the version obtained by GetOauthCache.
+// Redis compares and updates the value atomically across API instances.
+var oauthStateMu sync.Mutex
+var oauthCompareScript = redis.NewScript(`
+local current = redis.call("GET", KEYS[1])
+if not current or current ~= ARGV[1] then return 0 end
+if ARGV[2] == "" then
+    redis.call("DEL", KEYS[1])
+else
+    redis.call("SET", KEYS[1], ARGV[2], "EX", ARGV[3])
+end
+return 1
+`)
+
+func compareOAuthState(key, expected, next string, ttl int) error {
+    store := oauthCacheStore()
+    key = oauthCachePrefix + key
+    if rc, ok := store.(*cache.RedisCache); ok {
+        ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+        defer cancel()
+        changed, err := oauthCompareScript.Run(ctx, rc.Client(), []string{key}, expected, next, ttl).Int()
+        if err != nil { return err }
+        if changed != 1 { return errors.New("OAuth authorization state changed or expired") }
+        return nil
     }
+    oauthStateMu.Lock()
+    defer oauthStateMu.Unlock()
+    var current json.RawMessage
+    if err := store.Get(key, &current); err != nil { return err }
+    if string(current) != expected { return errors.New("OAuth authorization state changed or expired") }
+    if next == "" { return store.Delete(key) }
+    return store.Set(key, json.RawMessage(next), ttl)
+}
+
+func (os *OauthService) ConsumeOauthCache(key string, item *OauthCacheItem) error {
+    if !validOAuthCacheKey(key) || item == nil || item.original == "" || !time.Now().Before(item.expiresAt) {
+        return errors.New("OAuth authorization state expired")
+    }
+    return compareOAuthState(key, item.original, "", 0)
+}
+
+func (os *OauthService) DeleteOauthCache(key string) error {
+    item := os.GetOauthCache(key)
+    if item == nil { return nil }
+    return os.ConsumeOauthCache(key, item)
 }
 
 func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonce, url string) {
-	state = utils.RandomString(10) + strconv.FormatInt(time.Now().Unix(), 10)
+	state = utils.RandomString(48)
+	if state == "" { return errors.New("cannot generate OAuth state"), "", "", "", "" }
 	verifier = ""
 	nonce = ""
 	if op == model.OauthTypeWebauth {
-		url = Config.Rustdesk.ApiServer + "/_admin/#/oauth/" + state
+		if Config == nil || !Config.App.WebSso { return errors.New("WebAuthDisabled"), "", "", "", "" }
+		url = strings.TrimRight(Config.Rustdesk.ApiServer, "/") + "/_admin/#/oauth/" + state
 		//url = "http://localhost:8888/_admin/#/oauth/" + code
 		return nil, state, verifier, nonce, url
 	}
@@ -164,7 +219,8 @@ func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonc
 	if err == nil {
 		extras := make([]oauth2.AuthCodeOption, 0, 3)
 
-		nonce = utils.RandomString(10)
+		nonce = utils.RandomString(48)
+		if nonce == "" { return errors.New("cannot generate OAuth nonce"), "", "", "", "" }
 		extras = append(extras, oauth2.SetAuthURLParam("nonce", nonce))
 
 		if oauthInfo.PkceEnable != nil && *oauthInfo.PkceEnable {
