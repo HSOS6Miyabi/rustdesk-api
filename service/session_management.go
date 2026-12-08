@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"sort"
 	"sync"
 	"time"
@@ -199,12 +200,27 @@ func forgetSessionSnapshot(deviceID string) {
 	activeSessionSnapshots.Unlock()
 }
 
+// Serialize local heartbeat cache changes for each device. A bounded stripe
+// table avoids retaining a mutex for every historical device ID.
+var deviceSessionLocks [128]sync.Mutex
+
+func lockDeviceSession(deviceID string) func() {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(deviceID))
+	lock := &deviceSessionLocks[hash.Sum32()%uint32(len(deviceSessionLocks))]
+	lock.Lock()
+	return lock.Unlock
+}
+
 // SynchronizeDeviceSessions follows the existing RustDesk heartbeat protocol.
 func SynchronizeDeviceSessions(peer *model.Peer, connections []int32) ([]int32,error) {
 	if peer==nil||peer.RowId==0{return nil,errors.New("device is not registered")}
 	if len(connections)>maxConnectionsPerHeartbeat{
 		return nil,errors.New("too many connections in heartbeat")
 	}
+	unlock := lockDeviceSession(peer.Id)
+	defer unlock()
+	shared := sharedDatabaseWorkersEnabled()
 	now:=time.Now().Unix()
 	active:=make(map[int32]bool,len(connections))
 	for _,id:=range connections {
@@ -217,22 +233,29 @@ func SynchronizeDeviceSessions(peer *model.Peer, connections []int32) ([]int32,e
 		records=append(records,model.DeviceActiveConnection{DeviceId:peer.Id,ConnId:id,LastSeenAt:now})
 	}
 	sort.Slice(keys,func(i,j int)bool{return keys[i]<keys[j]})
-	if len(keys)==0 {
+	if len(keys)==0 && !shared {
 		empty,err:=persistedSessionsEmpty()
 		if err==nil && empty {return nil,nil}
 		if err==nil && knownIdleSession(peer.Id,time.Now()) {return nil,nil}
 	}
 	if len(keys)>0 {
 		invalidateIdleSession(peer.Id)
-		markPersistedSessionActive()
 	}
-	writeConnections := len(keys) > 0 && !sessionSnapshotMatches(peer.Id, keys, time.Now())
-	hasRequest, requestErr := deviceHasPendingDisconnectRequest(peer.Id)
-	if requestErr != nil { return nil, requestErr }
+	writeConnections := len(keys) > 0 && (shared || !sessionSnapshotMatches(peer.Id, keys, time.Now()))
+	hasRequest := shared
+	if !shared {
+		var requestErr error
+		hasRequest, requestErr = deviceHasPendingDisconnectRequest(peer.Id)
+		if requestErr != nil { return nil, requestErr }
+	}
 	if len(keys) > 0 && !writeConnections && !hasRequest { return nil, nil }
 	instructions:=make([]int32,0)
 	completed:=make([]model.DeviceDisconnectRequest,0)
 	err:=DB.Transaction(func(tx *gorm.DB) error {
+		var registered model.Peer
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).
+			Where("row_id = ? AND id = ? AND uuid = ?", peer.RowId, peer.Id, peer.Uuid).
+			Select("row_id").Take(&registered).Error; err != nil { return err }
 		if len(records)>0 && writeConnections {
 			if err:=tx.Clauses(clause.OnConflict{
 				Columns:[]clause.Column{{Name:"device_id"},{Name:"conn_id"}},
@@ -246,9 +269,10 @@ func SynchronizeDeviceSessions(peer *model.Peer, connections []int32) ([]int32,e
 		}
 		var requests []model.DeviceDisconnectRequest
 		if hasRequest {
-			if err:=tx.Where("device_id = ? AND status IN ?",peer.Id,[]string{"pending","delivered"}).
+			if err:=tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("device_id = ? AND status IN ?",peer.Id,[]string{"pending","delivered"}).
 				Order("id ASC").Find(&requests).Error;err!=nil{return err}
 		}
+		instructed := make(map[int32]bool)
 		for _,request:=range requests{
 			switch {
 			case request.ExpiresAt<=now:
@@ -262,7 +286,10 @@ func SynchronizeDeviceSessions(peer *model.Peer, connections []int32) ([]int32,e
 				}
 				if err:=tx.Model(&request).Updates(fields).Error;err!=nil{return err}
 			default:
-				instructions=append(instructions,request.ConnId)
+				if !instructed[request.ConnId] {
+					instructions=append(instructions,request.ConnId)
+					instructed[request.ConnId] = true
+				}
 				if request.Status=="pending" {
 					if err:=tx.Model(&request).Updates(map[string]interface{}{
 						"status":"delivered","delivered_at":now,
@@ -278,6 +305,8 @@ func SynchronizeDeviceSessions(peer *model.Peer, connections []int32) ([]int32,e
 		forgetSessionSnapshot(peer.Id)
 	} else if writeConnections {
 		rememberSessionSnapshot(peer.Id, keys)
+		markPersistedSessionActive()
+		wakeSessionMaintenance()
 	}
 	for _,finished:=range completed {
 		reference:=fmt.Sprintf("%d:%s:%d",finished.Id,finished.DeviceId,finished.ConnId)
@@ -293,13 +322,32 @@ func SynchronizeDeviceSessions(peer *model.Peer, connections []int32) ([]int32,e
 
 // RequestDeviceDisconnect only queues a request for a recently reported session.
 func RequestDeviceDisconnect(deviceID string,connID int32,requester uint) error {
+	return requestDeviceDisconnect(deviceID, connID, requester, false)
+}
+
+func requestDeviceDisconnect(deviceID string, connID int32, requester uint, ownerOnly bool) error {
 	if deviceID==""||len(deviceID)>253||connID==0||requester==0{
 		return errors.New("valid device, connection and requester are required")
 	}
-	now:=time.Now().Unix()
+	unlock := lockDeviceSession(deviceID)
+	defer unlock()
+	var created model.DeviceDisconnectRequest
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		// Lock the same device row used by ownership changes and heartbeat
+		// updates before checking ownership, activity and pending requests.
+		var peer model.Peer
+		err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).
+			Select("row_id", "user_id").Where("id = ?", deviceID).First(&peer).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.New("connection is not active")
+		}
+		if err != nil { return err }
+		if ownerOnly && peer.UserId != requester {
+			return errors.New("当前账户无权结束这台设备上的连接")
+		}
+		now := time.Now().Unix()
 		var connection model.DeviceActiveConnection
-		err:=tx.Where("device_id = ? AND conn_id = ? AND last_seen_at >= ?",
+		err=tx.Where("device_id = ? AND conn_id = ? AND last_seen_at >= ?",
 			deviceID,connID,now-sessionAliveSeconds).First(&connection).Error
 		if errors.Is(err,gorm.ErrRecordNotFound){return errors.New("connection is not active")}
 		if err!=nil{return err}
@@ -308,20 +356,22 @@ func RequestDeviceDisconnect(deviceID string,connID int32,requester uint) error 
 			deviceID,connID,[]string{"pending","delivered"},now).First(&existing).Error
 		if err==nil{return nil}
 		if !errors.Is(err,gorm.ErrRecordNotFound){return err}
-		return tx.Create(&model.DeviceDisconnectRequest{
+		created = model.DeviceDisconnectRequest{
 			DeviceId:deviceID,ConnId:connID,RequestedBy:requester,
 			Status:"pending",ExpiresAt:now+disconnectExpiresSeconds,
-		}).Error
+		}
+		return tx.Create(&created).Error
 	})
-	if err==nil {
+	if err==nil && created.Id != 0 {
 		invalidateIdleSession(deviceID)
 		invalidatePendingDisconnectRequests()
 		markPersistedSessionActive()
 		wakeSessionMaintenance()
-		NotifyEvent("session.disconnect_requested",fmt.Sprintf("%s:%d:%d",deviceID,connID,now/120),fmt.Sprintf("设备 %s 的连接 %d 已请求结束",deviceID,connID))
+		reference := fmt.Sprintf("%d:%s:%d", created.Id, deviceID, connID)
+		NotifyEvent("session.disconnect_requested",reference,fmt.Sprintf("设备 %s 的连接 %d 已请求结束",deviceID,connID))
 		PublishPushEvent(PushEvent{
-			Code:"session.disconnect_requested",Reference:fmt.Sprintf("%s:%d:%d",deviceID,connID,now/120),
-			DeviceID:deviceID,ConnID:int64(connID),UserID:requester,Detail:"管理员请求结束远程连接",
+			Code:"session.disconnect_requested",Reference:reference,
+			DeviceID:deviceID,ConnID:int64(connID),UserID:requester,Detail:"已请求结束远程连接",
 		})
 	}
 	return err

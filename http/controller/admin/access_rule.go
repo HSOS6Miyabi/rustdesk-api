@@ -17,7 +17,7 @@ func (h *AccessRules) List(c *gin.Context){
 	response.Success(c,gin.H{"list":rows,"total":total,"page":page,"page_size":size})
 }
 func (h *AccessRules) Create(c *gin.Context){
-	var rule model.AccessRule
+	rule := model.AccessRule{Enabled: true}
 	if err:=c.ShouldBindJSON(&rule);err!=nil{response.Error(c,"请填写连接规则");return}
 	rule.Id=0
 	if err:=service.SaveAccessRule(&rule);err!=nil{response.Error(c,err.Error());return}

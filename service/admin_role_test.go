@@ -138,3 +138,48 @@ func TestDelegatedManagementRoutesAreExplicit(t *testing.T){
 		if got!=tc.want{t.Errorf("%s %s: expected %q, got %q",tc.method,tc.path,tc.want,got)}
 	}
 }
+
+func TestDisabledAdministratorRoleCreation(t *testing.T) {
+	cleanup := setupGroupDB(t)
+	defer cleanup()
+	if err := DB.AutoMigrate(&model.AdminRole{}, &model.AdminRoleAssignment{}); err != nil {
+		t.Fatal(err)
+	}
+	AllService.UserService = &UserService{}
+	operator := seedGroups(t)["member"]
+	role := &model.AdminRole{
+		Name: "Disabled administrator role", Permissions: "users.delete",
+		ScopeType: AdminScopeGlobal, Enabled: false,
+	}
+	if err := SaveAdminRole(role); err != nil {
+		t.Fatal(err)
+	}
+	var stored model.AdminRole
+	if err := DB.First(&stored, role.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if role.Id == 0 || role.Enabled || stored.Enabled {
+		t.Fatalf("disabled role was enabled during creation: returned=%+v stored=%+v", role, stored)
+	}
+	if err := SaveAdminRoleAssignment(&model.AdminRoleAssignment{
+		UserId: operator.Id, RoleId: role.Id,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	access, err := RoleAccessForUser(operator, "users.delete")
+	if err != nil || access.Global || len(access.UserIDs) != 0 {
+		t.Fatalf("disabled role granted access: %+v %v", access, err)
+	}
+	names, err := AdminRolePermissionNames(operator)
+	if err != nil || len(names) != 0 {
+		t.Fatalf("disabled role exposed permissions: %v %v", names, err)
+	}
+	role.Enabled = true
+	if err := SaveAdminRole(role); err != nil {
+		t.Fatal(err)
+	}
+	access, err = RoleAccessForUser(operator, "users.delete")
+	if err != nil || !access.Global {
+		t.Fatalf("enabled role did not grant access: %+v %v", access, err)
+	}
+}

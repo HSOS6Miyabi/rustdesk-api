@@ -972,8 +972,14 @@
     }
   }
   el("v2-search-device").addEventListener("click",searchDevices);
+  el("v2-device-query").addEventListener("input",()=>{
+    lookupSequence++;
+    el("v2-device-results").replaceChildren();
+  });
   el("v2-device-query").addEventListener("keydown",event=>{
-    if(event.key==="Enter"){event.preventDefault();searchDevices();}
+    if(event.key==="Enter"&&!event.isComposing&&event.keyCode!==229){
+      event.preventDefault();searchDevices();
+    }
   });
   function loginReturnPath(){
     const id=config.id.value.trim();if(!id)return "/webclient2/";

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
 )
 
@@ -87,7 +88,19 @@ func NormalizeAccessRule(rule *model.AccessRule) error {
 
 func SaveAccessRule(rule *model.AccessRule) error {
 	if err:=NormalizeAccessRule(rule);err!=nil{return err}
-	if rule.Id==0{return DB.Create(rule).Error}
+	if rule.Id == 0 {
+		if rule.Enabled {
+			return DB.Create(rule).Error
+		}
+		// Persist explicit false even when GORM applies the database default.
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Create(rule).Error; err != nil {
+				return err
+			}
+			rule.Enabled = false
+			return tx.Model(rule).UpdateColumn("enabled", false).Error
+		})
+	}
 	result:=DB.Model(&model.AccessRule{}).Where("id = ?",rule.Id).
 		Updates(map[string]interface{}{
 			"name":rule.Name,"source_type":rule.SourceType,"source_id":rule.SourceID,
@@ -163,8 +176,9 @@ func AuthorizeConnection(rawToken,deviceID string)(ConnectionAccessResult,error)
 		if err != nil {
 			return denied, err
 		}
-		if deployment.Status != "approved" || deployment.Uuid == "" ||
-			peer.Uuid == "" || deployment.Uuid != peer.Uuid ||
+		storedUUID, validUUID := utils.NormalizeBase64(peer.Uuid, 8, 128)
+		if deployment.Status != "approved" || !validUUID ||
+			deployment.Uuid != storedUUID ||
 			deployment.OwnerUserId == 0 || deployment.OwnerUserId != peer.UserId {
 			denied.Reason = "device_not_approved"
 			return denied, nil

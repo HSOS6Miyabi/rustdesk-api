@@ -87,3 +87,32 @@ func TestDirectoryPeerUUIDsWithMultipleValues(t *testing.T) {
 		}
 	}
 }
+
+func TestPeerDeletionRevokesDeviceIDOnlySessions(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.UserToken{}, &model.AccessRule{}); err != nil {
+		t.Fatal(err)
+	}
+	peer := model.Peer{Id: "target-device", UserId: 1}
+	if err := DB.Create(&peer).Error; err != nil {
+		t.Fatal(err)
+	}
+	tokens := []model.UserToken{
+		{UserId: 1, DeviceId: peer.Id, Token: "target-by-id"},
+		{UserId: 1, Token: "unbound"},
+		{UserId: 2, DeviceId: "other-device", Token: "other-by-id"},
+	}
+	if err := DB.Create(&tokens).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := (&PeerService{}).DeleteInScope([]uint{peer.RowId}, AdminRoleAccess{UserIDs: []uint{1}}); err != nil {
+		t.Fatal(err)
+	}
+	var remaining []string
+	if err := DB.Model(&model.UserToken{}).Order("token ASC").Pluck("token", &remaining).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 2 || remaining[0] != "other-by-id" || remaining[1] != "unbound" {
+		t.Fatalf("unexpected remaining sessions: %v", remaining)
+	}
+}

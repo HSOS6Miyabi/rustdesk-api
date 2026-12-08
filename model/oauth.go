@@ -55,10 +55,11 @@ type Oauth struct {
 // Helper function to format oauth info, it's used in the update and create method
 func (oa *Oauth) FormatOauthInfo() error {
 	oauthType := strings.TrimSpace(oa.OauthType)
-	err := ValidateOauthType(oa.OauthType)
+	err := ValidateOauthType(oauthType)
 	if err != nil {
 		return err
 	}
+	oa.OauthType = oauthType
 	switch oauthType {
 	case OauthTypeGithub:
 		oa.Op = OauthTypeGithub
@@ -68,14 +69,20 @@ func (oa *Oauth) FormatOauthInfo() error {
 		oa.Op = OauthTypeLinuxdo
 	}
 	// check if the op is empty, set the default value
-	op := strings.TrimSpace(oa.Op)
-	if op == "" && oauthType == OauthTypeOidc {
+	oa.Op = strings.TrimSpace(oa.Op)
+	if oa.Op == "" && oauthType == OauthTypeOidc {
 		oa.Op = OauthTypeOidc
 	}
+	if oa.Op == "" {
+		return errors.New("OAuth provider identifier is required")
+	}
+	if oa.Op == OauthTypeWebauth && oauthType != OauthTypeWebauth {
+		return errors.New("OAuth provider identifier is reserved")
+	}
 	// check the issuer, if the oauth type is google and the issuer is empty, set the issuer to the default value
-	issuer := strings.TrimSpace(oa.Issuer)
+	oa.Issuer = strings.TrimSpace(oa.Issuer)
 	// If the oauth type is google and the issuer is empty, set the issuer to the default value
-	if oauthType == OauthTypeGoogle && issuer == "" {
+	if oauthType == OauthTypeGoogle && oa.Issuer == "" {
 		oa.Issuer = IssuerGoogle
 	}
 	oa.DisplayName = strings.TrimSpace(oa.DisplayName)
@@ -86,8 +93,12 @@ func (oa *Oauth) FormatOauthInfo() error {
 		oa.PkceEnable = new(bool)
 		*oa.PkceEnable = false
 	}
+	oa.PkceMethod = strings.TrimSpace(oa.PkceMethod)
 	if oa.PkceMethod == "" {
 		oa.PkceMethod = PKCEMethodS256
+	}
+	if oa.PkceMethod != PKCEMethodS256 && oa.PkceMethod != PKCEMethodPlain {
+		return errors.New("invalid OAuth PKCE method")
 	}
 	return nil
 }

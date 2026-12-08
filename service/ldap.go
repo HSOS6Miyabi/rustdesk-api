@@ -5,15 +5,18 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/lejianwen/rustdesk-api/v2/config"
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"gorm.io/gorm"
 )
 
 var (
@@ -51,7 +54,7 @@ type LdapUser struct {
 
 // Name returns the full name of an LDAP user.
 func (lu *LdapUser) Name() string {
-	return fmt.Sprintf("%s %s", lu.FirstName, lu.LastName)
+	return strings.TrimSpace(fmt.Sprintf("%s %s", lu.FirstName, lu.LastName))
 }
 
 // ToUser merges the LdapUser data into a provided *model.User.
@@ -71,17 +74,23 @@ func (lu *LdapUser) ToUser(u *model.User) *model.User {
 	return u
 }
 
-// connectAndBind creates an LDAP connection, optionally starts TLS, and then binds using the provided credentials.
+const ldapOperationTimeout = 10 * time.Second
+const ldapSearchTimeLimit = 10
+
+// connectAndBind opens an LDAP connection with bounded network operations and binds using the provided credentials.
 func (ls *LdapService) connectAndBind(cfg *config.Ldap, username, password string) (*ldap.Conn, error) {
+	if cfg == nil || username == "" || password == "" {
+		return nil, ErrLdapBindFailed
+	}
 	u, err := url.Parse(cfg.Url)
-	if err != nil {
+	if err != nil || (u.Scheme != "ldap" && u.Scheme != "ldaps") || u.Hostname() == "" {
 		return nil, errors.Join(ErrUrlParseFailed, err)
 	}
-
+	dialer := ldap.DialWithDialer(&net.Dialer{Timeout: ldapOperationTimeout})
 	var conn *ldap.Conn
 	if u.Scheme == "ldaps" {
 		// WARNING: InsecureSkipVerify: true is not recommended for production
-		tlsConfig := &tls.Config{InsecureSkipVerify: !cfg.TlsVerify}
+		tlsConfig := &tls.Config{InsecureSkipVerify: !cfg.TlsVerify, MinVersion: tls.VersionTLS12}
 		if cfg.TlsCaFile != "" {
 			caCert, err := os.ReadFile(cfg.TlsCaFile)
 			if err != nil {
@@ -93,18 +102,17 @@ func (ls *LdapService) connectAndBind(cfg *config.Ldap, username, password strin
 			}
 			tlsConfig.RootCAs = caCertPool
 		}
-		conn, err = ldap.DialURL(cfg.Url, ldap.DialWithTLSConfig(tlsConfig))
+		conn, err = ldap.DialURL(cfg.Url, dialer, ldap.DialWithTLSConfig(tlsConfig))
 	} else {
-		conn, err = ldap.DialURL(cfg.Url)
+		conn, err = ldap.DialURL(cfg.Url, dialer)
 	}
 
 	if err != nil {
 		return nil, errors.Join(ErrLdapConnectFailed, err)
 	}
 
-	// Bind as the "service" user
+	conn.SetTimeout(ldapOperationTimeout)
 	if err = conn.Bind(username, password); err != nil {
-		fmt.Println("Bind failed")
 		conn.Close()
 		return nil, errors.Join(ErrLdapBindService, err)
 	}
@@ -129,6 +137,9 @@ func (ls *LdapService) verifyCredentials(cfg *config.Ldap, username, password st
 // Authenticate checks the provided username and password against LDAP.
 // Returns the corresponding *model.User if successful, or an error if not.
 func (ls *LdapService) Authenticate(username, password string) (*model.User, error) {
+	if username == "" || password == "" {
+		return nil, ErrLdapPasswordNotMatch
+	}
 	ldapUser, err := ls.GetUserInfoByUsernameLdap(username)
 	if err != nil {
 		return nil, err
@@ -161,6 +172,7 @@ func (ls *LdapService) Authenticate(username, password string) (*model.User, err
 
 // isUserInGroup checks if the user is a member of the specified group. by_sw
 func (ls *LdapService) isUserInGroup(cfg *config.Ldap, ldapUser *LdapUser, groupDN string) bool {
+    if ldapUser == nil || groupDN == "" || ldapUser.Dn == "" { return false }
     // Check "memberOf" directly
     if len(ldapUser.MemberOf) > 0 {
         for _, group := range ldapUser.MemberOf {
@@ -170,24 +182,7 @@ func (ls *LdapService) isUserInGroup(cfg *config.Ldap, ldapUser *LdapUser, group
         }
     }
 
-    // For "member" attribute, perform a reverse search on the group
-    member := "member"
-    userDN := ldap.EscapeFilter(ldapUser.Dn)
-    groupDN = ldap.EscapeFilter(groupDN)
-    groupFilter := fmt.Sprintf("(%s=%s)", member, userDN)
-
-    // Create the LDAP search request
-    groupSearchRequest := ldap.NewSearchRequest(
-        groupDN,
-        ldap.ScopeWholeSubtree,
-        ldap.NeverDerefAliases,
-        0,     // Unlimited search results
-        0,     // No time limit
-        false, // Return both attributes and DN
-        groupFilter,
-        []string{"dn"},
-        nil,
-    )
+    groupSearchRequest := ls.buildGroupSearchRequest(groupDN, ldapUser.Dn)
 
     // Perform the group search
     groupResult, err := ls.searchResult(cfg, groupSearchRequest)
@@ -203,10 +198,16 @@ func (ls *LdapService) isUserInGroup(cfg *config.Ldap, ldapUser *LdapUser, group
 // If the user exists and Ldap.Sync is enabled, it updates local info.
 func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.User, error) {
 	userService := &UserService{}
-	localUser := userService.InfoByUsername(lu.Username)
+	if lu == nil || strings.TrimSpace(lu.Username) == "" {
+		return nil, ErrLdapUserNotFound
+	}
+	localUser := &model.User{}
+	err := DB.Where("username = ?", lu.Username).First(localUser).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
 	isAdmin := ls.isUserAdmin(cfg, lu)
-	// If the user doesn't exist in local DB, create a new one
-	if localUser.Id == 0 {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		newUser := lu.ToUser(nil)
 		// Typically, you don’t store LDAP user passwords locally.
 		// If needed, you can set a random password here.
@@ -215,23 +216,15 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 		if err := DB.Create(newUser).Error; err != nil {
 			return nil, errors.Join(ErrLdapCreateUserFailed, err)
 		}
-		return userService.InfoByUsername(lu.Username), nil
+		return newUser, nil
 	}
 
 	// If the user already exists and sync is enabled, update local info
 	if cfg.User.Sync {
-		originalEmail := localUser.Email
-		originalNickname := localUser.Nickname
-		originalIsAdmin := localUser.IsAdmin
-		originalStatus := localUser.Status
-		lu.ToUser(localUser) // merges LDAP data into the existing user
+		lu.ToUser(localUser)
 		localUser.IsAdmin = &isAdmin
 		if err := userService.Update(localUser, "email", "nickname", "is_admin", "status"); err != nil {
-			// If the update fails, revert to original data
-			localUser.Email = originalEmail
-			localUser.Nickname = originalNickname
-			localUser.IsAdmin = originalIsAdmin
-			localUser.Status = originalStatus
+			return nil, err
 		}
 	}
 
@@ -357,9 +350,9 @@ func (ls *LdapService) buildUserSearchRequest(cfg *config.Ldap, filter string) *
 		baseDn,
 		ldap.ScopeWholeSubtree,
 		ldap.NeverDerefAliases,
-		0,     // unlimited search results
-		0,     // no server-side time limit
-		false, // typesOnly
+		2,     // two matches are sufficient to detect an ambiguous identity
+		ldapSearchTimeLimit,
+		false,
 		combinedFilter,
 		attributes,
 		nil,
@@ -397,7 +390,7 @@ func (ls *LdapService) userResultToLdapUser(cfg *config.Ldap, entry *ldap.Entry)
 
 // filterField helps build simple attribute filters, e.g. (uid=username).
 func (ls *LdapService) filterField(field, value string) string {
-	return fmt.Sprintf("(%s=%s)", field, value)
+	return fmt.Sprintf("(%s=%s)", field, ldap.EscapeFilter(value))
 }
 
 // fieldUsername returns the configured username attribute or "uid" if not set.
@@ -451,55 +444,18 @@ func (ls *LdapService) baseDnUser(cfg *config.Ldap) string {
 	return cfg.User.BaseDn
 }
 
-// isUserAdmin checks if the user is a member of the admin group.
+// buildGroupSearchRequest uses the group DN as the search base and escapes
+// only the assertion value in the LDAP filter.
+func (ls *LdapService) buildGroupSearchRequest(groupDN, userDN string) *ldap.SearchRequest {
+	return ldap.NewSearchRequest(groupDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		1, ldapSearchTimeLimit, false, ls.filterField("member", userDN), []string{"dn"}, nil)
+}
+
 func (ls *LdapService) isUserAdmin(cfg *config.Ldap, ldapUser *LdapUser) bool {
-	// Check if the admin group is configured
-	adminGroup := cfg.User.AdminGroup
-	if adminGroup == "" {
+	if cfg.User.AdminGroup == "" {
 		return false
 	}
-
-	// Check "memberOf" directly
-	if len(ldapUser.MemberOf) > 0 {
-		for _, group := range ldapUser.MemberOf {
-			if strings.EqualFold(group, adminGroup) {
-				return true
-			}
-		}
-		return false
-	}
-
-	// For "member" attribute, perform a reverse search on the group
-	member := "member"
-	userDN := ldap.EscapeFilter(ldapUser.Dn)
-	adminGroupDn := ldap.EscapeFilter(adminGroup)
-	groupFilter := fmt.Sprintf("(%s=%s)", member, userDN)
-
-	// Create the LDAP search request
-	groupSearchRequest := ldap.NewSearchRequest(
-		adminGroupDn,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,     // Unlimited search results
-		0,     // No time limit
-		false, // Return both attributes and DN
-		groupFilter,
-		[]string{"dn"},
-		nil,
-	)
-
-	// Perform the group search
-	groupResult, err := ls.searchResult(cfg, groupSearchRequest)
-	if err != nil {
-		return false
-	}
-
-	// If any results are returned, the user is part of the admin group
-	if len(groupResult.Entries) > 0 {
-		return true
-	}
-	return false
-
+	return ls.isUserInGroup(cfg, ldapUser, cfg.User.AdminGroup)
 }
 
 // isUserEnabled checks if the user is enabled based on the LDAP configuration.
@@ -530,7 +486,7 @@ func (ls *LdapService) isUserEnabled(cfg *config.Ldap, ldapUser *LdapUser) bool 
 
 		// Account is disabled if the ACCOUNTDISABLE flag (0x2) is set
 		const ACCOUNTDISABLE = 0x2
-		ldapUser.Enabled = userAccountControl&ACCOUNTDISABLE == 0
+		ldapUser.Enabled = userAccountControl >= 0 && userAccountControl&ACCOUNTDISABLE == 0
 		return ldapUser.Enabled
 	}
 
@@ -542,11 +498,11 @@ func (ls *LdapService) isUserEnabled(cfg *config.Ldap, ldapUser *LdapUser) bool 
 // getAttrOfDn retrieves the value of an attribute for a given DN.
 func (ls *LdapService) getAttrOfDn(cfg *config.Ldap, dn, attr string) string {
 	searchRequest := ldap.NewSearchRequest(
-		ldap.EscapeFilter(dn),
+		dn,
 		ldap.ScopeBaseObject,
 		ldap.NeverDerefAliases,
-		0,     // unlimited search results
-		0,     // no server-side time limit
+		1,
+		ldapSearchTimeLimit,
 		false, // typesOnly
 		"(objectClass=*)",
 		[]string{attr},

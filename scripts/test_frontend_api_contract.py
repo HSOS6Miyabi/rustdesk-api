@@ -475,6 +475,12 @@ def verify_management_crud(admin, account_id, device_id):
         if selected is None and isinstance(result,dict):
             selected=next((item for item in rows(endpoint) if item.get("id")==result.get("id")),None)
         check(selected is not None,f"Created record missing from {endpoint}")
+        if "enabled" in body:
+            check(selected.get("enabled") is body["enabled"],
+                  f"Created record has incorrect enabled state at {endpoint}")
+            if isinstance(result,dict) and "enabled" in result:
+                check(result["enabled"] is body["enabled"],
+                      f"Create response has incorrect enabled state at {endpoint}")
         return selected["id"]
     def update(endpoint,record_id,body):
         admin.success("POST",endpoint+"/update",{"id":record_id,**body})
@@ -501,9 +507,11 @@ def verify_management_crud(admin, account_id, device_id):
         update(endpoint,identifier,identity)
         delete(endpoint,identifier)
     role=create("/admin_role",{"name":"AdminRole "+suffix,"permissions":"users.view",
-                               "scope_type":"global","enabled":True})
-    update("/admin_role",role,{"name":"UpdatedAdminRole "+suffix,"permissions":"users.view",
-                              "scope_type":"global","enabled":True})
+                               "scope_type":"global","enabled":False})
+    changed=update("/admin_role",role,{"name":"UpdatedAdminRole "+suffix,"permissions":"users.view",
+                                      "scope_type":"global","enabled":True})
+    check(any(x["id"]==role and x.get("enabled") is True for x in changed),
+          "Administrator role could not be enabled")
     assignment=create("/admin_role_assignment",{"user_id":account_id,"role_id":role},"role_id")
     delete("/admin_role_assignment",assignment)
     control=create("/control_role",{"name":"ControlRole "+suffix,
@@ -517,10 +525,12 @@ def verify_management_crud(admin, account_id, device_id):
     delete("/control_assignment",assignment)
     access=create("/access_rule",{"name":"AccessRule "+suffix,"source_type":"all",
                                   "source_id":0,"target_type":"device","target_id":device_id,
-                                  "effect":"allow","enabled":True})
-    update("/access_rule",access,{"name":"UpdatedAccessRule "+suffix,"source_type":"all",
-                                 "source_id":0,"target_type":"device","target_id":device_id,
-                                 "effect":"allow","enabled":True})
+                                  "effect":"allow","enabled":False})
+    changed=update("/access_rule",access,{"name":"UpdatedAccessRule "+suffix,"source_type":"all",
+                                         "source_id":0,"target_type":"device","target_id":device_id,
+                                         "effect":"allow","enabled":True})
+    check(any(x["id"]==access and x.get("enabled") is True for x in changed),
+          "Connection access rule could not be enabled")
     relay=create("/relay",{"name":"Relay "+suffix,
                            "address":"relay-"+suffix+".example.test:21117",
                            "priority":10,"enabled":True})

@@ -31,11 +31,12 @@ func (sr *ShareRecord) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.ShareRecordService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.ShareRecordService.ListWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}
-	})
+	}, query.SortBy, query.SortDir)
+	if err != nil { response.Error(c, "数据库查询失败"); return }
 	response.Success(c, res)
 }
 
@@ -62,17 +63,12 @@ func (sr *ShareRecord) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	i := service.AllService.ShareRecordService.InfoById(f.Id)
-	if i.Id > 0 {
-		err := service.AllService.ShareRecordService.Delete(i)
-		if err == nil {
-			response.Success(c, nil)
-			return
-		}
+	err := service.AllService.ShareRecordService.BatchDelete([]uint{f.Id})
+	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	response.Success(c, nil)
 }
 
 // BatchDelete 批量删除

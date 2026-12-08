@@ -13,6 +13,6 @@ type ShareRecord struct {
 
 // ShareRecordList 分享记录列表
 type ShareRecordList struct {
-	ShareRecords []*ShareRecord `json:"list,omitempty"`
+	ShareRecords []*ShareRecord `json:"list"`
 	Pagination
 }

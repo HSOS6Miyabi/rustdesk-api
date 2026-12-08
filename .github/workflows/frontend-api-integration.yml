@@ -12,6 +12,14 @@ on:
       - 'http/**'
       - 'service/**'
       - 'scripts/test_frontend_api_contract.py'
+      - 'scripts/report_go_coverage.py'
+      - 'tests/test_report_go_coverage.py'
+      - 'config/**'
+      - 'lib/**'
+      - 'model/**'
+      - 'utils/**'
+      - 'cmd/**'
+      - 'global/**'
       - '.github/workflows/frontend-api-integration.yml'
   workflow_dispatch:
 
@@ -46,6 +54,11 @@ jobs:
           node --check resources/admin/passkey.js
           node --check resources/web2/app.js
           node --test resources/admin/app.test.cjs resources/admin/client-local.test.cjs resources/web2/app.test.cjs resources/web/js/tests/bridge.test.cjs resources/web/js/tests/flutter-native.test.cjs
+      - name: Measure console and WebClient2 JavaScript coverage
+        shell: bash
+        run: |
+          node --experimental-test-coverage --test --test-coverage-include='resources/admin/*.js' --test-coverage-include='resources/web2/*.js' resources/admin/app.test.cjs resources/admin/client-local.test.cjs resources/web2/app.test.cjs > "$RUNNER_TEMP/frontend-coverage.txt"
+          tail -n 20 "$RUNNER_TEMP/frontend-coverage.txt"
       - name: Run Go tests
         shell: bash
         run: go test ./... -count=1 -coverpkg=./... -covermode=atomic -coverprofile="$RUNNER_TEMP/unit-coverage.out" 2>&1 | tee "$RUNNER_TEMP/go-tests.log"
@@ -66,6 +79,9 @@ jobs:
           tail -n +2 "$RUNNER_TEMP/http-coverage.out" >> "$RUNNER_TEMP/combined-coverage.out"
           go tool cover -func="$RUNNER_TEMP/combined-coverage.out" > "$RUNNER_TEMP/combined-coverage.txt"
           tail -n 1 "$RUNNER_TEMP/combined-coverage.txt"
+          python3 -m unittest discover -s tests -p test_report_go_coverage.py
+          python3 scripts/report_go_coverage.py --root . --profile "$RUNNER_TEMP/combined-coverage.out" --output "$RUNNER_TEMP/coverage-gaps"
+          go tool cover -html="$RUNNER_TEMP/combined-coverage.out" -o "$RUNNER_TEMP/go-coverage.html"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
@@ -76,6 +92,9 @@ jobs:
             ${{ runner.temp }}/http-coverage.txt
             ${{ runner.temp }}/combined-coverage.out
             ${{ runner.temp }}/combined-coverage.txt
+            ${{ runner.temp }}/coverage-gaps/
+            ${{ runner.temp }}/go-coverage.html
+            ${{ runner.temp }}/frontend-coverage.txt
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@v4

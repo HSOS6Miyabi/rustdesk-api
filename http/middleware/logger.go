@@ -10,9 +10,13 @@ import (
 func Logger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if global.Logger != nil && global.Logger.IsLevelEnabled(logrus.DebugLevel) {
+			path := c.FullPath()
+			if path == "" {
+				path = c.Request.URL.Path
+			}
 			global.Logger.WithFields(
 			logrus.Fields{
-				"uri":    c.Request.URL,
+				"uri":    path,
 				"ip":     c.ClientIP(),
 				"method": c.Request.Method,
 			}).Debug("Request")

@@ -68,6 +68,22 @@ func sameAddressBookContent(previous, current *model.AddressBook) bool {
 // UpdateAddressBook synchronizes only changed entries, reading peer metadata in
 // bounded batches and preserving the existing atomic replacement behavior.
 func (s *AddressBookService) UpdateAddressBook(abs []*model.AddressBook, userId uint) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		return s.updateDefaultAddressBook(tx, abs, userId)
+	})
+}
+
+// SyncDefaultAddressBook saves the default address book and its tags atomically.
+func (s *AddressBookService) SyncDefaultAddressBook(abs []*model.AddressBook, userID uint, tags map[string]uint) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := s.updateDefaultAddressBook(tx, abs, userID); err != nil {
+			return err
+		}
+		return syncDefaultTags(tx, userID, tags)
+	})
+}
+
+func (s *AddressBookService) updateDefaultAddressBook(tx *gorm.DB, abs []*model.AddressBook, userId uint) error {
 	if userId==0 {return errors.New("user ID is required")}
 	if len(abs)>5000 {return errors.New("too many address book entries")}
 	seen:=make(map[string]bool,len(abs))
@@ -82,60 +98,58 @@ func (s *AddressBookService) UpdateAddressBook(abs []*model.AddressBook, userId 
 			needsPeer=append(needsPeer,item.Id)
 		}
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var saved []*model.AddressBook
-		if err:=tx.Where("user_id = ? AND collection_id = 0",userId).
-			Find(&saved).Error;err!=nil{return err}
-		existing:=make(map[string]*model.AddressBook,len(saved))
-		for _,entry:=range saved{existing[entry.Id]=entry}
-		peerByID:=make(map[string]model.Peer,len(needsPeer))
-		for start:=0;start<len(needsPeer);start+=250{
-			end:=start+250
-			if end>len(needsPeer){end=len(needsPeer)}
-			var peers []model.Peer
-			if err:=tx.Model(&model.Peer{}).
-				Select("id,os,username,hostname,last_online_time,row_id").
-				Where("id IN ?",needsPeer[start:end]).
-				Order("last_online_time DESC, row_id DESC").
-				Find(&peers).Error;err!=nil{return err}
-			for _,peer:=range peers {
-				if _,ok:=peerByID[peer.Id];!ok {peerByID[peer.Id]=peer}
+	var saved []*model.AddressBook
+	if err:=tx.Where("user_id = ? AND collection_id = 0",userId).
+		Find(&saved).Error;err!=nil{return err}
+	existing:=make(map[string]*model.AddressBook,len(saved))
+	for _,entry:=range saved{existing[entry.Id]=entry}
+	peerByID:=make(map[string]model.Peer,len(needsPeer))
+	for start:=0;start<len(needsPeer);start+=250{
+		end:=start+250
+		if end>len(needsPeer){end=len(needsPeer)}
+		var peers []model.Peer
+		if err:=tx.Model(&model.Peer{}).
+			Select("id,os,username,hostname,last_online_time,row_id").
+			Where("id IN ?",needsPeer[start:end]).
+			Order("last_online_time DESC, row_id DESC").
+			Find(&peers).Error;err!=nil{return err}
+		for _,peer:=range peers {
+			if _,ok:=peerByID[peer.Id];!ok {peerByID[peer.Id]=peer}
+		}
+	}
+	added:=make([]*model.AddressBook,0)
+	for _,item:=range abs {
+		item.UserId=userId
+		item.CollectionId=0
+		if peer,ok:=peerByID[item.Id];ok {
+			if item.Platform==""{item.Platform=s.PlatformFromOs(peer.Os)}
+			if item.Username==""{item.Username=peer.Username}
+			if item.Hostname==""{item.Hostname=peer.Hostname}
+		}
+		if previous,ok:=existing[item.Id];ok {
+			if !sameAddressBookContent(previous,item) {
+				if err:=tx.Model(&model.AddressBook{}).
+					Where("row_id = ?",previous.RowId).
+					Select("*").Omit("row_id","created_at","updated_at").
+					Updates(item).Error;err!=nil{return err}
 			}
+			delete(existing,item.Id)
+		}else{
+			added=append(added,item)
 		}
-		added:=make([]*model.AddressBook,0)
-		for _,item:=range abs {
-			item.UserId=userId
-			item.CollectionId=0
-			if peer,ok:=peerByID[item.Id];ok {
-				if item.Platform==""{item.Platform=s.PlatformFromOs(peer.Os)}
-				if item.Username==""{item.Username=peer.Username}
-				if item.Hostname==""{item.Hostname=peer.Hostname}
-			}
-			if previous,ok:=existing[item.Id];ok {
-				if !sameAddressBookContent(previous,item) {
-					if err:=tx.Model(&model.AddressBook{}).
-						Where("row_id = ?",previous.RowId).
-						Select("*").Omit("row_id","created_at","updated_at").
-						Updates(item).Error;err!=nil{return err}
-				}
-				delete(existing,item.Id)
-			}else{
-				added=append(added,item)
-			}
-		}
-		if len(added)>0 {
-			if err:=tx.CreateInBatches(added,100).Error;err!=nil{return err}
-		}
-		toDelete:=make([]uint,0,len(existing))
-		for _,entry:=range existing{toDelete=append(toDelete,entry.RowId)}
-		for start:=0;start<len(toDelete);start+=250{
-			end:=start+250
-			if end>len(toDelete){end=len(toDelete)}
-			if err:=tx.Where("row_id IN ?",toDelete[start:end]).
-				Delete(&model.AddressBook{}).Error;err!=nil{return err}
-		}
-		return nil
-	})
+	}
+	if len(added)>0 {
+		if err:=tx.CreateInBatches(added,100).Error;err!=nil{return err}
+	}
+	toDelete:=make([]uint,0,len(existing))
+	for _,entry:=range existing{toDelete=append(toDelete,entry.RowId)}
+	for start:=0;start<len(toDelete);start+=250{
+		end:=start+250
+		if end>len(toDelete){end=len(toDelete)}
+		if err:=tx.Where("row_id IN ?",toDelete[start:end]).
+			Delete(&model.AddressBook{}).Error;err!=nil{return err}
+	}
+	return nil
 }
 
 func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB),sort ...string) *model.AddressBookList {

@@ -35,3 +35,46 @@ func TestSessionManagementRejectsStaleAndInvalidRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnedDisconnectChecksCurrentDeviceAndDoesNotDuplicate(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.DeviceActiveConnection{}, &model.DeviceDisconnectRequest{}); err != nil { t.Fatal(err) }
+	peer := model.Peer{Id:"owned-session-device", Uuid:"owned-session-uuid", UserId:7}
+	if err := DB.Create(&peer).Error; err != nil { t.Fatal(err) }
+	if _, err := SynchronizeDeviceSessions(&peer, []int32{21}); err != nil { t.Fatal(err) }
+	if err := RequestOwnedDeviceDisconnect(8, peer.Id, 21); err == nil { t.Fatal("another account queued a disconnect") }
+	for i:=0; i<2; i++ {
+		if err := RequestOwnedDeviceDisconnect(7, peer.Id, 21); err != nil { t.Fatal(err) }
+	}
+	var count int64
+	if err := DB.Model(&model.DeviceDisconnectRequest{}).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("duplicate or unauthorized request: %d %v", count, err)
+	}
+	if err := DB.Model(&peer).Update("user_id", 8).Error; err != nil { t.Fatal(err) }
+	if err := RequestOwnedDeviceDisconnect(7, peer.Id, 21); err == nil { t.Fatal("former owner queued a disconnect") }
+	if err := DB.Delete(&peer).Error; err != nil { t.Fatal(err) }
+	if err := RequestDeviceDisconnect(peer.Id, 21, 8); err == nil { t.Fatal("orphaned session accepted") }
+}
+
+func TestSharedSessionHeartbeatsUsePersistedState(t *testing.T) {
+	defer setupGroupDB(t)()
+	t.Setenv("RUSTDESK_API_MULTI_INSTANCE_CACHE", "1")
+	if err := DB.AutoMigrate(&model.DeviceActiveConnection{}, &model.DeviceDisconnectRequest{}); err != nil { t.Fatal(err) }
+	peer := model.Peer{Id:"shared-session-device", Uuid:"shared-session-uuid"}
+	if err := DB.Create(&peer).Error; err != nil { t.Fatal(err) }
+	if _, err := SynchronizeDeviceSessions(&peer, []int32{31}); err != nil { t.Fatal(err) }
+	// Another instance replaces the active session set.
+	if err := DB.Where("device_id = ?", peer.Id).Delete(&model.DeviceActiveConnection{}).Error; err != nil { t.Fatal(err) }
+	if err := DB.Create(&model.DeviceActiveConnection{DeviceId:peer.Id, ConnId:32, LastSeenAt:time.Now().Unix()}).Error; err != nil { t.Fatal(err) }
+	if _, err := SynchronizeDeviceSessions(&peer, []int32{31}); err != nil { t.Fatal(err) }
+	rows, count, err := ListActiveDeviceSessions(1, 20)
+	if err != nil || count != 1 || len(rows) != 1 || rows[0].ConnId != 31 {
+		t.Fatalf("local snapshot hid database changes: %v %d %v", rows, count, err)
+	}
+	if _, err := SynchronizeDeviceSessions(&peer, nil); err != nil { t.Fatal(err) }
+	if err := DB.Create(&model.DeviceActiveConnection{DeviceId:peer.Id, ConnId:33, LastSeenAt:time.Now().Unix()}).Error; err != nil { t.Fatal(err) }
+	if _, err := SynchronizeDeviceSessions(&peer, nil); err != nil { t.Fatal(err) }
+	if _, count, err := ListActiveDeviceSessions(1, 20); err != nil || count != 0 {
+		t.Fatalf("stale idle snapshot preserved closed sessions: %d %v", count, err)
+	}
+}

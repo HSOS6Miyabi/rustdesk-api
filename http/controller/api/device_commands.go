@@ -2,7 +2,6 @@ package api
 
 import (
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/global"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -36,12 +36,14 @@ type deviceAssignForm struct {
 	AddressBookNote     *string `json:"address_book_note"`
 }
 
+var deviceIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._@:-]*$`)
+
 func nonEmptyDeviceID(value string) bool {
 	value = strings.TrimSpace(value)
 	if len(value) < 6 || len(value) > 253 {
 		return false
 	}
-	return regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._@:-]*$`).MatchString(value)
+	return deviceIDPattern.MatchString(value)
 }
 
 // Assign is compatible with the request body sent by RustDesk --assign.
@@ -255,13 +257,7 @@ type deviceDeploymentRequest struct {
 }
 
 func normalizedBase64(value string, minSize, maxSize int) (string, bool) {
-	for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
-		valueBytes, err := encoding.DecodeString(value)
-		if err == nil && len(valueBytes) >= minSize && len(valueBytes) <= maxSize {
-			return base64.StdEncoding.EncodeToString(valueBytes), true
-		}
-	}
-	return "", false
+	return utils.NormalizeBase64(value, minSize, maxSize)
 }
 
 func validateDeployment(f *deviceDeploymentRequest) bool {
