@@ -5,6 +5,7 @@ import (
     "time"
     "gorm.io/gorm"
     "github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 )
 
 const outboxMaxAttempts = 8
@@ -20,8 +21,7 @@ func recordOutboxFailure(table interface{}, id uint, attempts int, cause error, 
         if exponent > 7 { exponent = 7 }
         wait = int64(5 << exponent)
     }
-    message := cause.Error()
-    if len(message) > 240 { message = message[:240] }
+    message := utils.BoundedUTF8Text(cause.Error(), 240)
     query:=DB.Model(table).Where("id = ?", id)
     if owner!="" {query=query.Where("lease_owner = ?",owner)}
     return query.Updates(map[string]interface{}{
@@ -79,7 +79,7 @@ func ReadOutboxStatus(table interface{}) (OutboxStatus, error) {
     if err := DB.Model(table).Where("status = ?", "failed").Count(&stats.Failed).Error; err != nil { return stats, err }
     if stats.Pending>0 {
         var oldest struct {CreatedAt *time.Time `gorm:"column:created_at"`}
-        if err:=DB.Model(table).Select("MIN(created_at) AS created_at").Where("status IN ?",[]string{"pending","retry"}).Scan(&oldest).Error;err!=nil{return stats,err}
+        if err:=DB.Model(table).Select("created_at").Where("status IN ? AND created_at IS NOT NULL",[]string{"pending","retry"}).Order("created_at ASC").Limit(1).Scan(&oldest).Error;err!=nil{return stats,err}
         stats.OldestPendingAt=oldest.CreatedAt
     }
     return stats,nil

@@ -130,3 +130,36 @@ func TestDeviceGroupDirectoryProvidesAccurateTotalsAndPolicies(t *testing.T) {
 		t.Fatalf("unexpected device group summary: %+v", result)
 	}
 }
+
+func TestDeviceGroupAssignmentsRejectMissingGroupsAndAllowRepeatedAdds(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.DeviceGroup{}, &model.DevicePolicyGroupAssignment{}); err != nil {
+		t.Fatal(err)
+	}
+	group := model.DeviceGroup{Name: "Office"}
+	if err := DB.Create(&group).Error; err != nil { t.Fatal(err) }
+	svc := &PeerService{}
+	first := model.Peer{Id: "assigned", GroupId: group.Id}
+	if err := svc.Create(&first); err != nil { t.Fatal(err) }
+	if err := (&GroupService{}).ChangeDeviceGroupMembers(group.Id, []uint{first.RowId}, "add"); err != nil {
+		t.Fatalf("repeated addition failed: %v", err)
+	}
+	if err := (&GroupService{}).DeviceGroupDelete(&group); err != nil { t.Fatal(err) }
+	if err := svc.Create(&model.Peer{Id: "invalid", GroupId: group.Id}); err == nil {
+		t.Fatal("created a device in a deleted group")
+	}
+	if err := svc.Update(&model.Peer{RowId: first.RowId, GroupId: group.Id, Alias: "unexpected"}, "group_id", "alias"); err == nil {
+		t.Fatal("updated a device to a deleted group")
+	}
+	if err := (&GroupService{}).ChangeDeviceGroupMembers(group.Id, []uint{first.RowId}, "add"); err == nil {
+		t.Fatal("added a device to a deleted group")
+	}
+	current := svc.InfoByRowId(first.RowId)
+	if current.GroupId != 0 || current.Alias != "" {
+		t.Fatalf("failed group assignment modified the device: %+v", current)
+	}
+	if err := svc.Update(&model.Peer{RowId: first.RowId, Alias: "valid"}, "alias"); err != nil { t.Fatal(err) }
+	if err := svc.Update(&model.Peer{RowId: 999999, Alias: "absent"}, "alias"); err == nil {
+		t.Fatal("updated a missing device")
+	}
+}

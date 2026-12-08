@@ -10,7 +10,7 @@ function validRelativePath(path) {
   const text = String(path || "").replace(/\\/g, "/");
   const parts = text.split("/");
   if (!text || text.startsWith("/") || parts.some(part =>
-    !part || part === "." || part === ".." || /[\x00-\x1f]/.test(part))) {
+    !part || part === "." || part === ".." || part.includes(":") || /[\x00-\x1f]/.test(part))) {
     throw new Error("Invalid file or directory name");
   }
   return text;
@@ -143,16 +143,21 @@ export class BrowserFileTransfer {
     const job = {id, direction:"upload", destination, files, fileIndex:0,
       sent:0, total:files.reduce((v,f)=>v+f.size,0), waiting:null, timer:null, cancelled:false};
     this.jobs.set(id,job);
+    try {
+      this.send({file_action:{receive:{
+        id, path:destination,
+        files:files.map(x=>({entry_type:4,name:x.path,is_hidden:false,
+          size:x.size,modified_time:x.modified_time})),
+        file_num:0, total_size:job.total
+      }}});
+    } catch (error) {
+      this.jobs.delete(id);
+      throw error;
+    }
     this.handles.delete(handle);
     this.emit("update_folder_files",{info:JSON.stringify({
       id,num_entries:files.length,total_size:job.total
     })});
-    this.send({file_action:{receive:{
-      id, path:destination,
-      files:files.map(x=>({entry_type:4,name:x.path,is_hidden:false,
-        size:x.size,modified_time:x.modified_time})),
-      file_num:0, total_size:job.total
-    }}});
     this.runUpload(job).catch(error=>this.fail(job,error));
   }
 
@@ -165,22 +170,32 @@ export class BrowserFileTransfer {
         job.waiting={resolve,reject,index};
         job.timer=setTimeout(()=>reject(new Error("Remote file confirmation timed out")),30000);
       });
-      this.send({file_response:{digest:{id:job.id,file_num:index,last_modified:entry.modified_time,
-        file_size:entry.size,is_upload:true}}});
-      const reply=await confirmed;
-      clearTimeout(job.timer);
-      job.timer=null;
-      job.waiting=null;
+      let reply;
+      try {
+        this.send({file_response:{digest:{id:job.id,file_num:index,last_modified:entry.modified_time,
+          file_size:entry.size,is_upload:true}}});
+        reply=await confirmed;
+      } finally {
+        clearTimeout(job.timer);
+        job.timer=null;
+        job.waiting=null;
+      }
+      if (job.cancelled || this.closed) return;
       if (reply.skip) {
         job.sent+=entry.size;
         continue;
       }
-      const start=Math.min(entry.size, Math.max(0, Number(reply.offset_blk||0))*BLOCK_BYTES);
+      const resumeBlock=Number(reply.offset_blk??0);
+      if(!Number.isSafeInteger(resumeBlock)||resumeBlock<0||resumeBlock>Math.ceil(entry.size/BLOCK_BYTES)){
+        throw new Error("Invalid file resume offset");
+      }
+      const start=Math.min(entry.size,resumeBlock*BLOCK_BYTES);
+      job.sent+=start;
       if(entry.size===0){
         this.send({file_response:{block:{id:job.id,file_num:index,
           data:new Uint8Array(),compressed:false,blk_id:0}}});
       }
-      for (let offset=start,blk=0;offset<entry.size;offset+=BLOCK_BYTES,blk++) {
+      for (let offset=start,blk=resumeBlock;offset<entry.size;offset+=BLOCK_BYTES,blk++) {
         if (job.cancelled || this.closed) return;
         const slice=entry.file.slice(offset,Math.min(offset+BLOCK_BYTES,entry.size));
         const bytes=new Uint8Array(await slice.arrayBuffer());
@@ -214,12 +229,18 @@ export class BrowserFileTransfer {
     const id=Number(request.id);
     if (!Number.isSafeInteger(id) || id<=0 || this.jobs.has(id) || this.closed)
       throw new Error("File download is unavailable");
+    if (this.jobs.size>=8) throw new Error("Too many concurrent file transfers");
     const remote=String(request.path || "");
     if(!remote || remote.length>4096)throw new Error("Invalid remote file path");
     this.jobs.set(id,{id,direction:"download",remote,name:baseName(remote),entries:[],
-      total:0, received:0, cancelled:false});
-    this.send({file_action:{send:{id,path:remote,file_num:Number(request.file_num||0),
-      include_hidden:!!request.include_hidden}}});
+      listed:false,total:0,received:0,cancelled:false});
+    try {
+      this.send({file_action:{send:{id,path:remote,file_num:Number(request.file_num||0),
+        include_hidden:!!request.include_hidden}}});
+    } catch (error) {
+      this.jobs.delete(id);
+      throw error;
+    }
   }
 
   async receive(message) {
@@ -229,13 +250,23 @@ export class BrowserFileTransfer {
     const job=result&&this.jobs.get(result.id);
     if(!job || job.direction!=="download")return false;
     if(response.dir){
+      if(job.listed)throw new Error("Duplicate file directory response");
       if(response.dir.entries.length>MAX_ENTRIES)throw new Error("Too many files in download");
-      job.entries=response.dir.entries.map((entry,index)=>({
-        name:entry.name ? validRelativePath(entry.name):job.name,
-        size:entry.size,modified_time:entry.modified_time,chunks:[],received:0
-      }));
+      const names=new Set();
+      job.entries=response.dir.entries.map(entry=>{
+        const name=validRelativePath(entry.name||job.name);
+        const size=Number(entry.size);
+        if(names.has(name)||!Number.isSafeInteger(size)||size<0){
+          throw new Error("Invalid downloaded file metadata");
+        }
+        names.add(name);
+        return {name,size,modified_time:entry.modified_time,
+          directory:entry.entry_type===0||entry.entry_type===2||entry.entry_type===3,
+          chunks:[],received:0};
+      });
       job.total=job.entries.reduce((value,item)=>value+item.size,0);
       if(job.total>MAX_DOWNLOAD_BYTES)throw new Error("Download exceeds browser file size limit");
+      job.listed=true;
       return true;
     }
     if(response.digest){
@@ -250,10 +281,13 @@ export class BrowserFileTransfer {
       const encoded=new Uint8Array(result.data);
       if(encoded.length>BLOCK_BYTES * 4)throw new Error("Invalid compressed file block");
       const bytes=result.compressed?await this.decompress(encoded):encoded;
+      if(job.cancelled||this.closed||this.jobs.get(job.id)!==job)return true;
+      const entry=job.entries[index];
       if(!bytes || bytes.length>BLOCK_BYTES * 2 ||
+         entry.received+bytes.length>entry.size ||
          job.received+bytes.length>MAX_DOWNLOAD_BYTES)throw new Error("Invalid download payload");
-      job.entries[index].chunks.push(bytes);
-      job.entries[index].received+=bytes.length;
+      if(bytes.length)entry.chunks.push(bytes);
+      entry.received+=bytes.length;
       job.received+=bytes.length;
       this.progress(job,index);
       return true;
@@ -262,13 +296,14 @@ export class BrowserFileTransfer {
       throw new Error(result.error||"Remote file transfer failed");
     }
     if(response.done){
-      if(job.entries.some(entry=>entry.received!==entry.size)){
+      if(!job.listed||job.entries.some(entry=>entry.received!==entry.size)){
         throw new Error("The remote file transfer ended before all bytes arrived");
       }
-      const blob=job.entries.length===1 && job.entries[0].name===job.name ?
-        new Blob(job.entries[0].chunks,{type:"application/octet-stream"}) :
+      const singleFile=job.entries.length===1 && !job.entries[0].directory && job.entries[0].name===job.name;
+      const blob=singleFile ? new Blob(job.entries[0].chunks,{type:"application/octet-stream"}) :
         packageZip(job.entries);
-      await this.save(blob,job.entries.length===1?job.name:job.name+".zip");
+      await this.save(blob,singleFile?job.name:job.name+".zip");
+      if(job.cancelled||this.closed||this.jobs.get(job.id)!==job)return true;
       this.jobs.delete(job.id);
       this.emit("job_done",{id:job.id,file_num:result.file_num,speed:0});
       this.message("文件已下载到浏览器");
@@ -305,9 +340,11 @@ export class BrowserFileTransfer {
   }
 
   fail(job,error) {
-    if(job.cancelled || this.closed)return;
+    if(job.cancelled || this.closed || this.jobs.get(job.id)!==job)return;
+    job.cancelled=true;
     this.jobs.delete(job.id);
     clearTimeout(job.timer);
+    job.waiting?.reject(error);
     this.emit("job_error",{id:job.id,file_num:job.fileIndex||0,err:String(error?.message||error)});
     this.message("文件传输失败："+String(error?.message||error));
     try{this.send({file_action:{cancel:{id:job.id}}})}catch{}

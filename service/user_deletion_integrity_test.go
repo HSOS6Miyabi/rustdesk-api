@@ -78,6 +78,8 @@ func TestDeleteUserRevokesContactsAndGroupMemberships(t *testing.T) {
 			TokenHash:"sample-email-token-hash",CodeHash:"sample-email-code-hash",ExpiresAt:4102444800},
 		&model.UserInvitation{Email:"invited@example.test",CreatedBy:owner.Id,GroupId:2,
 			TokenHash:"sample-invitation",ExpiresAt:4102444800},
+		&model.UserInvitation{Email:"invited-to-owned-group@example.test",CreatedBy:admin.Id,GroupId:group.Id,
+			TokenHash:"sample-owned-group-invitation",ExpiresAt:4102444800},
 	}{
 		if err:=DB.Create(row).Error;err!=nil{t.Fatal(err)}
 	}
@@ -122,6 +124,13 @@ func TestDeleteUserRevokesContactsAndGroupMemberships(t *testing.T) {
 	var revoked model.UserInvitation
 	if err:=DB.Where("created_by = ?",owner.Id).First(&revoked).Error;err!=nil||revoked.RevokedAt==0{
 		t.Fatalf("invitation issued by a deleted user remains valid: %+v %v",revoked,err)
+	}
+	var groupInvitation model.UserInvitation
+	if err := DB.Where("group_id = ?",group.Id).First(&groupInvitation).Error; err != nil || groupInvitation.RevokedAt == 0 {
+		t.Fatalf("invitation to a deleted owned group remains valid: %+v %v",groupInvitation,err)
+	}
+	if _,err := (&GroupService{}).CreateOwnedGroup(owner.Id,"unavailable owner",model.GroupTypeShare); err == nil {
+		t.Fatal("deleted account created a new personal group")
 	}
 	if err:=DB.Model(&model.AddressBookCollectionRule{}).Where(
 		"(type = ? AND to_id = ?) OR (type = ? AND to_id = ?)",

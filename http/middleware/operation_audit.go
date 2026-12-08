@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"github.com/lejianwen/rustdesk-api/v2/service"
 )
 
@@ -64,9 +65,8 @@ func RecordOperations() gin.HandlerFunc {
 		}
 		path:=c.FullPath()
 		if path=="" {path=c.Request.URL.Path}
-		agent:=c.Request.UserAgent()
-		if len(agent)>255 {agent=agent[:255]}
-		if len(path)>255 {path=path[:255]}
+		agent := utils.BoundedUTF8Text(c.Request.UserAgent(), 255)
+		path = utils.BoundedUTF8Text(path, 255)
 		entry:=&model.AuditOperation{
 			UserId:user.Id,Account:user.Username,Method:strings.ToUpper(c.Request.Method),
 			Path:path,ClientIp:c.ClientIP(),UserAgent:agent,

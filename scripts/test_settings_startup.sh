@@ -80,7 +80,7 @@ python3 - "$test_dir/data/rustdeskapi.db" <<'PY'
 import sqlite3,sys,datetime
 with sqlite3.connect(sys.argv[1]) as connection:
     version=connection.execute("SELECT MAX(version) FROM versions").fetchone()[0]
-    assert version==292, f"Unexpected database schema version {version}"
+    assert version==293, f"Unexpected database schema version {version}"
     connection.execute(
         "INSERT INTO user_tokens (user_id,token,expired_at) VALUES (?,?,?)",
         (1,"restart-persistent-session",int(datetime.datetime.now().timestamp())+86400)

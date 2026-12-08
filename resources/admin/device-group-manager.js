@@ -39,6 +39,11 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
       if (manager() !== m || m.serial !== serial) return;
       m.rows = result.list || [];
       m.total = Number(result.total) || 0;
+      const last = currentPageCount(m);
+      if (m.page > last) {
+        m.page = last;
+        return load(m);
+      }
     } catch (error) {
       if (manager() !== m || m.serial !== serial) return;
       m.rows = [];
@@ -75,8 +80,8 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
       (canEdit?'<button type="button" class="btn '+(adding?'btn-primary':'')+'" data-action="device-group-tab" data-mode="add" aria-pressed="'+adding+'">添加设备</button>':'')+'</div>';
     const controls = '<div class="device-group-toolbar"><label class="device-group-search-label" for="device-group-query">'+
       (adding?'搜索已登记设备':'搜索组内设备')+'</label><div class="device-group-search-row">'+
-      '<input id="device-group-query" type="search" autocomplete="off" value="'+esc(m.query)+'" placeholder="设备 ID、名称、主机名、用户或系统" aria-label="搜索设备">'+
-      '<button type="button" class="btn" data-action="device-group-search">搜索</button></div></div>';
+      '<input id="device-group-query" type="search" autocomplete="off" value="'+esc(m.query)+'" placeholder="设备 ID、名称、主机名、用户或系统" aria-label="搜索设备" '+(m.busy?'disabled':'')+'>'+
+      '<button type="button" class="btn" data-action="device-group-search" '+(m.busy?'disabled':'')+'>搜索</button></div></div>';
     const selectedCount = m.selected.size;
     const available = m.rows.filter(row => !adding || Number(row.group_id)!==Number(m.group.id));
     const checked = available.filter(row => m.selected.has(Number(row.row_id))).length;
@@ -109,12 +114,12 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
     const footer = (canEdit?'<div class="device-group-selection-count" role="status">已选择 '+selectedCount+' 台设备</div>':'')+
       '<button type="button" class="btn" data-action="close-modal">关闭</button>'+ 
       (canEdit?'<button type="button" class="btn '+(adding?'btn-primary':'btn-danger')+'" data-action="device-group-submit" '+
-      (!selectedCount||m.busy||m.loading?'disabled':'')+'>'+(m.busy?'正在保存…':adding?'加入当前分组':'移出选中设备')+'</button>':'');
+      (!selectedCount||m.busy||m.loading||m.error?'disabled':'')+'>'+(m.busy?'正在保存…':adding?'加入当前分组':'移出选中设备')+'</button>':'');
     return modal(canEdit?'管理分组设备':'查看分组设备',name,body,footer).replace('class="drawer"','class="drawer drawer-device-group"');
   }
 
   async function submit(m) {
-    if (!m || m.busy || m.loading || !m.selected.size) return;
+    if (!m || m.busy || m.loading || m.error || !m.selected.size) return;
     if (m.selected.size > 100) {toast('每次最多选择 100 台设备',true);return;}
     const adding = m.mode === "add";
     const moved = adding ? [...m.selected].filter(id => {
@@ -160,6 +165,7 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
       const mode = element.dataset.mode;
       if (!['members','add'].includes(mode) || mode===m.mode) return true;
       if (mode==='add'&&!canPageAction('devicegroups','edit')) return true;
+      clearTimeout(searchTimer);
       m.mode = mode;m.page=1;m.query='';m.selected.clear();m.selectedDetails.clear();
       await load(m);
     } else if (action === 'device-group-page') {
@@ -168,7 +174,7 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
     } else if (action === 'device-group-search') {
       if (!m.busy) {clearTimeout(searchTimer);m.page=1;await load(m);}
     } else if (action === 'device-group-select-all') {
-      if (m.busy) return true;
+      if (m.busy || m.loading || m.error) return true;
       const selectable = m.rows.filter(row => m.mode!=='add'||Number(row.group_id)!==Number(m.group.id));
       const shouldSelect = selectable.some(row => !m.selected.has(Number(row.row_id)));
       if (shouldSelect && new Set([...m.selected,...selectable.map(row=>Number(row.row_id))]).size>100) {
@@ -186,12 +192,36 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
     return true;
   }
 
-  function handleInput(element) {
+  function markSearchPending() {
+    const drawer=document.querySelector('.drawer-device-group');
+    if (!drawer) return;
+    const editor=drawer.querySelector('.device-group-editor');
+    editor?.setAttribute('aria-busy','true');
+    const status=drawer.querySelector('.device-group-result-head span');
+    if (status) status.textContent='正在读取…';
+    for (const node of drawer.querySelectorAll('.device-group-list-scroll,.device-group-empty,.device-group-error')) {
+      node.style.display='none';
+    }
+    for (const control of drawer.querySelectorAll('[data-action="device-group-page"],[data-action="device-group-submit"],[data-action="device-group-select-all"],.device-group-selected')) {
+      control.disabled=true;
+    }
+  }
+
+  function handleInput(element,composing=false) {
     const m = manager();
     if (!m||element.id!=='device-group-query') return false;
+    if (m.busy) return true;
     m.query=element.value;
+    m.page=1;
+    m.serial++;
+    m.loading=true;
+    m.error="";
+    m.rows=[];
     clearTimeout(searchTimer);
-    searchTimer=setTimeout(()=>{if(manager()===m && !m.busy) {m.page=1;load(m);}},320);
+    markSearchPending();
+    if (!composing) {
+      searchTimer=setTimeout(()=>{if(manager()===m && !m.busy) load(m);},320);
+    }
     return true;
   }
 
@@ -207,7 +237,7 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
       all.indeterminate = checked > 0 && checked < choices.length;
     }
     const submitButton = drawer.querySelector('[data-action="device-group-submit"]');
-    if (submitButton) submitButton.disabled = !m.selected.size || m.busy || m.loading;
+    if (submitButton) submitButton.disabled = !m.selected.size || m.busy || m.loading || !!m.error;
     const count = drawer.querySelector('.device-group-selection-count');
     if (count) count.textContent = '已选择 '+m.selected.size+' 台设备';
   }
@@ -215,6 +245,7 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
   function handleChange(element) {
     const m=manager();
     if (!m||!element.classList.contains('device-group-selected')) return false;
+    if (m.busy || m.loading || m.error) return true;
     const id=Number(element.value);
     const row=m.rows.find(item=>Number(item.row_id)===id);
     if (!row||!Number.isSafeInteger(id)||id<=0) return true;

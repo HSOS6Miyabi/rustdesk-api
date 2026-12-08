@@ -879,3 +879,32 @@ test("a stale linked device lookup cannot disclose details after an account chan
   assert.notEqual(app.hooks.state.activeName,"Private account device");
   assert.equal(app.elements.get("v2-id").value,"");
 });
+
+
+test("shared device pagination clears stale rows and allows retry after a failed page",async()=>{
+  let resolvePage,fail=true;
+  const app=fixture({token:"token",beforeRequest(endpoint,_options,url){
+    if(endpoint!=="/shared_devices/list")return;
+    const page=Number(url.searchParams.get("page"));
+    if(page===2&&fail)return new Promise(resolve=>{resolvePage=resolve;});
+    return responseData({total:101,list:[{id:page===1?"first":"last"}]});
+  }});
+  await app.settle();
+  const el=id=>app.elements.get(id);
+  assert.equal(el("shared-items").children.length,1);
+  el("v2-shared-next").listeners.click();
+  await app.settle();
+  assert.equal(el("shared-items").children.length,0);
+  assert.equal(el("v2-shared-page").textContent,"2 / 2");
+  assert.equal(el("v2-shared-prev").disabled,true);
+  assert.equal(el("v2-shared-next").disabled,true);
+  resolvePage({ok:false,status:503,async json(){return {error:"Unavailable"};}});
+  await app.settle();
+  assert.equal(el("shared-items").children.length,0);
+  assert.match(el("shared-info").textContent,/读取共享设备失败/);
+  assert.equal(el("v2-shared-prev").disabled,false);
+  fail=false;
+  await app.hooks.loadDevices();
+  assert.equal(el("shared-items").children.length,1);
+  assert.equal(el("shared-items").children[0].children[0].children[0].children[1].textContent,"last");
+});

@@ -48,13 +48,36 @@ jobs:
           node --test resources/admin/app.test.cjs resources/admin/client-local.test.cjs resources/web2/app.test.cjs resources/web/js/tests/bridge.test.cjs resources/web/js/tests/flutter-native.test.cjs
       - name: Run Go tests
         shell: bash
-        run: go test ./... -count=1 2>&1 | tee "$RUNNER_TEMP/go-tests.log"
+        run: go test ./... -count=1 -coverpkg=./... -covermode=atomic -coverprofile="$RUNNER_TEMP/unit-coverage.out" 2>&1 | tee "$RUNNER_TEMP/go-tests.log"
       - name: Verify browser endpoints with real HTTP requests
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          go build -o /tmp/rustdesk-api-contract ./cmd/apimain.go
-          python3 scripts/test_frontend_api_contract.py /tmp/rustdesk-api-contract 2>&1 | tee "$RUNNER_TEMP/http-contract.log"
+          go build -cover -covermode=atomic -coverpkg=./... -o /tmp/rustdesk-api-contract ./cmd
+          mkdir -p "$RUNNER_TEMP/http-coverage"
+          GOCOVERDIR="$RUNNER_TEMP/http-coverage" python3 scripts/test_frontend_api_contract.py /tmp/rustdesk-api-contract 2>&1 | tee "$RUNNER_TEMP/http-contract.log"
+          go tool covdata textfmt -i="$RUNNER_TEMP/http-coverage" -o="$RUNNER_TEMP/http-coverage.out"
+          test "$(wc -l < "$RUNNER_TEMP/http-coverage.out")" -gt 1
+          go tool cover -func="$RUNNER_TEMP/http-coverage.out" > "$RUNNER_TEMP/http-coverage.txt"
+          tail -n 1 "$RUNNER_TEMP/http-coverage.txt"
+      - name: Report combined unit and HTTP statement coverage
+        run: |
+          cp "$RUNNER_TEMP/unit-coverage.out" "$RUNNER_TEMP/combined-coverage.out"
+          tail -n +2 "$RUNNER_TEMP/http-coverage.out" >> "$RUNNER_TEMP/combined-coverage.out"
+          go tool cover -func="$RUNNER_TEMP/combined-coverage.out" > "$RUNNER_TEMP/combined-coverage.txt"
+          tail -n 1 "$RUNNER_TEMP/combined-coverage.txt"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: http-statement-coverage
+          path: |
+            ${{ runner.temp }}/unit-coverage.out
+            ${{ runner.temp }}/http-coverage.out
+            ${{ runner.temp }}/http-coverage.txt
+            ${{ runner.temp }}/combined-coverage.out
+            ${{ runner.temp }}/combined-coverage.txt
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

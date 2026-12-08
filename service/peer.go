@@ -1,8 +1,12 @@
 package service
 
 import (
+	"errors"
+	"slices"
+
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type PeerService struct {
@@ -109,8 +113,11 @@ func (ps *PeerService) ListFilterByUserId(page, pageSize uint, where func(tx *go
 
 // Create 创建
 func (ps *PeerService) Create(u *model.Peer) error {
-	res := DB.Create(u).Error
-	return res
+	if u == nil { return gorm.ErrInvalidData }
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockDeviceGroup(tx, u.GroupId); err != nil { return err }
+		return tx.Create(u).Error
+	})
 }
 
 // Delete 删除, 同时也应该删除token
@@ -142,10 +149,46 @@ func (ps *PeerService) BatchDelete(ids []uint) error {
 	return ps.DeleteInScope(ids, AdminRoleAccess{Global: true})
 }
 
-// Update 更新
+var ErrPeerManagementForbidden = errors.New("device is outside the permitted management scope")
+
+// Update updates device information as a full administrator.
 func (ps *PeerService) Update(u *model.Peer, fields ...string) error {
+	return ps.updateInScope(u, AdminRoleAccess{Global:true}, false, fields)
+}
+
+// UpdateInScope checks the current owner and device identity while the row is locked.
+// Explicit fields are required so omitted values cannot be accidentally cleared.
+func (ps *PeerService) UpdateInScope(u *model.Peer, scope AdminRoleAccess, fields ...string) error {
+	return ps.updateInScope(u, scope, true, fields)
+}
+
+func (ps *PeerService) updateInScope(u *model.Peer, scope AdminRoleAccess, explicit bool, fields []string) error {
 	if u == nil || u.RowId == 0 { return gorm.ErrRecordNotFound }
-	query := DB.Model(&model.Peer{}).Where("row_id = ?", u.RowId)
-	if len(fields) > 0 { query = query.Select(fields) }
-	return query.Updates(u).Error
+	if !scope.Global && len(scope.UserIDs) == 0 { return ErrPeerManagementForbidden }
+	selected := func(column, field string) bool {
+		return (!explicit && len(fields) == 0) || slices.Contains(fields,column) || slices.Contains(fields,field)
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		// Group assignments and group deletion use the same group-first lock order.
+		if u.GroupId != 0 && selected("group_id","GroupId") {
+			if err := lockDeviceGroup(tx, u.GroupId); err != nil { return err }
+		}
+		var current model.Peer
+		err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("row_id = ?", u.RowId).Take(&current).Error
+		if errors.Is(err,gorm.ErrRecordNotFound) && !scope.Global { return ErrPeerManagementForbidden }
+		if err != nil { return err }
+		if !scope.Global {
+			if !ScopeCanViewUser(scope,current.UserId) ||
+				(selected("id","Id") && u.Id != current.Id) ||
+				(selected("uuid","Uuid") && u.Uuid != current.Uuid) ||
+				selected("user_id","UserId") {
+				return ErrPeerManagementForbidden
+			}
+		}
+		if explicit && len(fields) == 0 { return nil }
+		query := tx.Model(&model.Peer{}).Where("row_id = ?", u.RowId)
+		if !scope.Global { query = query.Where("user_id = ?",current.UserId) }
+		if len(fields) > 0 { query = query.Select(fields) }
+		return query.Updates(u).Error
+	})
 }

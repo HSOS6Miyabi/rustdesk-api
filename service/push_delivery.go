@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -278,6 +280,29 @@ func sendPushDelivery(channel *model.PushChannel, delivery *model.PushDelivery) 
 	return errors.New("不支持的推送渠道")
 }
 
+// Read the channel state and pause eligible deliveries in one transaction.
+// Configuration changes use the same channel-first locking order.
+func loadPushChannelsForDelivery(ids []uint) (map[uint]model.PushChannel, error) {
+	channels := make(map[uint]model.PushChannel, len(ids))
+	if len(ids) == 0 { return channels, nil }
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var list []model.PushChannel
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ids).Order("id ASC").Find(&list).Error; err != nil {
+			return err
+		}
+		var disabled []uint
+		for _, channel := range list {
+			channels[channel.Id] = channel
+			if !channel.Enabled { disabled = append(disabled, channel.Id) }
+		}
+		if len(disabled) == 0 { return nil }
+		return tx.Model(&model.PushDelivery{}).Where("channel_id IN ?", disabled).
+			Where("status IN ? OR (status = ? AND locked_at < ?)", []string{"pending", "retry"}, "sending", time.Now().Unix()-45).
+			Updates(map[string]interface{}{"status": "paused", "locked_at": int64(0)}).Error
+	})
+	return channels, err
+}
+
 // Claims are conditional, so concurrent workers cannot send the same row
 // simultaneously. An abandoned claim becomes eligible after 45 seconds.
 func ProcessPushQueue(limit int) (int, error) {
@@ -297,11 +322,9 @@ func ProcessPushQueue(limit int) (int, error) {
     channels:=make(map[uint]model.PushChannel,len(ids))
     refreshed:=time.Now()
     loadChannels:=func()error{
-        if len(ids)==0{return nil}
-        var list []model.PushChannel
-        if err:=DB.Where("id IN ?",ids).Find(&list).Error;err!=nil{return err}
-        channels=make(map[uint]model.PushChannel,len(list))
-        for _,channel:=range list{channels[channel.Id]=channel}
+        var err error
+        channels, err = loadPushChannelsForDelivery(ids)
+        if err != nil { return err }
         refreshed=time.Now()
         return nil
     }
@@ -311,6 +334,10 @@ func ProcessPushQueue(limit int) (int, error) {
         if time.Since(refreshed)>=5*time.Second {
             if err:=loadChannels();err!=nil{return sent,err}
         }
+		channel, found := channels[row.ChannelId]
+		// Disabled channels have already been paused while holding their row locks.
+		// Do not change a delivery using a stale disabled-channel snapshot.
+		if found && !channel.Enabled { continue }
 		// Each claim starts its own lease after the preceding network request.
 		now = time.Now().Unix()
 		claim := DB.Model(&model.PushDelivery{}).
@@ -318,27 +345,19 @@ func ProcessPushQueue(limit int) (int, error) {
 			Updates(map[string]interface{}{"status": "sending", "locked_at": now})
 		if claim.Error != nil { return sent, claim.Error }
 		if claim.RowsAffected != 1 { continue }
-		channel, found := channels[row.ChannelId]
         if !found {
-            if err:=DB.Where("id = ?",row.Id).Delete(&model.PushDelivery{}).Error;err!=nil{return sent,err}
+            if err := activeDeliveryClaim(&model.PushDelivery{}, row.Id, row.Attempts, now).Delete(&model.PushDelivery{}).Error; err != nil { return sent, err }
             continue
         }
-        if !channel.Enabled {
-			_ = DB.Model(&model.PushDelivery{}).Where("id = ?", row.Id).Updates(map[string]interface{}{"status":"paused","locked_at":0}).Error
-			continue
-		}
-		err := sendPushDelivery(&channel, &row)
+ 		err := sendPushDelivery(&channel, &row)
 		values := map[string]interface{}{"attempts": row.Attempts + 1, "locked_at": int64(0)}
 		if err == nil {
 			values["status"] = "sent"
 			values["sent_at"] = time.Now().Unix()
 			values["last_error"] = ""
-			sent++
 		} else {
 			// Provider error messages are recorded without provider response bodies.
-			message := err.Error()
-			if len(message) > 250 { message = message[:250] }
-			values["last_error"] = message
+			values["last_error"] = utils.BoundedUTF8Text(err.Error(), 250)
 			if row.Attempts+1 >= pushMaxAttempts {
 				values["status"] = "failed"
 			} else {
@@ -346,8 +365,9 @@ func ProcessPushQueue(limit int) (int, error) {
 				values["next_attempt_at"] = time.Now().Unix() + int64(10*(1<<row.Attempts))
 			}
 		}
-		if err := DB.Model(&model.PushDelivery{}).Where("id = ? AND status = ?", row.Id, "sending").
-			Updates(values).Error; err != nil { return sent, err }
+		result := activeDeliveryClaim(&model.PushDelivery{}, row.Id, row.Attempts, now).Updates(values)
+		if result.Error != nil { return sent, result.Error }
+		if result.RowsAffected == 1 && err == nil { sent++ }
 	}
 	return sent, nil
 }

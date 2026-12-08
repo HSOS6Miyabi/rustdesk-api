@@ -14,6 +14,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var invitationUsername = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{2,63}$`)
@@ -24,17 +25,6 @@ func InviteUser(email string,groupID,inviterID uint,days int)error{
 	if err!=nil||parsed.Address!=email||len(email)>253{return errors.New("valid invitee email address is required")}
 	if inviterID==0||days<1||days>30{return errors.New("invalid invitation parameters")}
 	if groupID==0{groupID=1}
-	var groupCount int64
-	if err:=DB.Model(&model.Group{}).Where("id = ?",groupID).Count(&groupCount).Error;err!=nil{return err}
-	if groupCount!=1{return errors.New("user group does not exist")}
-	var exists int64
-	if err:=DB.Model(&model.User{}).Where("email = ?",email).Count(&exists).Error;err!=nil{return err}
-	if exists!=0{return errors.New("email already belongs to an account")}
-	now:=time.Now().Unix()
-	if err:=DB.Model(&model.UserInvitation{}).Where(
-		"email = ? AND accepted_at = 0 AND revoked_at = 0 AND expires_at > ?",email,now).
-		Count(&exists).Error;err!=nil{return err}
-	if exists!=0{return errors.New("an active invitation already exists for this email")}
 	settings,err:=currentMailSettings()
 	if err!=nil{return err}
 	if !settings.Enabled||settings.BaseURL==""{
@@ -47,7 +37,23 @@ func InviteUser(email string,groupID,inviterID uint,days int)error{
 		Email:email,GroupId:groupID,CreatedBy:inviterID,
 		TokenHash:passwordResetHash(raw),ExpiresAt:time.Now().AddDate(0,0,days).Unix(),
 	}
-	if err:=DB.Create(invitation).Error;err!=nil{return err}
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		// Account deletion locks the inviter and owned groups before revoking invitations.
+		var inviter model.User
+		err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Select("id", "status").
+			Where("id = ? AND status = ?", inviterID, model.COMMON_STATUS_ENABLE).Take(&inviter).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) { return errors.New("inviter account is unavailable") }
+		if err != nil { return err }
+		if _, err := lockMembershipGroup(tx, groupID); err != nil { return err }
+		var count int64
+		if err := tx.Model(&model.User{}).Where("email = ?", email).Count(&count).Error; err != nil { return err }
+		if count != 0 { return errors.New("email already belongs to an account") }
+		if err := tx.Model(&model.UserInvitation{}).Where(
+			"email = ? AND accepted_at = 0 AND revoked_at = 0 AND expires_at > ?", email, time.Now().Unix()).
+			Count(&count).Error; err != nil { return err }
+		if count != 0 { return errors.New("an active invitation already exists for this email") }
+		return tx.Create(invitation).Error
+	}); err != nil { return err }
 	link:=strings.TrimRight(settings.BaseURL,"/")+"/_admin/#/invite?token="+url.QueryEscape(raw)
 	body:=fmt.Sprintf("你收到了 RustDesk 自托管团队的账户邀请。\n\n请在 %d 天内打开以下地址创建账户：\n%s\n\n如果不需要加入该团队，可以忽略这封邮件。\n",days,link)
 	if err:=sendSMTP(settings,email,"RustDesk 团队账户邀请",body);err!=nil{
@@ -73,6 +79,9 @@ func AcceptUserInvitation(raw,username,nickname,password string) error{
 		if err:=tx.Where("token_hash = ? AND accepted_at = 0 AND revoked_at = 0 AND expires_at > ?",
 			passwordResetHash(raw),now).First(&invitation).Error;err!=nil{
 			return errors.New("invitation is expired or already used")
+		}
+		if _, err := lockMembershipGroup(tx, invitation.GroupId); err != nil {
+			return errors.New("invited user group is no longer available")
 		}
 		var existing int64
 		if err:=tx.Model(&model.User{}).

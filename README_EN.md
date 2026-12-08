@@ -4,6 +4,8 @@ This repository extends [lejianwen/rustdesk-api](https://github.com/lejianwen/ru
 
 The current API release is [v3.0.0-api.129](https://github.com/HSOS6Miyabi/rustdesk-api/releases/tag/v3.0.0-api.129), using database migration version 292. The console provides responsive layouts, searchable selectors, structured server administration, personal login and remote connection management, administrator-assisted account recovery, WebAuthn Passkey registration and login, and configurable log retention and cleanup.
 
+The current source uses database migration version 293. See the [upgrade guide](docs/UPGRADE.md) before updating an existing installation.
+
 ### RustDesk WebClient v2
 
 Open `/webclient2/` to connect using the RustDesk 1.5.3 Flutter Web client and its original remote-control toolbar. Remote desktop, file transfer, camera viewing, terminal access, and administrator terminal access are available as separate session types. Switching tabs keeps the existing remote session open. The session toolbar provides display switching and fullscreen controls without a separate device ID overlay.

@@ -176,3 +176,13 @@ test("WebRTC transport retains idle sessions and enforces explicit handshake tim
   assert.equal(new TextDecoder().decode(delivered.clipboard.content),"Desktop is idle and still connected");
   transportA.close();transportB.close();
 });
+
+
+test("WebRTC rejects empty continuation fragments without retaining a pending reader",async()=>{
+  const channel=fakeChannel();
+  const transport=new WebRTCTransport({remoteDescription:null,close(){}},channel);
+  const rejected=assert.rejects(transport.next(200),/fragment sequence/i);
+  channel.dispatch("message",{data:Uint8Array.of(1).buffer});
+  await rejected;
+  assert.equal(channel.readyState,"closed");
+});

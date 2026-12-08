@@ -1256,7 +1256,7 @@
         '<button type="button" class="btn btn-sm" data-action="notification-retry" data-id="'+esc(row.id)+'">重新发送</button>':"";
     }
     if(state.page==="apiTokens"){
-      if(!row.revoked_at&&!canPageAction("apiTokens","delete"))return "";
+      if(!row.revoked_at&&(!canPageAction("apiTokens","delete")||(row.owner_is_admin&&!state.isAdmin)))return "";
       return row.revoked_at?'<span class="pill muted">已撤销</span>':
         '<button type="button" class="btn btn-sm btn-danger" data-action="revoke-api-token" data-id="'+esc(row.id)+'">撤销令牌</button>';
     }
@@ -2879,7 +2879,12 @@
         if(state.page==="users"&&((m.action==="edit"&&f[0]==="password")||(!state.isAdmin&&f[0]==="is_admin")))return false;
         if(!state.isAdmin&&state.page==="addressbooks"&&(f[0]==="user_id"))return false;
         return true;
-      }).map(f=>state.page==="oauth"&&m.action==="edit"&&f[0]==="client_secret"?[f[0],"Client Secret（留空表示保持当前密钥）",f[2],false]:f);
+      }).map(f=>{
+        if(state.page==="oauth"&&m.action==="edit"&&f[0]==="client_secret")return [f[0],"Client Secret（留空表示保持当前密钥）",f[2],false];
+        if(state.page==="apiTokens"&&!state.isAdmin&&f[0]==="user_id")return [f[0],"所属普通账户 ID（留空为自己）",f[2],f[3]];
+        if(state.page==="apiTokens"&&!state.isAdmin&&f[0]==="permissions")return [f[0],"允许的操作（devices.assign、devices.deploy、events.read，以逗号分隔）",f[2],f[3]];
+        return f;
+      });
       const providerHint=state.page==="oauth"?'<p class="subtitle">登录按钮名称可以修改。认证标识用于现有登录地址及账户绑定，GitHub 等预设类型保持固定。</p>':"";
       const body='<form id="edit-form"><input type="hidden" name="id" value="'+esc(m.data.id||"")+'"><input type="hidden" name="row_id" value="'+esc(m.data.row_id||"")+'">'+providerHint+'<div class="form-grid">'+fields.map(f=>
         state.page==="oauth"&&m.action==="edit"&&f[0]==="op"?
@@ -3868,7 +3873,7 @@
     }
     if(a==="revoke-api-token"){
       const item=state.rows.find(x=>String(x.id)===String(el.dataset.id));
-      if(!item||!window.confirm("撤销后使用此令牌的自动部署将停止。确定撤销吗？"))return;
+      if(!item||item.revoked_at||(item.owner_is_admin&&!state.isAdmin)||!canPageAction("apiTokens","delete")||!window.confirm("撤销后使用此令牌的自动部署将停止。确定撤销吗？"))return;
       try{await request("/api_token/delete","POST",{id:Number(item.id)});toast("管理令牌已撤销");await load();}
       catch(err){toast(err.message,true);}
       return;
@@ -4365,9 +4370,12 @@
     }
     }finally{pendingForms.delete(submission);if(submitter)submitter.disabled=false;}
   });
+  document.addEventListener("compositionend",event=>{
+    if(event.target.id==="device-group-query")deviceGroupManager?.handleInput(event.target);
+  });
   document.addEventListener("input",event=>{
     const el=event.target;
-    if(deviceGroupManager?.handleInput(el))return;
+    if(deviceGroupManager?.handleInput(el,event.isComposing))return;
     if(el.classList.contains("picker-query")&&el.closest(".picker-dialog")){
       const dialog=el.closest(".picker-dialog");
       clearTimeout(dialog.searchTimer);

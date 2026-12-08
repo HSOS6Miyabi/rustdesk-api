@@ -109,3 +109,27 @@ func TestLoginTokensAreUniqueAndSigned(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTokenRequiresExpectedSignatureAndExpiry(t *testing.T) {
+	key := []byte("jwt-verification-test-key")
+	issuer := NewJwt(string(key), time.Hour)
+	for _, tc := range []struct {
+		name string
+		method gojwt.SigningMethod
+		claims UserClaims
+	}{
+		{"different signature", gojwt.SigningMethodHS512, UserClaims{UserId:7, RegisteredClaims:gojwt.RegisteredClaims{ExpiresAt:gojwt.NewNumericDate(time.Now().Add(time.Hour))}}},
+		{"missing expiry", gojwt.SigningMethodHS256, UserClaims{UserId:7}},
+		{"expired", gojwt.SigningMethodHS256, UserClaims{UserId:7, RegisteredClaims:gojwt.RegisteredClaims{ExpiresAt:gojwt.NewNumericDate(time.Now().Add(-time.Hour))}}},
+		{"missing account", gojwt.SigningMethodHS256, UserClaims{RegisteredClaims:gojwt.RegisteredClaims{ExpiresAt:gojwt.NewNumericDate(time.Now().Add(time.Hour))}}},
+	} {
+		t.Run(tc.name,func(t *testing.T) {
+			raw,err:=gojwt.NewWithClaims(tc.method,tc.claims).SignedString(key)
+			if err!=nil{t.Fatal(err)}
+			if id,err:=issuer.ParseToken(raw);err==nil||id!=0{t.Fatalf("accepted invalid token: %d %v",id,err)}
+		})
+	}
+	if id,err:=NewJwt("",time.Hour).ParseToken(issuer.GenerateToken(7));err==nil||id!=0{
+		t.Fatalf("accepted token without verification key: %d %v",id,err)
+	}
+}

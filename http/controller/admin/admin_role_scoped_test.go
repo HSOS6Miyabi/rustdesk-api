@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -78,6 +79,22 @@ func TestDelegatedAdminCanOnlyViewScopedAccountsAndDevices(t *testing.T){
 	if peers.Code!=http.StatusOK||!strings.Contains(peers.Body.String(),"visible-desk")||
 		strings.Contains(peers.Body.String(),"private-desk"){
 		t.Fatalf("delegated device listing was not restricted: %d %s",peers.Code,peers.Body.String())
+	}
+	for _, path := range []string{"/api/admin/user/list", "/api/admin/peer/list"} {
+		rec := send("GET", path)
+		var payload struct {
+			Code int `json:"code"`
+			Data struct {
+				Page int `json:"page"`
+				PageSize int `json:"page_size"`
+				Total int `json:"total"`
+				List []json.RawMessage `json:"list"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || payload.Code != 0 ||
+			payload.Data.Page != 1 || payload.Data.PageSize != 10 || payload.Data.Total != 1 || len(payload.Data.List) != 1 {
+			t.Fatalf("invalid default pagination for %s: %s (%v)", path, rec.Body.String(), err)
+		}
 	}
 	private:=send("GET","/api/admin/user/detail/"+strconv.Itoa(int(b.Id)))
 	if strings.Contains(private.Body.String(),"hidden-account"){

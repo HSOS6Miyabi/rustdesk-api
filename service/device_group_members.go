@@ -7,7 +7,17 @@ import (
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+// lockDeviceGroup serializes assignment and deletion of the target device group.
+func lockDeviceGroup(tx *gorm.DB, groupID uint) error {
+	if groupID == 0 {
+		return nil
+	}
+	var group model.DeviceGroup
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", groupID).Take(&group).Error
+}
 
 // DeviceGroupDevices lists registered devices belonging to a single group.
 func (gs *GroupService) DeviceGroupDevices(groupID, page, size uint, keyword string) (*model.PeerList, error) {
@@ -30,11 +40,12 @@ func (gs *GroupService) DeviceGroupDevices(groupID, page, size uint, keyword str
 	if size > 100 {
 		size = 100
 	}
+	page, size = NormalizePagination(page, size)
 	keyword = strings.TrimSpace(keyword)
 	if len([]rune(keyword)) > 128 {
 		return nil, errors.New("搜索内容过长")
 	}
-	result := &model.PeerList{Pagination: model.Pagination{Page: int64(page), PageSize: int64(size)}}
+	result := &model.PeerList{Peers: make([]*model.Peer, 0), Pagination: model.Pagination{Page: int64(page), PageSize: int64(size)}}
 	tx := DirectoryPeerKeyword(DB.Model(&model.Peer{}).Where("group_id = ?", groupID), keyword)
 	if err := tx.Count(&result.Total).Error; err != nil {
 		return nil, err
@@ -70,15 +81,11 @@ func (gs *GroupService) ChangeDeviceGroupMembers(groupID uint, rowIDs []uint, ac
 		unique = append(unique, id)
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		var groupCount int64
-		if err := tx.Model(&model.DeviceGroup{}).Where("id = ?", groupID).Count(&groupCount).Error; err != nil {
+		if err := lockDeviceGroup(tx, groupID); err != nil {
 			return err
 		}
-		if groupCount != 1 {
-			return gorm.ErrRecordNotFound
-		}
 		var devices []model.Peer
-		if err := tx.Select("row_id", "group_id").Where("row_id IN ?", unique).Find(&devices).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("row_id", "group_id").Where("row_id IN ?", unique).Order("row_id").Find(&devices).Error; err != nil {
 			return err
 		}
 		if len(devices) != len(unique) {
@@ -95,7 +102,16 @@ func (gs *GroupService) ChangeDeviceGroupMembers(groupID uint, rowIDs []uint, ac
 		if action == "add" {
 			target = groupID
 		}
-		query := tx.Model(&model.Peer{}).Where("row_id IN ?", unique)
+		changed := make([]uint, 0, len(devices))
+		for _, device := range devices {
+			if device.GroupId != target {
+				changed = append(changed, device.RowId)
+			}
+		}
+		if len(changed) == 0 {
+			return nil
+		}
+		query := tx.Model(&model.Peer{}).Where("row_id IN ?", changed)
 		if action == "remove" {
 			query = query.Where("group_id = ?", groupID)
 		}
@@ -103,7 +119,7 @@ func (gs *GroupService) ChangeDeviceGroupMembers(groupID uint, rowIDs []uint, ac
 		if result.Error != nil {
 			return result.Error
 		}
-		if result.RowsAffected != int64(len(unique)) {
+		if result.RowsAffected != int64(len(changed)) {
 			return errors.New("设备分组已发生变化，请刷新后重试")
 		}
 		return nil

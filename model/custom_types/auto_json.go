@@ -14,6 +14,9 @@ func (j *AutoJson) Scan(value interface{}) error {
 
 	var strValue string
 	switch v := value.(type) {
+	case nil:
+		*j = AutoJson(json.RawMessage{'[', ']'})
+		return nil
 	case []byte:
 		strValue = string(v)
 	case string:

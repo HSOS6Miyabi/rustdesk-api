@@ -63,7 +63,7 @@ func emailCodeHash(secret,code string) string {
 }
 
 // createEmailChallenge issues a random login or enrollment code by SMTP.
-func createEmailChallenge(userID uint,purpose string) (string,error) {
+func createEmailChallenge(userID uint,purpose string, authenticated *model.User) (string,error) {
 	if userID==0||(purpose!="enroll"&&purpose!="login"){
 		return "",errors.New("invalid email verification request")
 	}
@@ -79,6 +79,9 @@ func createEmailChallenge(userID uint,purpose string) (string,error) {
 	if err!=nil{return "",err}
 	if !settings.Enabled{return "",errors.New("SMTP email service is disabled")}
 	if purpose=="login" {
+		if !sameAccountCredentials(authenticated,&user) {
+			return "",errors.New("account credentials have changed")
+		}
 		enabled,err:=EmailLoginEnabled(userID,email)
 		if err!=nil{return "",err}
 		if !enabled{return "",errors.New("email verification is not enabled")}
@@ -97,9 +100,10 @@ func createEmailChallenge(userID uint,purpose string) (string,error) {
 	number,err:=rand.Int(rand.Reader,big.NewInt(1000000))
 	if err!=nil{return "",err}
 	code:=fmt.Sprintf("%06d",number.Int64())
+	tokenHash:=passwordResetHash(secret)
 	record:=&model.EmailCodeChallenge{
 		UserId:userID,Email:email,Purpose:purpose,
-		TokenHash:passwordResetHash(secret),CodeHash:emailCodeHash(secret,code),
+		TokenHash:tokenHash,AccountState:accountCredentialState(&user,tokenHash),CodeHash:emailCodeHash(secret,code),
 		IssuedAt:now,ExpiresAt:now+emailCodeLifetimeSeconds,
 	}
 	if err:=DB.Create(record).Error;err!=nil{return "",err}
@@ -114,11 +118,14 @@ func createEmailChallenge(userID uint,purpose string) (string,error) {
 }
 
 func BeginEmailVerification(userID uint)(string,error) {
-	return createEmailChallenge(userID,"enroll")
+	return createEmailChallenge(userID,"enroll",nil)
 }
 
-func BeginEmailLogin(userID uint)(string,error) {
-	return createEmailChallenge(userID,"login")
+func BeginEmailLogin(user *model.User)(string,error) {
+	if user == nil || user.Id == 0 {
+		return "",errors.New("account is unavailable")
+	}
+	return createEmailChallenge(user.Id,"login",user)
 }
 
 // consumeEmailChallenge enforces a single-use code with an attempt limit.
@@ -136,6 +143,9 @@ func consumeEmailChallenge(tx *gorm.DB,secret,code,purpose,username string) (*mo
 		First(&user).Error;err!=nil{return nil,errors.New("account is unavailable")}
 	if user.Email!=challenge.Email||username!=""&&username!=user.Username {
 		return nil,errors.New("account email or username has changed")
+	}
+	if challenge.AccountState != accountCredentialState(&user,challenge.TokenHash) {
+		return nil,errors.New("account credentials have changed")
 	}
 	if emailCodeHash(secret,code)!=challenge.CodeHash {
 		return nil,errors.New("incorrect email verification code")

@@ -4,7 +4,6 @@ import (
 	"container/heap"
 	"container/list"
 	"errors"
-	"reflect"
 	"sync"
 	"time"
 )
@@ -60,13 +59,9 @@ func (pq *PriorityQueue) Pop() interface{} {
 }
 
 func (m *MemoryCache) Get(key string, value interface{}) error {
-	// 使用反射将存储的值设置到传入的指针变量中
-	val := reflect.ValueOf(value)
-	if val.Kind() != reflect.Ptr {
-		return errors.New("value must be a pointer")
+	if err := zeroCacheValue(value); err != nil {
+		return err
 	}
-	//设为空值
-	val.Elem().Set(reflect.Zero(val.Elem().Type()))
 
 	m.mu.Lock()
 	if m.data == nil {
@@ -75,7 +70,7 @@ func (m *MemoryCache) Get(key string, value interface{}) error {
 	}
 	var encoded string
 	if item, ok := m.data[key]; ok {
-		if item.Expiration < time.Now().UnixNano() {
+		if item.Expiration <= time.Now().UnixNano() {
 			m.deleteItem(item)
 			m.signalEviction()
 			m.mu.Unlock()
@@ -133,13 +128,20 @@ func (m *MemoryCache) Set(key string, value interface{}, exp int) error {
 		heap.Push(&m.pq, item)
 	}
 	if m.maxBytes != 0 && m.usedBytes > m.maxBytes {
-		m.RemoveOldest()
+		m.removeOldestLocked()
 	}
 	m.signalEviction()
 	return nil
 }
 
 func (m *MemoryCache) RemoveOldest() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.removeOldestLocked()
+	m.signalEviction()
+}
+
+func (m *MemoryCache) removeOldestLocked() {
 	for m.maxBytes != 0 && m.usedBytes > m.maxBytes {
 		elem := m.ll.Front()
 		if elem != nil {

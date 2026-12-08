@@ -63,9 +63,52 @@ func (d *DeviceCommands) Assign(c *gin.Context) {
 	}
 	admin := service.AllService.UserService.IsAdmin(user)
 	err := service.DB.Transaction(func(tx *gorm.DB) error {
+		// Lock referenced accounts and groups before the device, matching their deletion paths.
+		var target model.User
+		if f.UserName != nil {
+			targetName := strings.TrimSpace(*f.UserName)
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("username = ? AND status = ?", targetName, model.COMMON_STATUS_ENABLE).First(&target).Error; err != nil {
+				return errors.New("destination user was not found")
+			}
+		} else if f.AddressBookName != nil {
+			// The owner is determined from the device, then checked again after locking it.
+			var snapshot model.Peer
+			if err := tx.Select("row_id", "user_id").Where("id = ?", f.Id).First(&snapshot).Error; err != nil {
+				return errors.New("registered device was not found")
+			}
+			if snapshot.UserId == 0 {
+				return errors.New("assign the device to a user before adding it to an address book")
+			}
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id = ? AND status = ?", snapshot.UserId, model.COMMON_STATUS_ENABLE).First(&target).Error; err != nil {
+				return errors.New("destination user was not found")
+			}
+		}
+		var groupID uint
+		if f.DeviceGroupName != nil {
+			name := strings.TrimSpace(*f.DeviceGroupName)
+			if name != "" {
+				var groups []model.DeviceGroup
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("name = ?", name).
+					Order("id ASC").Limit(2).Find(&groups).Error; err != nil {
+					return err
+				}
+				if len(groups) == 0 {
+					return errors.New("device group was not found")
+				}
+				if len(groups) > 1 {
+					return errors.New("device group name is ambiguous")
+				}
+				groupID = groups[0].Id
+			}
+		}
 		var peer model.Peer
 		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?", f.Id).First(&peer).Error; err != nil {
 			return errors.New("registered device was not found")
+		}
+		if f.UserName == nil && f.AddressBookName != nil && peer.UserId != target.Id {
+			return errors.New("device owner changed; retry assignment")
 		}
 		if peer.Uuid != f.Uuid {
 			fromClient, clientOK := normalizedBase64(f.Uuid, 8, 128)
@@ -80,11 +123,6 @@ func (d *DeviceCommands) Assign(c *gin.Context) {
 		updates := map[string]interface{}{}
 		ownerId := peer.UserId
 		if f.UserName != nil {
-			targetName := strings.TrimSpace(*f.UserName)
-			var target model.User
-			if err := tx.Where("username = ? AND status = ?", targetName, model.COMMON_STATUS_ENABLE).First(&target).Error; err != nil {
-				return errors.New("destination user was not found")
-			}
 			if !admin && target.Id != user.Id {
 				return errors.New("assigning a device to another user requires administrator access")
 			}
@@ -92,16 +130,7 @@ func (d *DeviceCommands) Assign(c *gin.Context) {
 			updates["user_id"] = target.Id
 		}
 		if f.DeviceGroupName != nil {
-			name := strings.TrimSpace(*f.DeviceGroupName)
-			if name == "" {
-				updates["group_id"] = uint(0)
-			} else {
-				var group model.DeviceGroup
-				if err := tx.Where("name = ?", name).First(&group).Error; err != nil {
-					return errors.New("device group was not found")
-				}
-				updates["group_id"] = group.Id
-			}
+			updates["group_id"] = groupID
 		}
 		for _, field := range []struct {
 			value *string

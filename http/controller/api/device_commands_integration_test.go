@@ -94,6 +94,31 @@ func TestDeviceCommandsWithSQLite(t *testing.T) {
 	if invalid.Code == http.StatusOK { t.Fatal("mismatched UUID was accepted") }
 	if err := db.First(device, device.RowId).Error; err != nil { t.Fatal(err) }
 	if device.Note != "Remote workstation" { t.Fatal("wrong UUID modified device") }
+	duplicate := &model.DeviceGroup{Name: group.Name}
+	if err := db.Create(duplicate).Error; err != nil { t.Fatal(err) }
+	for _, name := range []string{group.Name, "missing group"} {
+		rejected := send("/api/devices/cli", map[string]string{
+			"id": device.Id, "uuid": device.Uuid, "device_group_name": name,
+			"user_name": administrator.Username, "note": "must not change",
+		}, "")
+		if rejected.Code != http.StatusBadRequest {
+			t.Fatalf("invalid group %q accepted: %d %s", name, rejected.Code, rejected.Body.String())
+		}
+		if err := db.First(device, device.RowId).Error; err != nil { t.Fatal(err) }
+		if device.GroupId != group.Id || device.UserId != user.Id || device.Note != "Remote workstation" {
+			t.Fatalf("rejected assignment changed device: %+v", device)
+		}
+	}
+	if err := db.Delete(duplicate).Error; err != nil { t.Fatal(err) }
+	cleared := send("/api/devices/cli", map[string]string{
+		"id": device.Id, "uuid": device.Uuid, "device_group_name": "",
+		"address_book_name": "Team", "address_book_alias": "Updated front desk",
+	}, "")
+	if cleared.Code != http.StatusOK { t.Fatalf("clearing group failed: %d %s", cleared.Code, cleared.Body.String()) }
+	if err := db.First(device, device.RowId).Error; err != nil { t.Fatal(err) }
+	if device.GroupId != 0 || device.UserId != user.Id { t.Fatalf("group not cleared: %+v", device) }
+	if err := db.First(&entry, entry.RowId).Error; err != nil { t.Fatal(err) }
+	if entry.Alias != "Updated front desk" { t.Fatalf("address book update not saved: %+v", entry) }
 	uuid := base64.StdEncoding.EncodeToString([]byte("device-uuid-binary"))
 	pk := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("p", 32)))
 	deploy := map[string]string{"id": "deployed-10002", "uuid": uuid, "pk": pk}

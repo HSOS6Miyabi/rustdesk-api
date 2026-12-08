@@ -7,7 +7,14 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"gorm.io/gorm"
 )
+
+// activeDeliveryClaim prevents a worker from changing a delivery after its lease
+// has expired and another worker has claimed the row.
+func activeDeliveryClaim(table interface{}, id uint, attempts int, lockedAt int64) *gorm.DB {
+	return DB.Model(table).Where("id = ? AND status = ? AND attempts = ? AND locked_at = ?", id, "sending", attempts, lockedAt)
+}
 
 // scheduledDeliveryDelay reads the earliest task deadline. There is no
 // periodic database scan while the queue is empty.

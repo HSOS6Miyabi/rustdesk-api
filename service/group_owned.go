@@ -6,6 +6,7 @@ import (
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var ErrGroupOwnership = errors.New("group does not exist or is not owned by this user")
@@ -48,12 +49,13 @@ func (gs *GroupService) CreateOwnedGroup(ownerId uint, name string, kind int) (*
 	if ownerId == 0 || !validGroupName(name) || !validGroupType(kind) {
 		return nil, errors.New("invalid group configuration")
 	}
-	user := &model.User{}
-	if err := DB.Where("id = ? AND status = ?", ownerId, model.COMMON_STATUS_ENABLE).First(user).Error; err != nil {
-		return nil, errors.New("owner account is unavailable")
-	}
 	group := &model.Group{Name: strings.TrimSpace(name), Type: kind, OwnerUserId: ownerId}
 	if err := DB.Transaction(func(tx *gorm.DB) error {
+		var user model.User
+		err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Select("id", "status").
+			Where("id = ? AND status = ?", ownerId, model.COMMON_STATUS_ENABLE).Take(&user).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) { return errors.New("owner account is unavailable") }
+		if err != nil { return err }
 		if err := tx.Create(group).Error; err != nil { return err }
 		return tx.Create(&model.GroupMembership{GroupId:group.Id, UserId:ownerId}).Error
 	}); err != nil { return nil, err }
@@ -77,9 +79,12 @@ func (gs *GroupService) UpdateOwnedGroup(ownerId, groupId uint, name string, kin
 }
 
 func (gs *GroupService) DeleteOwnedGroup(ownerId, groupId uint) error {
-	group, err := gs.OwnedGroup(ownerId, groupId)
-	if err != nil { return err }
-	return gs.Delete(group)
+	if ownerId == 0 || groupId == 0 {
+		return ErrGroupOwnership
+	}
+	group := &model.Group{}
+	group.Id = groupId
+	return gs.deleteGroup(group, ownerId)
 }
 
 func (gs *GroupService) OwnedGroupMembers(ownerId, groupId uint) ([]uint, error) {
@@ -92,44 +97,34 @@ func (gs *GroupService) OwnedGroupAnchors(ownerId, groupId uint) ([]uint, error)
 	return gs.AnchorIds(groupId)
 }
 
-func verifyNonAdminMembers(ids []uint, ownerId uint) error {
+func verifyNonAdminMembers(tx *gorm.DB, ids []uint, ownerId uint) error {
 	checked := make([]uint, 0, len(ids))
 	for _, id := range distinctUserIDs(ids) {
-		if id != ownerId { checked = append(checked, id) }
+		if id != ownerId {
+			checked = append(checked, id)
+		}
 	}
-	if len(checked) == 0 { return nil }
-	var count int64
-	if err := DB.Model(&model.User{}).Where("id IN ? AND is_admin = ?", checked, true).Count(&count).Error; err != nil {
+	if len(checked) == 0 {
+		return nil
+	}
+	var users []model.User
+	if err := tx.Model(&model.User{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id", "is_admin").Where("id IN ?", checked).Order("id").Find(&users).Error; err != nil {
 		return err
 	}
-	if count > 0 { return errors.New("only system administrators can change administrator group memberships") }
+	for _, user := range users {
+		if user.IsAdmin != nil && *user.IsAdmin {
+			return errors.New("only system administrators can change administrator group memberships")
+		}
+	}
 	return nil
 }
 
 func (gs *GroupService) ChangeOwnedMembers(ownerId, groupId uint, ids []uint, action string) error {
-	if _, err := gs.OwnedGroup(ownerId, groupId); err != nil { return err }
-	if action != "add" && action != "remove" && action != "replace" {
-		return errors.New("invalid member operation")
+	if ownerId == 0 || groupId == 0 {
+		return ErrGroupOwnership
 	}
-	if err := verifyNonAdminMembers(ids, ownerId); err != nil { return err }
-	if action == "replace" {
-		ids = append(distinctUserIDs(ids), ownerId)
-		current, err := gs.MemberIds(groupId)
-		if err != nil { return err }
-		selected := make(map[uint]bool, len(ids))
-		for _, id := range ids { selected[id] = true }
-		var removed []uint
-		for _, id := range current {
-			if !selected[id] { removed = append(removed, id) }
-		}
-		if err := verifyNonAdminMembers(removed, ownerId); err != nil { return err }
-	}
-	if action == "remove" {
-		for _, id := range ids {
-			if id == ownerId { return errors.New("the owner cannot remove themselves from their group") }
-		}
-	}
-	return gs.ChangeMembers(groupId, ids, action)
+	return gs.changeMembers(groupId, ids, action, ownerId)
 }
 
 func (gs *GroupService) ChangeOwnedAnchors(ownerId, groupId uint, ids []uint) error {

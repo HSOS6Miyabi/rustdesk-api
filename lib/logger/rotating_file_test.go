@@ -54,3 +54,21 @@ func TestLogArchivesAllAndSymlinkProtection(t *testing.T) {
     if _,err:=os.Stat(path);err!=nil{t.Fatalf("active file was removed: %v",err)}
     if _,err:=os.Lstat(link);err!=nil{t.Fatalf("symlink should not be followed: %v",err)}
 }
+
+func TestEmptyLogStartsOnFirstWriteDate(t *testing.T) {
+    path := filepath.Join(t.TempDir(),"server.log")
+    now := time.Date(2026,time.October,1,23,59,0,0,time.Local)
+    writer,err := newRotatingFileWriter(path,func()time.Time{return now})
+    if err!=nil{t.Fatal(err)}
+    defer writer.Close()
+    now=now.Add(2*time.Minute)
+    if _,err:=writer.Write([]byte("first\n"));err!=nil{t.Fatal(err)}
+    if _,err:=writer.Write([]byte("second\n"));err!=nil{t.Fatal(err)}
+    contents,err:=os.ReadFile(path)
+    if err!=nil||string(contents)!="first\nsecond\n"{
+        t.Fatalf("same-day entries were split: %q (%v)",contents,err)
+    }
+    if count,err:=ProcessLogArchives(path,now,0,false);err!=nil||count!=0{
+        t.Fatalf("unexpected archives: %d (%v)",count,err)
+    }
+}

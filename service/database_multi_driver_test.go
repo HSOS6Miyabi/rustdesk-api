@@ -31,6 +31,79 @@ type legacyAuditConnForDrivers struct {
 }
 func (legacyAuditConnForDrivers) TableName() string { return "audit_conns" }
 
+type legacyPasswordResetForDrivers struct {
+	model.IdModel
+	UserId uint `gorm:"not null;index"`
+	TokenHash string `gorm:"not null;uniqueIndex;size:64"`
+	RequestedAt int64 `gorm:"not null;index"`
+	ExpiresAt int64 `gorm:"not null;index"`
+	UsedAt int64 `gorm:"not null;default:0"`
+	model.TimeModel
+}
+func (legacyPasswordResetForDrivers) TableName() string { return "password_reset_tokens" }
+
+type legacyTOTPChallengeForDrivers struct {
+	model.IdModel
+	UserId uint `gorm:"not null;index"`
+	TokenHash string `gorm:"not null;uniqueIndex;size:64"`
+	ExpiresAt int64 `gorm:"not null;index"`
+	UsedAt int64 `gorm:"not null;default:0"`
+	Attempts int `gorm:"not null;default:0"`
+	model.TimeModel
+}
+func (legacyTOTPChallengeForDrivers) TableName() string { return "totp_login_challenges" }
+
+type legacyEmailChallengeForDrivers struct {
+	model.IdModel
+	UserId uint `gorm:"not null;index"`
+	Email string `gorm:"not null;size:253"`
+	Purpose string `gorm:"not null;size:16;index"`
+	TokenHash string `gorm:"not null;uniqueIndex;size:64"`
+	CodeHash string `gorm:"not null;size:64"`
+	IssuedAt int64 `gorm:"not null;index"`
+	ExpiresAt int64 `gorm:"not null;index"`
+	ConsumedAt int64 `gorm:"not null;default:0"`
+	Attempts int `gorm:"not null;default:0"`
+	model.TimeModel
+}
+func (legacyEmailChallengeForDrivers) TableName() string { return "email_code_challenges" }
+
+func verifyAuthenticationChallengeMigration(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.AutoMigrate(&legacyPasswordResetForDrivers{}, &legacyTOTPChallengeForDrivers{}, &legacyEmailChallengeForDrivers{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []interface{}{
+		&legacyPasswordResetForDrivers{UserId:7,TokenHash:"previous-reset",ExpiresAt:4102444800},
+		&legacyTOTPChallengeForDrivers{UserId:7,TokenHash:"previous-totp",ExpiresAt:4102444800,Attempts:2},
+		&legacyEmailChallengeForDrivers{UserId:7,Email:"member@example.test",Purpose:"login",TokenHash:"previous-email",CodeHash:"previous-code",ExpiresAt:4102444800,Attempts:3},
+	} {
+		if err := db.Create(row).Error; err != nil { t.Fatal(err) }
+	}
+	if err := db.AutoMigrate(&model.PasswordResetToken{}, &model.TOTPLoginChallenge{}, &model.EmailCodeChallenge{}); err != nil {
+		t.Fatal(err)
+	}
+	var reset model.PasswordResetToken
+	if err := db.Where("token_hash = ?","previous-reset").Take(&reset).Error; err != nil || reset.UserId != 7 || reset.AccountState != "" {
+		t.Fatalf("historical recovery row was changed: %+v (%v)",reset,err)
+	}
+	var totp model.TOTPLoginChallenge
+	if err := db.Where("token_hash = ?","previous-totp").Take(&totp).Error; err != nil || totp.Attempts != 2 || totp.AccountState != "" {
+		t.Fatalf("historical TOTP row was changed: %+v (%v)",totp,err)
+	}
+	var email model.EmailCodeChallenge
+	if err := db.Where("token_hash = ?","previous-email").Take(&email).Error; err != nil || email.Email != "member@example.test" || email.Attempts != 3 || email.AccountState != "" {
+		t.Fatalf("historical email challenge was changed: %+v (%v)",email,err)
+	}
+	for _, row := range []interface{}{&reset,&totp,&email} {
+		if err := db.Model(row).Update("account_state","current-account-state").Error; err != nil { t.Fatal(err) }
+		var state string
+		if err := db.Model(row).Select("account_state").Row().Scan(&state); err != nil || state != "current-account-state" {
+			t.Fatalf("new account state could not be persisted: %q (%v)",state,err)
+		}
+	}
+}
+
 func TestDatabaseMigrationAcrossDrivers(t *testing.T) {
 	cases := []struct {
 		name string
@@ -58,6 +131,7 @@ func TestDatabaseMigrationAcrossDrivers(t *testing.T) {
 			if err!=nil{t.Fatal(err)}
 			defer connection.Close()
 			connection.SetMaxOpenConns(1)
+			verifyAuthenticationChallengeMigration(t,db)
 			if err:=db.AutoMigrate(&legacyDevicePolicyForDrivers{},&legacyAuditConnForDrivers{},&legacyOAuthProvider{});err!=nil{
 				t.Fatalf("old schema preparation failed: %v",err)
 			}

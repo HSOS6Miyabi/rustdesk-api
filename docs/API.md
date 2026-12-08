@@ -259,7 +259,7 @@ RustDesk 1.5.x 客户端会向 `POST /api/heartbeat` 发送设备 ID、设备 UU
 }
 ```
 
-还支持 `address_book_tag`、`address_book_password`、`address_book_note`、`device_username` 和 `device_name`。UUID 必须与已登记的设备一致。普通用户只能修改自己的设备，管理员可以分配设备所有者。成功返回 HTTP 200。
+还支持 `address_book_tag`、`address_book_password`、`address_book_note`、`device_username` 和 `device_name`。UUID 必须与已登记的设备一致。普通用户只能修改自己的设备，管理员可以分配设备所有者。指定的设备分组名称必须唯一匹配一个现有分组；传入空字符串可取消设备分组。添加地址簿记录时，设备必须归属于启用状态的账户。成功返回 HTTP 200，分配失败时不会保留部分修改。
 
 **设备登记**：`POST /api/devices/deploy`
 
@@ -287,7 +287,7 @@ RustDesk 1.5.x 客户端会向 `POST /api/heartbeat` 发送设备 ID、设备 UU
 }
 ```
 
-`user_id` 可选，默认使用当前管理员账户。有效天数为 `0` 时长期有效；有效天数最大为 3650。接口返回令牌原文后，数据库只保存摘要。撤销、过期或所属账户停用后，令牌立即失效。
+`user_id` 可选，默认使用当前管理员账户。有效天数为 `0` 时长期有效；有效天数最大为 3650。接口返回令牌原文后，数据库只保存摘要。撤销、过期或所属账户停用后，令牌立即失效。每个账户最多持有 100 个未撤销且未过期的令牌。拥有令牌管理权限的授权管理员仅能为普通账户创建和撤销令牌，创建时可授予 `devices.assign`、`devices.deploy` 和 `events.read`；系统管理员可管理全部令牌。账户的系统管理员身份发生变化时，该账户的管理令牌将被撤销，仅用于个人事件订阅的令牌保持有效。
 
 除了官方客户端使用的 `devices.assign`、`devices.deploy`，还可分别授权以下自动化操作：
 
@@ -537,7 +537,7 @@ desk-123456,办公室电脑,office-pc,staff,Windows,0,work;remote,远程协助,t
 }
 ```
 
-邀请仅能使用一次，注册的账户被加入邀请时指定的用户组。
+邀请仅能使用一次，注册的账户被加入邀请时指定的用户组。删除用户组时，其尚未接受的邀请会被撤销。
 
 ## 历史远程连接备注
 
@@ -750,7 +750,7 @@ X-RustDesk-Internal-Key: <内部通信密钥>
 
 `scope_type` 为 `global`、`group` 或 `individual`。全局角色的 `scope_id` 使用 0；用户组角色填写用户组编号，指定账户角色填写用户编号。
 
-限定用户组或指定账户的角色支持 `users.view`、`users.edit`、`users.delete`、`devices.view`、`devices.edit_info`、`devices.delete` 和 `devices.transfer`。列表与详情仅显示允许查看的账户及设备。修改账户时不得变更其所属用户组或管理员身份，删除账户时不得删除系统管理员；编辑和删除设备时检查当前所有者是否属于授权范围。批量删除设备会先检查所有目标的归属，有任何无权限的设备则不执行删除。
+限定用户组或指定账户的角色支持 `users.view`、`users.edit`、`users.delete`、`devices.view`、`devices.edit_info`、`devices.delete` 和 `devices.transfer`。列表与详情仅显示允许查看的账户及设备。修改账户时不得变更其所属用户组或管理员身份，删除账户时不得删除系统管理员；编辑、删除及转移设备时，在执行修改的数据库事务中检查当前所有者是否属于授权范围。批量删除设备会先检查所有目标的归属，有任何无权限的设备则不执行删除。
 
 转移设备所有者时，需要同时有权管理原所有者和目标所有者，客户端登记记录中的所有者也会同步修改。控制台“设备管理”可直接执行转移；还可调用：
 

@@ -3,6 +3,7 @@ import {addSessionMode,advertiseVideoDecoders,extractStandalonePeerInfo,decodeTe
 
 const MAX_FRAGMENT_PAYLOAD = 60000;
 const MAX_LOGICAL_MESSAGE = 16 * 1024 * 1024;
+const MAX_FRAGMENTS = 4096;
 const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 
 type WaitingReader = {
@@ -120,6 +121,9 @@ export default class WebRTCTransport {
     const bytes=new Uint8Array(evt.data);
     if(bytes.length===0 || bytes[0]>1){this.fail(new Error("Invalid WebRTC fragment header"));return}
     const payload=bytes.subarray(1);
+    if((bytes[0]===1&&payload.length===0)||this.fragments.length>=MAX_FRAGMENTS){
+      this.fail(new Error("Invalid WebRTC fragment sequence"));return;
+    }
     if(this.fragmentBytes+payload.length > MAX_LOGICAL_MESSAGE){
       this.fail(new Error("WebRTC message exceeds receive limit"));return;
     }
@@ -155,7 +159,7 @@ export default class WebRTCTransport {
   public close(){
     if(this.closed)return;
     this.closed=true;
-    this.fragments=[];this.frames=[];
+    this.fragments=[];this.fragmentBytes=0;this.frames=[];
     try{this.channel.close()}catch{}
     try{this.pc.close()}catch{}
     for(const waiter of this.waiting.splice(0)){

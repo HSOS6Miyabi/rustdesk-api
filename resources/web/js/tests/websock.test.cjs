@@ -9,7 +9,7 @@ const typescript=require("typescript");
 
 const source=fs.readFileSync(path.resolve(__dirname,"../src/websock.ts"),"utf8");
 
-function createFixture(){
+function createFixture(decrypt=data=>data){
   let scheduled=0;
   class FakeWebSocket {
     static CONNECTING=0;
@@ -52,7 +52,7 @@ function createFixture(){
     require(request){
       if(request==="./message.js")return fakeMessage;
       if(request==="./rendezvous.js")return fakeRendezvous;
-      if(request==="./globals")return {encrypt(data){return data},decrypt(data){return data}};
+      if(request==="./globals")return {encrypt(data){return data},decrypt};
       if(request==="./modern_protocol.mjs")return {
         addSessionMode(data){return data},
         advertiseVideoDecoders(data){return data},
@@ -144,4 +144,16 @@ test("WebSocket keeps idle desktop sessions alive until a message arrives",async
   ws._websocket.emit([77]);
   assert.equal((await pending).code,77);
   ws.close();
+});
+
+
+test("WebSocket closes and rejects waiting readers when decryption fails",async()=>{
+  const fixture=createFixture(()=>{throw new Error("invalid authenticated message")});
+  const ws=await fixture.open();
+  ws.setSecretKey(new Uint8Array(32));
+  const pending=ws.next(500);
+  const rejected=assert.rejects(pending,/closed/i);
+  assert.doesNotThrow(()=>ws._websocket.emit([1,2,3]));
+  await rejected;
+  assert.equal(ws._websocket.readyState,3);
 });

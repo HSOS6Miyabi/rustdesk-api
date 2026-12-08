@@ -58,7 +58,7 @@ func TestTOTPEnrollmentAndRecovery(t *testing.T){
 	if err!=nil||!status.Enabled||status.RemainingRecoveryCodes!=6{
 		t.Fatalf("TOTP status incorrect: %+v %v",status,err)
 	}
-	challenge,err:=StartTOTPLoginChallenge(user.Id)
+	challenge,err:=StartTOTPLoginChallenge(user)
 	if err!=nil{t.Fatal(err)}
 	nextCode,err:=totpCode(setup.Secret,time.Now().Unix()/30+1)
 	if err!=nil{t.Fatal(err)}
@@ -67,12 +67,12 @@ func TestTOTPEnrollmentAndRecovery(t *testing.T){
 	if _,err:=CompleteTOTPLoginChallenge(challenge,user.Username,nextCode);err==nil{
 		t.Fatal("login challenge reused after verification")
 	}
-	recoveryLogin,err:=StartTOTPLoginChallenge(user.Id)
+	recoveryLogin,err:=StartTOTPLoginChallenge(user)
 	if err!=nil{t.Fatal(err)}
 	if _,err:=CompleteTOTPLoginChallenge(recoveryLogin,user.Username,codes[0]);err!=nil{t.Fatal(err)}
 	status,err=GetTOTPStatus(user.Id)
 	if err!=nil||status.RemainingRecoveryCodes!=5{t.Fatal("consumed recovery code was not marked used")}
-	replay,err:=StartTOTPLoginChallenge(user.Id)
+	replay,err:=StartTOTPLoginChallenge(user)
 	if err!=nil{t.Fatal(err)}
 	if _,err:=CompleteTOTPLoginChallenge(replay,user.Username,codes[0]);err==nil{
 		t.Fatal("used recovery code accepted again")
@@ -107,7 +107,7 @@ func TestTOTPChallengeAttemptLimitAndNoSecretLeak(t *testing.T){
 	if err!=nil{t.Fatal(err)}
 	recovery,err:=ActivateTOTP(user.Id,code)
 	if err!=nil{t.Fatal(err)}
-	challenge,err:=StartTOTPLoginChallenge(user.Id)
+	challenge,err:=StartTOTPLoginChallenge(user)
 	if err!=nil{t.Fatal(err)}
 	for i:=0;i<totpMaxAttempts;i++{
 		if _,err:=CompleteTOTPLoginChallenge(challenge,user.Username,"000000x");err==nil{
@@ -123,5 +123,31 @@ func TestTOTPChallengeAttemptLimitAndNoSecretLeak(t *testing.T){
 	if err!=nil{t.Fatal(err)}
 	if strings.Contains(string(bytes),setup.Secret)||strings.Contains(string(bytes),"ciphertext"){
 		t.Fatal("authenticator secret leaked in API response")
+	}
+}
+
+func TestTOTPChallengeRejectsChangedAccountCredentials(t *testing.T) {
+	user, cleanup := setupTOTPTest(t)
+	defer cleanup()
+	setup, err := BeginTOTPSetup(user.Id)
+	if err != nil { t.Fatal(err) }
+	code, err := totpCode(setup.Secret,time.Now().Unix()/30)
+	if err != nil { t.Fatal(err) }
+	recovery, err := ActivateTOTP(user.Id,code)
+	if err != nil { t.Fatal(err) }
+	old, err := StartTOTPLoginChallenge(user)
+	if err != nil { t.Fatal(err) }
+	if err := DB.Model(&model.User{}).Where("id = ?",user.Id).Update("password","changed-password-hash").Error; err != nil { t.Fatal(err) }
+	if _, err := CompleteTOTPLoginChallenge(old,user.Username,recovery[0]); err == nil {
+		t.Fatal("previous password challenge remained valid")
+	}
+	if _, err := StartTOTPLoginChallenge(user); err == nil {
+		t.Fatal("stale password authentication could issue a challenge")
+	}
+	current := (&UserService{}).InfoById(user.Id)
+	fresh, err := StartTOTPLoginChallenge(current)
+	if err != nil { t.Fatal(err) }
+	if verified, err := CompleteTOTPLoginChallenge(fresh,current.Username,recovery[0]); err != nil || verified.Id != user.Id {
+		t.Fatalf("current challenge or unused recovery code rejected: %v",err)
 	}
 }

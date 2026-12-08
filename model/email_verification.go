@@ -16,6 +16,7 @@ type EmailCodeChallenge struct {
 	Email string `json:"-" gorm:"not null;size:253"`
 	Purpose string `json:"-" gorm:"not null;size:16;index"`
 	TokenHash string `json:"-" gorm:"not null;uniqueIndex;size:64"`
+	AccountState string `json:"-" gorm:"size:64;not null;default:''"`
 	CodeHash string `json:"-" gorm:"not null;size:64"`
 	IssuedAt int64 `json:"issued_at" gorm:"not null;index"`
 	ExpiresAt int64 `json:"expires_at" gorm:"not null;index"`

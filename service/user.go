@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"math/rand"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,18 +56,21 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 		ok, newHash, verifyErr := utils.VerifyPassword(u.Password, password)
 		if verifyErr == nil && ok {
 			if newHash != "" {
-				DB.Model(u).Update("password", newHash)
+				result := DB.Model(&model.User{}).Where("id = ? AND password = ?", u.Id, u.Password).Update("password", newHash)
+				if result.Error != nil || result.RowsAffected != 1 {
+					return &model.User{}
+				}
 				u.Password = newHash
 			}
 			return u
 		}
 	}
-	if Config.Ldap.Enable {
+	if Config != nil && Config.Ldap.Enable {
 		ldapUser, err := AllService.LdapService.Authenticate(username, password)
 		if err == nil {
 			return ldapUser
 		}
-		Logger.WithError(err).Warn("LDAP authentication failed; local password did not match")
+		if Logger != nil { Logger.WithError(err).Warn("LDAP authentication failed; local password did not match") }
 	}
 	return &model.User{}
 }
@@ -143,8 +147,9 @@ func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserTok
 	}
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		var account model.User
-		if err := tx.Select("id", "status").Where("id = ?", u.Id).Take(&account).Error; err != nil { return err }
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "username", "email", "password").Where("id = ?", u.Id).Take(&account).Error; err != nil { return err }
 		if !us.CheckUserEnable(&account) { return errors.New("account disabled") }
+		if !sameAccountCredentials(u, &account) { return errors.New("account credentials have changed") }
 		if err := tx.Create(ut).Error; err != nil { return err }
 		llog.UserId = u.Id
 		llog.UserTokenId = ut.Id
@@ -217,11 +222,14 @@ func (us *UserService) CheckUserEnable(u *model.User) bool {
 
 // Create 创建
 func (us *UserService) Create(u *model.User) error {
-	// The initial username should be formatted, and the username should be unique
+	if u == nil { return gorm.ErrInvalidData }
+	u.Username = us.formatUsername(u.Username)
+	if len([]rune(u.Username)) < 2 || len([]rune(u.Username)) > 32 {
+		return errors.New("username must contain 2 to 32 characters")
+	}
 	if us.IsUsernameExists(u.Username) {
 		return errors.New("UsernameExists")
 	}
-	u.Username = us.formatUsername(u.Username)
 	var err error
 	u.Password, err = utils.EncryptPassword(u.Password)
 	if err != nil {
@@ -261,7 +269,8 @@ func (us *UserService) Delete(u *model.User) error {
 		}
 		deletedAvatar = locked.Avatar
 		var ownedGroups []uint
-		if err := tx.Model(&model.Group{}).Where("owner_user_id = ?", u.Id).
+		if err := tx.Model(&model.Group{}).Clauses(clause.Locking{Strength:"UPDATE"}).
+			Where("owner_user_id = ?", u.Id).Order("id ASC").
 			Pluck("id", &ownedGroups).Error; err != nil { return err }
 		var ownedCollections []uint
 		if err := tx.Model(&model.AddressBookCollection{}).Where("user_id = ?",u.Id).
@@ -377,6 +386,14 @@ func (us *UserService) Update(u *model.User, fields ...string) error {
 		query := tx.Model(&model.User{}).Where("id = ?", u.Id).Omit("avatar")
 		if len(fields) > 0 { query = query.Select(fields) }
 		if err := query.Updates(u).Error; err != nil { return err }
+		// Management keys must not acquire new authority when their owner is promoted,
+		// or regain administrator authority after demotion and re-promotion.
+		if u.IsAdmin != nil && (len(fields) == 0 || slices.Contains(fields, "is_admin") || slices.Contains(fields, "IsAdmin")) &&
+			*u.IsAdmin != us.IsAdmin(&current) && tx.Migrator().HasTable(&model.APIToken{}) {
+			if err := tx.Model(&model.APIToken{}).
+				Where("user_id = ? AND revoked_at = 0 AND permissions <> ?", u.Id, "events.read").
+				Update("revoked_at", time.Now().Unix()).Error; err != nil { return err }
+		}
 		if u.GroupId == 0 || u.GroupId == current.GroupId { return nil }
 		return tx.Where("user_id = ? AND NOT EXISTS (?)", u.Id, anchorMemberQuery(tx)).Delete(&model.GroupAnchor{}).Error
 	})
@@ -399,17 +416,27 @@ func (us *UserService) FlushTokenByUuids(uuids []string) error {
 
 // UpdatePassword 更新密码
 func (us *UserService) UpdatePassword(u *model.User, password string) error {
-	var err error
-	u.Password, err = utils.EncryptPassword(password)
+	if u == nil || u.Id == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	hashed, err := utils.EncryptPassword(password)
 	if err != nil {
 		return err
 	}
-	err = DB.Model(u).Update("password", u.Password).Error
-	if err != nil {
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&model.User{}).Where("id = ?", u.Id).Update("password", hashed)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
+	}); err != nil {
 		return err
 	}
-	err = us.FlushToken(u)
-	return err
+	u.Password = hashed
+	return nil
 }
 
 var ErrCurrentPasswordIncorrect = errors.New("current password is incorrect")

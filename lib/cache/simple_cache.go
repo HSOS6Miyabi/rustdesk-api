@@ -21,8 +21,8 @@ func (s *SimpleCache) Get(key string, value interface{}) error {
 
 	// 使用反射将存储的值设置到传入的指针变量中
 	val := reflect.ValueOf(value)
-	if val.Kind() != reflect.Ptr {
-		return errors.New("value must be a pointer")
+	if val.Kind() != reflect.Ptr || val.IsNil() {
+		return errors.New("cache result must be a non-nil pointer")
 	}
 	v, ok := s.data[key]
 	if !ok {
@@ -32,7 +32,7 @@ func (s *SimpleCache) Get(key string, value interface{}) error {
 	}
 
 	vval := reflect.ValueOf(v)
-	if val.Elem().Type() != vval.Type() {
+	if !vval.IsValid() || val.Elem().Type() != vval.Type() {
 		//设为空值
 		val.Elem().Set(reflect.Zero(val.Elem().Type()))
 		return nil
@@ -51,6 +51,10 @@ func (s *SimpleCache) Set(key string, value interface{}, exp int) error {
 		val = val.Elem()
 	}
 
+	if !val.IsValid() {
+		s.data[key] = nil
+		return nil
+	}
 	s.data[key] = val.Interface()
 	return nil
 }

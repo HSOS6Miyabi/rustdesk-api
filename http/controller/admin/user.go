@@ -105,30 +105,19 @@ func (ct *User) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	if scopeAny,ok:=c.Get("adminRoleScope");ok {
-		scope,valid:=scopeAny.(service.AdminRoleAccess)
-		if !valid||(!scope.Global&&len(scope.UserIDs)==0){
-			response.Fail(c,403,"当前账户无权查看该记录")
-			return
-		}
-		if !scope.Global{
-			records:=&model.UserList{}
-			records.Page=int64(query.Page)
-			records.PageSize=int64(query.PageSize)
-			tx:=service.DB.Model(&model.User{}).Where("id IN ?",scope.UserIDs)
-			tx=service.DirectoryUserKeyword(tx,query.Keyword)
-			if query.Username!=""{
-				tx=tx.Where("username LIKE ?","%"+query.Username+"%")
-			}
-			if err:=tx.Count(&records.Total).Error;err!=nil{response.Error(c,err.Error());return}
-			if err:=tx.Order("id ASC").Scopes(service.Paginate(query.Page,query.PageSize), service.SortScope(query.SortBy,query.SortDir)).
-				Find(&records.Users).Error;err!=nil{response.Error(c,err.Error());return}
-			if err:=service.EnrichUserDeviceCounts(records.Users);err!=nil{response.Error(c,err.Error());return}
-			response.Success(c,records)
+	scope := service.AdminRoleAccess{Global: true}
+	if value, exists := c.Get("adminRoleScope"); exists {
+		var valid bool
+		scope, valid = value.(service.AdminRoleAccess)
+		if !valid || (!scope.Global && len(scope.UserIDs) == 0) {
+			response.Fail(c, 403, "当前账户无权查看该记录")
 			return
 		}
 	}
 	res, err := service.AllService.UserService.ListWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
+		if !scope.Global {
+			tx.Where("id IN ?", scope.UserIDs)
+		}
 		service.DirectoryUserKeyword(tx,query.Keyword)
 		if query.Username != "" {
 			tx.Where("username like ?", "%"+query.Username+"%")
@@ -404,6 +393,10 @@ func (ct *User) Register(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
+	if f.Password != f.ConfirmPassword {
+		response.Fail(c, 101, "两次输入的密码不一致")
+		return
+	}
 	regStatus := model.StatusCode(global.Config.App.RegisterStatus)
 	// 注册状态可能未配置，默认启用
 	if regStatus != model.COMMON_STATUS_DISABLED && regStatus != model.COMMON_STATUS_ENABLE {
@@ -428,5 +421,9 @@ func (ct *User) Register(c *gin.Context) {
 		Ip:     c.ClientIP(),
 		Type:   model.LoginLogTypeAccount,
 	})
+	if ut == nil {
+		response.Fail(c, 101, "账户已创建，自动登录失败，请使用新账户登录")
+		return
+	}
 	responseLoginSuccess(c, u, ut.Token)
 }

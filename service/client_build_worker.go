@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
 )
 
@@ -142,8 +143,7 @@ func processClientBuildQueueContext(ctx context.Context,limit int)(int,error){
         <-progressDone
         fields:=map[string]interface{}{"finished_at":time.Now().Unix()}
 		if err!=nil {
-			message:=err.Error()
-			if len(message)>500{message=message[:500]}
+			message := utils.BoundedUTF8Text(err.Error(), 500)
 			fields["status"]="failed"
 			fields["error"]=message
 		}else{

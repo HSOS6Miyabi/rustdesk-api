@@ -99,7 +99,7 @@ func (l *Login) Login(c *gin.Context) {
 	totpEnabled,err:=service.TOTPEnabled(u.Id)
 	if err!=nil{response.Error(c,"无法读取双重认证设置");return}
 	if totpEnabled{
-		challenge,err:=service.StartTOTPLoginChallenge(u.Id)
+		challenge,err:=service.StartTOTPLoginChallenge(u)
 		if err!=nil{response.Error(c,"无法创建双重认证请求");return}
 		c.JSON(http.StatusOK,gin.H{
 			"type":"email_check","tfa_type":"tfa_check","secret":challenge,
@@ -112,7 +112,7 @@ func (l *Login) Login(c *gin.Context) {
 	emailEnabled,err:=service.EmailLoginEnabled(u.Id,u.Email)
 	if err!=nil{response.Error(c,"无法读取邮箱验证设置");return}
 	if emailEnabled{
-		challenge,err:=service.BeginEmailLogin(u.Id)
+		challenge,err:=service.BeginEmailLogin(u)
 		if err!=nil{response.Error(c,"无法发送邮箱登录验证码");return}
 		c.JSON(http.StatusOK,gin.H{
 			"type":"email_check","tfa_type":"email_check","secret":challenge,

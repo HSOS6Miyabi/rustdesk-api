@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -79,5 +80,49 @@ func TestTeamInvitationRevocationAndInputValidation(t *testing.T){
 	if err:=DB.Create(expired).Error;err!=nil{t.Fatal(err)}
 	if err:=AcceptUserInvitation(strings.Repeat("b",43),"valid-name","","NewPassword456");err==nil{
 		t.Fatal("expired invitation was accepted")
+	}
+}
+
+func TestInvitationCannotCreateAccountInDeletedGroup(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.UserInvitation{}); err != nil { t.Fatal(err) }
+	users := seedGroups(t)
+	for i, groupID := range []uint{2,3} {
+		raw := strings.Repeat(string(rune('x'+i)), 43)
+		row := model.UserInvitation{Email:fmt.Sprintf("invite-%d@example.test",i),GroupId:groupID,CreatedBy:users["admin"].Id,
+			TokenHash:passwordResetHash(raw),ExpiresAt:time.Now().Add(time.Hour).Unix()}
+		if err := DB.Create(&row).Error; err != nil { t.Fatal(err) }
+		if groupID == 2 {
+			if err := (&GroupService{}).Delete(&model.Group{IdModel:model.IdModel{Id:groupID}}); err != nil { t.Fatal(err) }
+			if err := DB.First(&row,row.Id).Error; err != nil || row.RevokedAt == 0 { t.Fatalf("pending invitation was not revoked: %v",err) }
+		} else {
+			// A historical database may already contain orphaned invitations.
+			if err := DB.Delete(&model.Group{},groupID).Error; err != nil { t.Fatal(err) }
+		}
+		if err := AcceptUserInvitation(raw,"invite-user","","NewPassword456"); err == nil { t.Fatal("deleted group invitation was accepted") }
+		if err := DB.First(&row,row.Id).Error; err != nil || row.AcceptedAt != 0 { t.Fatalf("invitation changed on failure: %v",err) }
+		var count int64
+		if err := DB.Model(&model.User{}).Where("email = ?",row.Email).Count(&count).Error; err != nil || count != 0 { t.Fatalf("orphan account was created: %d %v",count,err) }
+	}
+}
+
+func TestInvitationRequiresExistingEnabledInviter(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.UserInvitation{},&model.SMTPSetting{}); err != nil { t.Fatal(err) }
+	users := seedGroups(t)
+	if _,err := SaveMailSettings(MailSettingsInput{
+		Enabled:true,Host:"127.0.0.1",Port:1,Security:"none",
+		SenderEmail:"team@example.test",BaseURL:"https://desk.example.test",
+	}); err != nil { t.Fatal(err) }
+	if err := DB.Model(users["other"]).Update("status",model.COMMON_STATUS_DISABLED).Error; err != nil { t.Fatal(err) }
+	for _,id := range []uint{users["other"].Id,999999} {
+		err := InviteUser("new@example.test",2,id,1)
+		if err == nil || err.Error()!="inviter account is unavailable" {
+			t.Fatalf("unavailable inviter %d: %v",id,err)
+		}
+	}
+	var count int64
+	if err := DB.Model(&model.UserInvitation{}).Count(&count).Error; err != nil || count!=0 {
+		t.Fatalf("unavailable inviter created an invitation: %d %v",count,err)
 	}
 }

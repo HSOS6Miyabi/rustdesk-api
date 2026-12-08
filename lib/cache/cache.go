@@ -49,12 +49,6 @@ func zeroCacheValue(value interface{}) error {
 }
 
 func EncodeValue(value interface{}) (string, error) {
-	/*if v, ok := value.(string); ok {
-		return v, nil
-	}
-	if v, ok := value.([]byte); ok {
-		return string(v), nil
-	}*/
 	b, err := json.Marshal(value)
 	if err != nil {
 		return "", err
@@ -62,24 +56,17 @@ func EncodeValue(value interface{}) (string, error) {
 	return string(b), nil
 }
 
-func DecodeValue(value string, rtv interface{}) error {
-	//判断rtv的类型是否是string，如果是string，直接赋值并返回
-	/*switch rtv.(type) {
-	case *string:
-		*(rtv.(*string)) = value
-		return nil
-	case *[]byte:
-		*(rtv.(*[]byte)) = []byte(value)
-		return nil
-	//struct
-	case *interface{}:
-		err := json.Unmarshal(([]byte)(value), rtv)
-		return err
-	default:
-		err := json.Unmarshal(([]byte)(value), rtv)
+// DecodeValue replaces the previous result only after the entire cached
+// value has been decoded successfully.
+func DecodeValue(value string, result interface{}) error {
+	target := reflect.ValueOf(result)
+	if target.Kind() != reflect.Ptr || target.IsNil() {
+		return errors.New("cache result must be a non-nil pointer")
+	}
+	decoded := reflect.New(target.Elem().Type())
+	if err := json.Unmarshal([]byte(value), decoded.Interface()); err != nil {
 		return err
 	}
-	*/
-	err := json.Unmarshal(([]byte)(value), rtv)
-	return err
+	target.Elem().Set(decoded.Elem())
+	return nil
 }
