@@ -250,15 +250,15 @@ func (us *UserService) Logout(u *model.User, token string) error {
 // Delete 删除用户和oauth信息
 func (us *UserService) Delete(u *model.User) error {
 	if u == nil || u.Id == 0 { return errors.New("user ID is required") }
-	current := us.InfoById(u.Id)
-	if current.Id == 0 { return errors.New("user does not exist") }
-	if us.IsAdmin(current) && us.getAdminUserCount() <= 1 {
-		return errors.New("The last admin user cannot be deleted")
-	}
 	var deletedAvatar string
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		adminCount, err := lockEnabledAdministratorCount(tx)
+		if err != nil { return err }
 		var locked model.User
-		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Select("id","avatar").Where("id = ?", u.Id).Take(&locked).Error; err != nil { return err }
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?", u.Id).Take(&locked).Error; err != nil { return err }
+		if us.IsAdmin(&locked) && locked.Status == model.COMMON_STATUS_ENABLE && adminCount <= 1 {
+			return errors.New("The last enabled admin user cannot be deleted")
+		}
 		deletedAvatar = locked.Avatar
 		var ownedGroups []uint
 		if err := tx.Model(&model.Group{}).Where("owner_user_id = ?", u.Id).
@@ -349,26 +349,35 @@ func (us *UserService) Delete(u *model.User) error {
 			Delete(&model.AddressBook{}).Error;err!=nil{return err}
 		if err := tx.Model(&model.Peer{}).Where("user_id = ?",u.Id).
 			Update("user_id",0).Error; err != nil { return err }
-		return tx.Delete(current).Error
+		return tx.Delete(&locked).Error
 	})
 	if err == nil { discardAvatar(u.Id, deletedAvatar) }
 	return err
 }
 
 // Update 更新
-func (us *UserService) Update(u *model.User) error {
-	currentUser := us.InfoById(u.Id)
-	// 如果当前用户是管理员并且 IsAdmin 不为空，进行检查
-	if us.IsAdmin(currentUser) {
-		adminCount := us.getAdminUserCount()
-		// 如果这是唯一的管理员，确保不能禁用或取消管理员权限
-		if adminCount <= 1 && (!us.IsAdmin(u) || u.Status == model.COMMON_STATUS_DISABLED) {
-			return errors.New("The last admin user cannot be disabled or demoted")
-		}
+func (us *UserService) Update(u *model.User, fields ...string) error {
+	if u == nil || u.Id == 0 { return gorm.ErrRecordNotFound }
+	if u.Status != 0 && u.Status != model.COMMON_STATUS_ENABLE && u.Status != model.COMMON_STATUS_DISABLED {
+		return errors.New("invalid account status")
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(u).Omit("avatar").Updates(u).Error; err != nil { return err }
-		if u.GroupId == 0 { return nil }
+		removesAdmin := (u.IsAdmin != nil && !*u.IsAdmin) || u.Status == model.COMMON_STATUS_DISABLED
+		var adminCount int
+		if removesAdmin {
+			var err error
+			adminCount, err = lockEnabledAdministratorCount(tx)
+			if err != nil { return err }
+		}
+		var current model.User
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?", u.Id).Take(&current).Error; err != nil { return err }
+		if removesAdmin && us.IsAdmin(&current) && current.Status == model.COMMON_STATUS_ENABLE && adminCount <= 1 {
+			return errors.New("The last enabled admin user cannot be disabled or demoted")
+		}
+		query := tx.Model(&model.User{}).Where("id = ?", u.Id).Omit("avatar")
+		if len(fields) > 0 { query = query.Select(fields) }
+		if err := query.Updates(u).Error; err != nil { return err }
+		if u.GroupId == 0 || u.GroupId == current.GroupId { return nil }
 		return tx.Where("user_id = ? AND NOT EXISTS (?)", u.Id, anchorMemberQuery(tx)).Delete(&model.GroupAnchor{}).Error
 	})
 }
@@ -630,11 +639,13 @@ func (us *UserService) getUserCount() int64 {
 	return count
 }
 
-// helper functions, getAdminUserCount
-func (us *UserService) getAdminUserCount() int64 {
-	var count int64
-	DB.Model(&model.User{}).Where("is_admin = ?", true).Count(&count)
-	return count
+// Lock enabled administrators in a consistent order before removing their access.
+func lockEnabledAdministratorCount(tx *gorm.DB) (int, error) {
+	var admins []model.User
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+		Where("is_admin = ? AND status = ?", true, model.COMMON_STATUS_ENABLE).
+		Order("id ASC").Find(&admins).Error
+	return len(admins), err
 }
 
 const defaultLoginSessionDuration = 30 * 24 * time.Hour

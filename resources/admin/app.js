@@ -1268,6 +1268,7 @@
     if(p.readonly)return "";
     const id=esc(rowIdentifier(row));
     let out=["mydevices","shared"].includes(state.page)?'<button type="button" class="btn btn-sm btn-primary" data-action="device-connect" data-device-id="'+esc(row.id)+'" data-device-name="'+esc(row.alias||row.hostname||"")+'">连接设备</button>':"";
+    if(state.page==="users"&&row.is_admin&&!state.isAdmin)return "";
     const editable=pages[state.page]?.admin?canPageAction(state.page,"edit"):true;
     if(state.page==="shared")return out;
     if(editable)out+='<button class="btn btn-sm" data-action="edit" data-id="'+id+'">编辑</button>';
@@ -2781,7 +2782,7 @@
       esc(editable==="devices"?"在设备管理中查看":editable==="mydevices"?"查看设备":editable==="shared"?"在共享设备中查看":
       editable==="groups"?"在用户分组中查看":editable==="devicegroups"?"在设备分组中查看":"打开个人设置")+'</button>':"";
     const adminUser=!device&&!group&&Number(info.id)>0&&available("users");
-    const userActions=adminUser&&canPageAction("users","edit")?
+    const userActions=adminUser&&canPageAction("users","edit")&&(state.isAdmin||!info.is_admin)?
       '<button type="button" class="btn btn-primary" data-action="entity-admin-edit" data-id="'+esc(info.id)+'">编辑用户信息</button>':"";
     return modal(device?"设备信息":group?m.entityType==="device_group"?"设备组信息":"用户组信息":"用户信息",
       device?"设备 ID："+id:group?(m.entityType==="device_group"?"设备组：":"用户组：")+groupName:"用户："+(m.label||id),summary,
@@ -2874,7 +2875,7 @@
     if(m.kind==="entity")return entityPanel(m);
     if(m.kind==="edit"){
       const p=pages[activeKey()],fields=(p.fields||[]).filter(f=>{
-        if(state.page==="users"&&m.action==="edit"&&f[0]==="password")return false;
+        if(state.page==="users"&&((m.action==="edit"&&f[0]==="password")||(!state.isAdmin&&f[0]==="is_admin")))return false;
         if(!state.isAdmin&&state.page==="addressbooks"&&(f[0]==="user_id"))return false;
         return true;
       }).map(f=>state.page==="oauth"&&m.action==="edit"&&f[0]==="client_secret"?[f[0],"Client Secret（留空表示保持当前密钥）",f[2],false]:f);
@@ -3062,6 +3063,7 @@
     if(action==="edit"){
       row=state.rows.find(r=>rowIdentifier(r)===rowId)||{};
       if(!Object.keys(row).length){toast("未找到记录",true);return;}
+      if(state.page==="users"&&row.is_admin&&!state.isAdmin)return;
     }
     state.modal={kind:"edit",action,data:row};render();
   }
@@ -3070,7 +3072,7 @@
     const p=pages[activeKey()],data={};
     const oldData=m.data;
     for(const f of p.fields.filter(f=>{
-      if(state.page==="users"&&state.modal.action==="edit"&&f[0]==="password")return false;
+      if(state.page==="users"&&((state.modal.action==="edit"&&f[0]==="password")||(!state.isAdmin&&f[0]==="is_admin")))return false;
       if(!state.isAdmin&&state.page==="addressbooks"&&f[0]==="user_id")return false;
       return true;
     })){
@@ -3349,7 +3351,7 @@
     }
     if(a==="entity-admin-edit"){
       const m=state.modal,record=m?.kind==="entity"&&m.entityType==="user"?m.info:null;
-      if(!record?.id||!canPageAction("users","edit"))return;
+      if(!record?.id||!canPageAction("users","edit")||(!state.isAdmin&&record.is_admin))return;
       state.page="users";state.query=record.username||"";state.pageNo=1;
       clearTimeout(debounce);pushViewHash("#/users?search="+encodeURIComponent(state.query));
       state.modal=null;render();await load();
