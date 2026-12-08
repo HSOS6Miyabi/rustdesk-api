@@ -502,7 +502,7 @@ func (ls *LdapService) getAttrOfDn(cfg *config.Ldap, dn, attr string) string {
 		ldap.ScopeBaseObject,
 		ldap.NeverDerefAliases,
 		1,
-		ldapSearchTimeLimit
+		ldapSearchTimeLimit,
 		false, // typesOnly
 		"(objectClass=*)",
 		[]string{attr},
