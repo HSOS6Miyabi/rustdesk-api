@@ -161,3 +161,35 @@ other = "금지됨."
 description = "Register success wait admin confirm."
 one = "가입 성공, 관리자 확인 대기 중."
 other = "가입 성공, 관리자 확인 대기 중."
+[AuthorizationLanguage]
+other = "ko"
+
+[AuthorizationHeading]
+other = "계정 인증"
+
+[AuthorizationSuccessTitle]
+other = "인증 완료"
+
+[AuthorizationFailedTitle]
+other = "로그인을 완료할 수 없습니다"
+
+[AuthorizationReturnHint]
+other = "RustDesk로 돌아가세요. 클라이언트가 자동으로 로그인을 완료합니다."
+
+[AuthorizationRetryHint]
+other = "RustDesk로 돌아가 로그인 요청을 다시 시작하세요."
+
+[AuthorizationLinkedTitle]
+other = "계정 연결 완료"
+
+[AuthorizationLinkedHint]
+other = "계정이 연결되었습니다. 작업을 시작한 페이지로 돌아가세요."
+
+[AuthorizationClose]
+other = "이 페이지 닫기"
+
+[AuthorizationConsole]
+other = "콘솔 열기"
+
+[AuthorizationCloseHint]
+other = "이 탭을 직접 닫고 RustDesk로 돌아갈 수 있습니다."

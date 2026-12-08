@@ -161,6 +161,8 @@
     plus:'<path d="M12 5v14M5 12h14"/>',
     refresh:'<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5 9a8 8 0 0 1 13-3l2 3M4 15l2 3a8 8 0 0 0 13-3"/>',
     menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
+    check:'<path d="m5 12 4 4L19 6"/>',
+    alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>',
     close:'<path d="M5 5l14 14M19 5 5 19"/>',
     sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M18 18l1.5 1.5M5 19l1.5-1.5M18 6l1.5-1.5"/>',
     moon:'<path d="M20 15.4A8 8 0 0 1 8.6 4a8.5 8.5 0 1 0 11.4 11.4z"/>',
@@ -546,7 +548,7 @@
   }
   const state={
     token:localStorage.getItem(consoleTokenKey)||sessionStorage.getItem(consoleTokenKey)||"",user:null,isAdmin:false,
-    connectionUnavailable:false,ssoError:"",
+    connectionUnavailable:false,ssoError:"",authorization:null,
     page:"overview",bookTab:"entries",pageNo:1,
     pageSize:[20,50,100].includes(Number(localStorage.getItem("rustdesk.console.page-size")))?
       Number(localStorage.getItem("rustdesk.console.page-size")):100,rows:[],total:0,loading:false,error:"",
@@ -626,7 +628,9 @@
     const ssoWarning=state.ssoError?'<div class="warning" role="alert">'+esc(state.ssoError)+
       (sessionStorage.getItem("rustdesk.console.oidc")?
         '<button type="button" class="btn btn-sm" data-action="oidc-retry">重试完成登录</button>':"")+'</div>':"";
-    root.innerHTML='<div class="login-shell"><section class="login-art"><div class="brand-row">'+brand()+'</div><div><p class="eyebrow" style="color:#83e7d4">PRIVATE INFRASTRUCTURE</p><h1>远程设备管理，<br><em>一切尽在掌握。</em></h1><p>统一管理远程设备、联系人、共享群组与用户账户。界面可适应电脑、平板和手机。</p></div><div class="login-foot">RustDesk Self-hosted Control Center</div></section><section class="login-right"><div class="login-card"><p class="eyebrow">WELCOME BACK</p><h2>登录控制台</h2><p class="login-intro">'+esc(state.config.title||"请使用 RustDesk API 账户登录")+'</p>'+ssoWarning+passwordForm+'<div class="login-options">'+passkeyEntry+ops+'</div><p class="login-help">首次安装的管理员密码可在服务端启动日志中查看。请通过 HTTPS 连接管理页面。</p></div></section></div>';
+    const authorizationHint=state.authorization?'<div class="authorization-login-note">'+icon("monitor",20)+
+      '<div><strong>继续 RustDesk 客户端登录</strong><p>登录后请确认设备信息，完成客户端授权。</p></div></div>':"";
+    root.innerHTML='<div class="login-shell"><section class="login-art"><div class="brand-row">'+brand()+'</div><div><p class="eyebrow" style="color:#83e7d4">PRIVATE INFRASTRUCTURE</p><h1>远程设备管理，<br><em>一切尽在掌握。</em></h1><p>统一管理远程设备、联系人、共享群组与用户账户。界面可适应电脑、平板和手机。</p></div><div class="login-foot">RustDesk Self-hosted Control Center</div></section><section class="login-right"><div class="login-card"><p class="eyebrow">WELCOME BACK</p><h2>登录控制台</h2><p class="login-intro">'+esc(state.config.title||"请使用 RustDesk API 账户登录")+'</p>'+authorizationHint+ssoWarning+passwordForm+'<div class="login-options">'+passkeyEntry+ops+'</div><p class="login-help">首次安装的管理员密码可在服务端启动日志中查看。请通过 HTTPS 连接管理页面。</p></div></section></div>';
     root.innerHTML+=loginRecoveryModal();
   }
   function loginRecoveryModal(){
@@ -714,6 +718,7 @@
     if(state.page!=="clientBuilder"||!state.token||!state.user)clientInstallerFile=null;
     const fileInput=clientInstallerFile&&document.getElementById('client-local-file');
     if(!state.token||!state.user){avatarEditor?.close();avatarDirectory?.clear();login();return;}
+    if(state.authorization){root.innerHTML=authorizationPage();return;}
     const oldScroll=root.querySelector(".side-scroll");
     if(oldScroll)state.navScroll=oldScroll.scrollTop;
     root.innerHTML=shell();
@@ -730,6 +735,104 @@
     if(!available(k))return;
     state.page=k;if(k==="addressbooks")state.bookTab="entries";state.pageNo=1;state.query=query;state.sourceType="all";state.sourceId="0";state.mobile=false;state.modal=null;state.error="";
     location.hash="#/"+k+(query?"?search="+encodeURIComponent(query):"");render();load();
+  }
+  const authorizationStorageKey="rustdesk.console.authorization";
+  function authorizationRoute(value){
+    const match=/^#?\/oauth\/(bind\/)?([A-Za-z0-9]{10,128})$/.exec(String(value||""));
+    return match?{code:match[2],bind:!!match[1],path:"/oauth/"+(match[1]||"")+match[2]}:null;
+  }
+  function captureAuthorization(value=location.hash){
+    const route=authorizationRoute(value);
+    if(!route){
+      if(String(value).startsWith("#/oauth/")){
+        sessionStorage.removeItem(authorizationStorageKey);
+        state.authorization={status:"invalid",error:"授权地址无效，请从 RustDesk 客户端重新发起登录。"};
+      }
+      return;
+    }
+    if(state.authorization?.path===route.path)return;
+    state.authorization={...route,status:"loading",info:null,error:"",busy:false};
+    sessionStorage.setItem(authorizationStorageKey,route.path);
+    sessionStorage.removeItem("rustdesk.console.return");
+  }
+  function authorizationPage(){
+    const auth=state.authorization,info=auth.info||{},done=auth.status==="success",cancelled=auth.status==="cancelled";
+    const failed=["invalid","error"].includes(auth.status),loading=auth.status==="loading";
+    const title=done?"客户端已获授权":cancelled?"已取消授权":failed?"暂时无法完成授权":auth.bind?"关联账户并登录":"允许此客户端登录？";
+    const subtitle=done?"请返回 RustDesk，客户端将自动完成登录。":cancelled?"此请求已取消。需要登录时，请在客户端重新发起。":
+      failed?auth.error:loading?"正在读取客户端的授权请求…":auth.bind?"将以下身份关联到当前账户，并继续原来的登录请求。":"确认下方设备由你操作，再授权它使用当前账户登录。";
+    const account=state.user?.nickname||state.user?.username||"当前账户";
+    const details=!done&&!cancelled&&!failed&&!loading?'<div class="authorization-account"><span class="avatar">'+esc(account[0])+'</span><div><strong>'+esc(account)+'</strong><span>'+esc(state.user?.username||"")+'</span></div><button type="button" class="btn btn-sm" data-action="authorization-switch" '+(auth.busy?'disabled':'')+'>切换账户</button></div>'+
+      '<dl class="authorization-details">'+(auth.bind?'<div><dt>身份认证服务</dt><dd>'+esc(info.op)+'</dd></div><div><dt>关联身份</dt><dd>'+esc(info.name||info.username||info.email||"已验证的身份")+'</dd></div>':"")+
+      '<div><dt>设备名称</dt><dd>'+esc(info.device_name||"未提供")+'</dd></div><div><dt>设备 ID</dt><dd class="authorization-device-id">'+esc(info.id||"未提供")+'</dd></div><div><dt>操作系统</dt><dd>'+esc(info.device_os||"未提供")+'</dd></div></dl>':"";
+    const finish=done||cancelled;
+    const controls=finish?'<button type="button" class="btn btn-primary" data-action="authorization-close">关闭此页面</button><button type="button" class="btn" data-action="authorization-exit">进入控制台</button>':
+      failed?'<button type="button" class="btn" data-action="authorization-exit">返回控制台</button>'+(auth.code&&auth.status!=="invalid"?'<button type="button" class="btn btn-primary" data-action="authorization-retry">重新检查</button>':""):
+      loading?'<span class="authorization-loading" role="status"><span class="spinner"></span> 正在读取请求</span>':
+      '<button type="button" class="btn" data-action="authorization-cancel" '+(auth.busy?'disabled':'')+'>取消</button><button type="button" class="btn btn-primary" data-action="authorization-confirm" '+(auth.busy?'disabled':'')+'>'+(auth.busy?'正在处理…':auth.bind?'关联并继续登录':'确认授权')+'</button>';
+    return '<main class="authorization-shell"><header class="authorization-header"><a href="#/overview" class="authorization-brand">'+brand()+'</a><span>账户授权</span></header>'+
+      '<section class="authorization-card" aria-labelledby="authorization-title"><div class="authorization-icon '+(finish?'is-success':failed?'is-error':'')+'" aria-hidden="true">'+icon(done?'check':cancelled?'lock':failed?'alert':'monitor',32)+'</div>'+
+      '<p class="eyebrow">RUSTDESK / '+(auth.bind?'ACCOUNT LINK':'CLIENT SIGN IN')+'</p><h1 id="authorization-title" tabindex="-1">'+title+'</h1><p class="authorization-intro" role="status" aria-live="polite">'+esc(subtitle)+'</p>'+details+
+      (auth.error&&!failed?'<p class="warning" role="alert">'+esc(auth.error)+'</p>':"")+
+      '<div class="authorization-actions">'+controls+'</div>'+
+      (auth.closeBlocked?'<p class="authorization-note" role="status">浏览器未关闭此页面，请手动关闭标签页并返回 RustDesk。</p>':"")+
+      (!finish&&!failed&&!loading?'<p class="authorization-note">仅授权你正在操作的设备。授权请求会在数分钟后失效。</p>':"")+'</section><footer class="authorization-footer">RustDesk Self-hosted Control Center</footer></main>';
+  }
+  async function loadAuthorization(){
+    const auth=state.authorization;
+    if(!auth?.code||auth.busy||["success","cancelled"].includes(auth.status))return;
+    auth.status="loading";auth.error="";render();
+    try{
+      const info=await request("/oauth/info?code="+encodeURIComponent(auth.code));
+      if(state.authorization!==auth)return;
+      if(info.action!=="login"||(auth.bind?info.op==="webauth"||!info.can_bind:info.op!=="webauth")){
+        auth.status="invalid";auth.error="此授权请求与当前页面不匹配，请重新发起登录。";
+      }else{
+        auth.info=info;auth.status=info.authorized?"success":"ready";
+        if(info.authorized)sessionStorage.removeItem(authorizationStorageKey);
+      }
+    }catch(error){
+      if(state.authorization!==auth)return;
+      auth.status="error";auth.error=error.message;
+    }
+    if(state.authorization===auth)render();
+  }
+  async function resumeAuthorization(){
+    if(!state.authorization){
+      const pending=authorizationRoute(sessionStorage.getItem(authorizationStorageKey));
+      if(pending)captureAuthorization("#"+pending.path);
+    }
+    if(!state.authorization)return false;
+    if(state.authorization.path&&location.hash!=="#"+state.authorization.path){
+      window.history.replaceState(null,"",(location.pathname||"/_admin/")+"#"+state.authorization.path);
+    }
+    render();await loadAuthorization();return true;
+  }
+  async function confirmAuthorization(cancel=false){
+    const auth=state.authorization;
+    if(!auth||auth.status!=="ready"||auth.busy)return;
+    auth.busy=true;auth.error="";render();
+    try{
+      const result=await request("/oauth/"+(cancel?"cancel":auth.bind?"bindConfirm":"confirm"),"POST",{code:auth.code});
+      if(state.authorization!==auth)return;
+      sessionStorage.removeItem(authorizationStorageKey);
+      if(!cancel&&auth.bind&&result?.device_type==="webadmin"){
+        await completePendingOAuth({code:auth.code,returnTo:safeWebClientReturnPath(result.return_to)});
+        if(state.ssoError)throw Error(state.ssoError);
+        const next=authorizationRoute(String(result.return_to||"").replace(/^\/_admin\/#/,""));
+        if(next){state.authorization=null;captureAuthorization("#"+next.path);await resumeAuthorization();return;}
+        state.authorization=null;
+        if(returnToWebClient())return;
+        location.hash="#/overview";render();await load();return;
+      }
+      auth.status=cancel?"cancelled":"success";
+    }catch(error){if(state.authorization===auth)auth.error=error.message;}
+    finally{if(state.authorization===auth){auth.busy=false;render();}}
+  }
+  async function exitAuthorization(){
+    state.authorization=null;sessionStorage.removeItem(authorizationStorageKey);
+    state.page="overview";location.hash="#/overview";render();
+    if(state.user)await load();
   }
   function safeWebClientReturnPath(value){
     if(value==="/webclient2/")return value;
@@ -771,7 +874,8 @@
     const params=new URLSearchParams(hash.slice("#/oidc/complete?".length));
     const code=params.get("code")||"";
     return {code:/^[A-Za-z0-9]{10,128}$/.test(code)?code:"",
-      returnTo:webClientReturnFromParams(params)};
+      returnTo:webClientReturnFromParams(params),
+      authorization:params.get("return")==="authorization"?authorizationRoute(params.get("authorization")):null};
   }
   function clearOAuthCallbackLocation(){
     if(!(location.hash||"").startsWith("#/oidc/complete?"))return;
@@ -782,6 +886,7 @@
     }catch{location.hash="#/overview";}
   }
   async function completePendingOAuth(callback){
+    if(callback?.authorization)captureAuthorization("#"+callback.authorization.path);
     if(callback)clearOAuthCallbackLocation();
     const code=callback?callback.code:(!state.token?sessionStorage.getItem("rustdesk.console.oidc"):"");
     if(!code){
@@ -808,6 +913,7 @@
     }
   }
   async function bootstrap(){
+    captureAuthorization();
     const recoveryHash=location.hash||"";
     if(recoveryHash.startsWith("#/login?")){
       const params=new URLSearchParams(recoveryHash.slice(recoveryHash.indexOf("?")+1));
@@ -850,6 +956,7 @@
       }
     }
     if(!state.token){await getOptions();render();return;}
+    if(await resumeAuthorization())return;
     if(returnToWebClient())return;
     const hash=location.hash.replace(/^#\/?/,"").split("?")[0];
     state.page=hash==="devices"&&!available(hash)?"mydevices":available(hash)?hash:"overview";
@@ -879,6 +986,7 @@
       if(!result||!result.token)throw Error("登录未返回访问令牌");
       state.token=result.token;saveConsoleToken(result.token);
       state.user=result;state.isAdmin=Array.isArray(result.route_names)&&result.route_names.includes("*");
+      if(await resumeAuthorization())return;
       if(returnToWebClient())return;
       state.page="overview";location.hash="#/overview";render();await load();toast("登录成功");
     }catch(e){toast(e.message,true);await getOptions();render();}
@@ -895,6 +1003,7 @@
       if(!result?.token)throw Error("服务器没有返回登录令牌");
       state.token=result.token;saveConsoleToken(result.token);
       state.user=result;state.isAdmin=Array.isArray(result.route_names)&&result.route_names.includes("*");
+      if(await resumeAuthorization())return;
       if(returnToWebClient())return;
       state.page="overview";state.modal=null;location.hash="#/overview";
       render();await load();toast("Passkey 登录成功");
@@ -918,7 +1027,8 @@
   async function oidc(op){
     try{
       state.ssoError="";
-      const returnTo=safeWebClientReturnPath(sessionStorage.getItem("rustdesk.console.return"));
+      const returnTo=state.authorization?.path?"/_admin/#"+state.authorization.path:
+        safeWebClientReturnPath(sessionStorage.getItem("rustdesk.console.return"));
       const result=await request("/oidc/auth","POST",{
         op,deviceInfo:{os:"web"},id:"webadmin",uuid:"",
         ...(returnTo?{return_to:returnTo}:{})
@@ -3810,6 +3920,16 @@
       return;
     }
     if(a==="captcha"){await captcha();render();return;}
+    if(a==="authorization-confirm"){await confirmAuthorization();return;}
+    if(a==="authorization-cancel"){await confirmAuthorization(true);return;}
+    if(a==="authorization-retry"){await loadAuthorization();return;}
+    if(a==="authorization-switch"){if(!state.authorization?.busy)await logout();return;}
+    if(a==="authorization-exit"){await exitAuthorization();return;}
+    if(a==="authorization-close"){
+      try{window.close();}catch{}
+      if(state.authorization){state.authorization.closeBlocked=true;render();}
+      return;
+    }
     if(a==="oidc"){await oidc(el.dataset.id);return;}
     if(a==="oidc-retry"){state.ssoError="";await bootstrap();return;}
     if(a==="create"||a==="edit"){await openEditor(el.dataset.id,a);return;}
@@ -3899,6 +4019,7 @@
         state.modal=null;state.token=result.token;
         saveConsoleToken(result.token);
         state.user=result;state.isAdmin=Array.isArray(result.route_names)&&result.route_names.includes("*");
+        if(await resumeAuthorization())return;
         if(returnToWebClient())return;
         state.page="overview";location.hash="#/overview";render();await load();
         toast("登录成功");
@@ -4196,6 +4317,15 @@
         state.modal={kind,token};render();
       }
       return;
+    }
+    if(hash.startsWith("#/oauth/")){
+      captureAuthorization(hash);render();
+      if(state.user)loadAuthorization();
+      return;
+    }
+    if(state.authorization){
+      state.authorization=null;sessionStorage.removeItem(authorizationStorageKey);
+      render();
     }
     if(!state.user)return;
     const viewName=hash.replace(/^#\/?/,"").split("?")[0];

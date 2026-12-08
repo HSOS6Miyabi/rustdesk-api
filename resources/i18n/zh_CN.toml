@@ -160,3 +160,35 @@ other = "已被封禁。"
 description = "Register success, wait for admin confirm."
 one = "注册成功，请等待管理员审核。"
 other = "注册成功，请等待管理员审核。"
+[AuthorizationLanguage]
+other = "zh-CN"
+
+[AuthorizationHeading]
+other = "账户授权"
+
+[AuthorizationSuccessTitle]
+other = "授权已完成"
+
+[AuthorizationFailedTitle]
+other = "暂时无法完成登录"
+
+[AuthorizationReturnHint]
+other = "请返回 RustDesk，客户端将自动完成登录。"
+
+[AuthorizationRetryHint]
+other = "请返回 RustDesk，重新发起登录请求。"
+
+[AuthorizationLinkedTitle]
+other = "账户已关联"
+
+[AuthorizationLinkedHint]
+other = "身份关联已完成，请返回发起操作的页面。"
+
+[AuthorizationClose]
+other = "关闭此页面"
+
+[AuthorizationConsole]
+other = "进入控制台"
+
+[AuthorizationCloseHint]
+other = "请手动关闭此标签页，并返回 RustDesk。"

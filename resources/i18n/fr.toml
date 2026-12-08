@@ -167,3 +167,36 @@ other = "Banni."
 description = "Register success wait admin confirm."
 one = "Inscription réussie, veuillez attendre la confirmation de l'administrateur."
 other = "Inscription réussie, veuillez attendre la confirmation de l'administrateur."
+
+[AuthorizationLanguage]
+other = "fr"
+
+[AuthorizationHeading]
+other = "Autorisation du compte"
+
+[AuthorizationSuccessTitle]
+other = "Autorisation terminée"
+
+[AuthorizationFailedTitle]
+other = "Impossible de terminer la connexion"
+
+[AuthorizationReturnHint]
+other = "Retournez dans RustDesk. Le client terminera automatiquement la connexion."
+
+[AuthorizationRetryHint]
+other = "Retournez dans RustDesk et lancez une nouvelle demande de connexion."
+
+[AuthorizationLinkedTitle]
+other = "Compte associé"
+
+[AuthorizationLinkedHint]
+other = "Votre identité a été associée. Vous pouvez revenir à la page de départ."
+
+[AuthorizationClose]
+other = "Fermer cette page"
+
+[AuthorizationConsole]
+other = "Ouvrir la console"
+
+[AuthorizationCloseHint]
+other = "Vous pouvez fermer cet onglet manuellement et revenir dans RustDesk."

@@ -1,0 +1,41 @@
+{{define "oauth_result"}}<!doctype html>
+<html lang="{{.lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>{{.title}} · RustDesk</title>
+  <link rel="icon" href="/_admin/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/_admin/style.css">
+  <script src="/_admin/oauth-result.js" defer></script>
+</head>
+<body>
+<main class="authorization-shell">
+  <header class="authorization-header">
+    <a href="/_admin/" class="authorization-brand" aria-label="RustDesk">
+      <span class="brand-symbol" aria-hidden="true"><span></span><span></span></span>
+      <span class="brand-copy"><span class="side-name">RustDesk</span><span class="side-sub">CONTROL CENTER</span></span>
+    </a>
+    <span>{{.heading}}</span>
+  </header>
+  <section class="authorization-card" aria-labelledby="result-title">
+    <div class="authorization-icon {{if .success}}is-success{{else}}is-error{{end}}" aria-hidden="true">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        {{if .success}}<path d="M20 6 9 17l-5-5"/>{{else}}<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>{{end}}
+      </svg>
+    </div>
+    <p class="eyebrow">RUSTDESK / ACCOUNT</p>
+    <h1 id="result-title">{{.title}}</h1>
+    <p class="authorization-intro" role="status">{{.hint}}</p>
+    {{if not .success}}<div class="authorization-error-details" role="alert"><p>{{.message}}</p>{{if .sub_message}}<p>{{.sub_message}}</p>{{end}}</div>{{end}}
+    <div class="authorization-actions">
+      <button type="button" class="btn btn-primary" id="close-result">{{.close}}</button>
+      <a class="btn" href="/_admin/">{{.console}}</a>
+    </div>
+    <p class="authorization-note" id="close-hint" role="status" hidden>{{.close_hint}}</p>
+  </section>
+  <footer class="authorization-footer">RustDesk Self-hosted Control Center</footer>
+</main>
+</body>
+</html>{{end}}
