@@ -23,7 +23,7 @@ func (uf *UserForm) FromUser(user *model.User) *UserForm {
 	uf.Username = user.Username
 	uf.Nickname = user.Nickname
 	uf.Email = user.Email
-	uf.Avatar = user.Avatar
+	uf.Avatar = user.AvatarURL()
 	uf.GroupId = user.GroupId
 	uf.IsAdmin = user.IsAdmin
 	uf.Status = user.Status
@@ -36,7 +36,6 @@ func (uf *UserForm) ToUser() *model.User {
 	user.Username = uf.Username
 	user.Nickname = uf.Nickname
 	user.Email = uf.Email
-	user.Avatar = uf.Avatar
 	user.GroupId = uf.GroupId
 	user.IsAdmin = uf.IsAdmin
 	user.Status = uf.Status
