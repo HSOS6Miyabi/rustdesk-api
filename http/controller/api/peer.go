@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -13,10 +15,13 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/service"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Peer struct {
 }
+
+var errInventoryIdentity = errors.New("device identity does not match")
 
 // SysInfo
 // @Tags System
@@ -35,93 +40,85 @@ func (p *Peer) SysInfo(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	// In managed mode, only the identity approved by --deploy may upload
-	// inventory information. A revoked deployment cannot modify a peer.
-	var approvedOwner uint
-	if global.Config.App.RequireDeviceDeployment {
-		if !nonEmptyDeviceID(f.Id) {
-			c.Status(http.StatusForbidden)
-			return
-		}
-		var deployment model.DeviceDeployment
-		err := service.DB.Where("device_id = ?", f.Id).First(&deployment).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			c.Status(http.StatusForbidden)
-			return
-		}
-		if err != nil {
-			c.Status(http.StatusServiceUnavailable)
-			return
-		}
-		uuid, valid := normalizedBase64(f.Uuid, 8, 128)
-		if deployment.Status != "approved" || !valid || uuid != deployment.Uuid ||
-			deployment.OwnerUserId == 0 {
-			c.Status(http.StatusForbidden)
-			return
-		}
-		f.Uuid = uuid
-		approvedOwner = deployment.OwnerUserId
+	f.Id = strings.TrimSpace(f.Id)
+	if !nonEmptyDeviceID(f.Id) || len(f.Uuid) > 256 {
+		c.Status(http.StatusBadRequest)
+		return
 	}
-	fpe := f.ToPeer()
-	pe := service.AllService.PeerService.FindById(f.Id)
-	if approvedOwner != 0 && pe.RowId != 0 && pe.Uuid != "" {
-		storedUUID, valid := normalizedBase64(pe.Uuid, 8, 128)
-		if !valid || storedUUID != f.Uuid {
-			c.Status(http.StatusForbidden)
-			return
+	var registered *model.Peer
+	err = service.DB.Transaction(func(tx *gorm.DB) error {
+		var peer model.Peer
+		err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?", f.Id).First(&peer).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) { return err }
+
+		var approvedOwner uint
+		if global.Config.App.RequireDeviceDeployment {
+			var deployment model.DeviceDeployment
+			err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("device_id = ?", f.Id).First(&deployment).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) { return errInventoryIdentity }
+			if err != nil { return err }
+			uuid, valid := normalizedBase64(f.Uuid, 8, 128)
+			if deployment.Status != "approved" || !valid || uuid != deployment.Uuid || deployment.OwnerUserId == 0 {
+				return errInventoryIdentity
+			}
+			f.Uuid = uuid
+			approvedOwner = deployment.OwnerUserId
 		}
-	}
-	if pe.RowId == 0 {
-		pe = f.ToPeer()
-		if approvedOwner != 0 {
-			pe.UserId = approvedOwner
-		} else {
-			pe.UserId = service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(pe.Uuid, pe.Id)
+		if peer.Uuid != "" && f.Uuid != "" && peer.Uuid != f.Uuid {
+			stored, storedOK := normalizedBase64(peer.Uuid, 8, 128)
+			supplied, suppliedOK := normalizedBase64(f.Uuid, 8, 128)
+			if !storedOK || !suppliedOK || stored != supplied { return errInventoryIdentity }
+			if approvedOwner == 0 { f.Uuid = peer.Uuid }
 		}
-		err = service.AllService.PeerService.Create(pe)
-		if err != nil {
-			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
-			return
-		}
-		service.PublishPushEvent(service.PushEvent{
-			Code:"device.registered", Reference:fmt.Sprintf("registration:%d",pe.RowId),
-			PeerRowID:pe.RowId, DeviceID:pe.Id, SourceIP:c.ClientIP(), UserID:pe.UserId,
-		})
-	} else {
-		ownerID := pe.UserId
-		if ownerID == 0 {
-			ownerID = service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(pe.Uuid, pe.Id)
-		}
+		ownerID := peer.UserId
 		if approvedOwner != 0 {
 			ownerID = approvedOwner
+		} else if ownerID == 0 && f.Uuid != "" {
+			// An expired or revoked login does not establish ownership.
+			var session model.UserToken
+			err := tx.Model(&model.UserToken{}).
+				Joins("JOIN users ON users.id = user_tokens.user_id").
+				Where("user_tokens.device_id = ? AND user_tokens.device_uuid = ? AND user_tokens.expired_at > ? AND users.status = ?",
+					f.Id, f.Uuid, time.Now().Unix(), model.COMMON_STATUS_ENABLE).
+				Select("user_tokens.user_id").Order("user_tokens.id DESC").Take(&session).Error
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) { return err }
+			ownerID = session.UserId
+		}
+		inventory := f.ToPeer()
+		if peer.RowId == 0 {
+			if inventory.Uuid == "" { return errInventoryIdentity }
+			inventory.UserId = ownerID
+			if err := tx.Create(inventory).Error; err != nil { return err }
+			registered = inventory
+			return nil
 		}
 		updates := make(map[string]interface{})
 		for _, field := range []struct{ column, previous, next string }{
-			{"cpu", pe.Cpu, fpe.Cpu},
-			{"hostname", pe.Hostname, fpe.Hostname},
-			{"memory", pe.Memory, fpe.Memory},
-			{"os", pe.Os, fpe.Os},
-			{"username", pe.Username, fpe.Username},
-			{"uuid", pe.Uuid, fpe.Uuid},
-			{"version", pe.Version, fpe.Version},
+			{"cpu", peer.Cpu, inventory.Cpu},
+			{"hostname", peer.Hostname, inventory.Hostname},
+			{"memory", peer.Memory, inventory.Memory},
+			{"os", peer.Os, inventory.Os},
+			{"username", peer.Username, inventory.Username},
+			{"uuid", peer.Uuid, inventory.Uuid},
+			{"version", peer.Version, inventory.Version},
 		} {
-			// Some official clients omit optional inventory fields. Preserve
-			// saved values until a non-empty replacement is supplied.
-			if field.next != "" && field.previous != field.next {
-				updates[field.column] = field.next
-			}
+			if field.next != "" && field.previous != field.next { updates[field.column] = field.next }
 		}
-		if pe.UserId != ownerID {
-			updates["user_id"] = ownerID
-		}
-		if len(updates) != 0 {
-			err = service.DB.Model(&model.Peer{}).Where("row_id = ?", pe.RowId).
-				Updates(updates).Error
-			if err != nil {
-				response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
-				return
-			}
-		}
+		if peer.UserId != ownerID { updates["user_id"] = ownerID }
+		if len(updates) == 0 { return nil }
+		return tx.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).Updates(updates).Error
+	})
+	if errors.Is(err, errInventoryIdentity) { c.Status(http.StatusForbidden); return }
+	if err != nil {
+		if service.Logger != nil { service.Logger.WithError(err).Warn("device inventory update failed") }
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	if registered != nil {
+		service.PublishPushEvent(service.PushEvent{
+			Code:"device.registered", Reference:fmt.Sprintf("registration:%d",registered.RowId),
+			PeerRowID:registered.RowId, DeviceID:registered.Id, SourceIP:c.ClientIP(), UserID:registered.UserId,
+		})
 	}
 	//SYSINFO_UPDATED 上传成功
 	//ID_NOT_FOUND 下次心跳会上传

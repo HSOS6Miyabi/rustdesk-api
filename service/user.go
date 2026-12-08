@@ -463,15 +463,18 @@ func (us *UserService) RouteNames(u *model.User) []string {
 
 // InfoByOauthId 根据oauth的name和openId取用户信息
 func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
-	ut := AllService.OauthService.UserThirdInfo(op, openId)
-	if ut.Id == 0 {
-		return nil
-	}
-	u := us.InfoById(ut.UserId)
-	if u.Id == 0 {
-		return nil
-	}
-	return u
+	user, _ := us.InfoByOauthIdWithError(op, openId)
+	return user
+}
+
+func (us *UserService) InfoByOauthIdWithError(op string, openId string) (*model.User, error) {
+	var bindings []model.UserThird
+	if err := DB.Where("op = ? AND open_id = ?", op, openId).Limit(2).Find(&bindings).Error; err != nil { return nil, err }
+	if len(bindings) == 0 { return nil, nil }
+	if len(bindings) != 1 { return nil, errors.New("ambiguous OAuth identity") }
+	var user model.User
+	if err := DB.First(&user, bindings[0].UserId).Error; err != nil { return nil, err }
+	return &user, nil
 }
 
 // RegisterByOauth 注册

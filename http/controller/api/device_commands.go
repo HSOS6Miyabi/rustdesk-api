@@ -15,6 +15,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type DeviceCommands struct{}
@@ -63,7 +64,7 @@ func (d *DeviceCommands) Assign(c *gin.Context) {
 	admin := service.AllService.UserService.IsAdmin(user)
 	err := service.DB.Transaction(func(tx *gorm.DB) error {
 		var peer model.Peer
-		if err := tx.Where("id = ?", f.Id).First(&peer).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?", f.Id).First(&peer).Error; err != nil {
 			return errors.New("registered device was not found")
 		}
 		if peer.Uuid != f.Uuid {
@@ -272,7 +273,7 @@ func (d *DeviceCommands) Deploy(c *gin.Context) {
 	var registeredRowID, registeredUserID uint
 	err := service.DB.Transaction(func(tx *gorm.DB) error {
 		var peer model.Peer
-		err := tx.Where("id = ?", f.Id).First(&peer).Error
+		err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?", f.Id).First(&peer).Error
 		if err == nil {
 			if peer.Uuid != "" {
 				normalized, valid := normalizedBase64(peer.Uuid, 8, 128)
@@ -295,7 +296,7 @@ func (d *DeviceCommands) Deploy(c *gin.Context) {
 			ownerID = peer.UserId
 		}
 		var existing model.DeviceDeployment
-		err = tx.Where("device_id = ?", f.Id).First(&existing).Error
+		err = tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("device_id = ?", f.Id).First(&existing).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			if err := tx.Create(&model.DeviceDeployment{
 				DeviceId: f.Id, Uuid: f.Uuid, PublicKey: f.Pk,

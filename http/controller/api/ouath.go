@@ -291,7 +291,8 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 			})
 			return
 		}
-		user = service.AllService.UserService.InfoByOauthId(op, openid)
+		user, err = service.AllService.UserService.InfoByOauthIdWithError(op, openid)
+		if err != nil { renderOAuthResult(c, false, gin.H{"message": "OauthFailed"}); return }
 		if user == nil {
 			oauthConfig := oauthService.InfoByOp(op)
 			if oauthConfig.Id == 0 || oauthConfig.AutoRegister == nil || !*oauthConfig.AutoRegister {
