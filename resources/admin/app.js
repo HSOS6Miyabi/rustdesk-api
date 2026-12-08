@@ -3047,6 +3047,9 @@
     }
     if(m.kind==="members"||m.kind==="anchors"){
       const anchor=m.kind==="anchors";
+      if(m.loading||m.error)return modal(anchor?"公共成员":"群组成员",m.group.name,
+        m.loading?'<div class="loading-table"><span class="spinner"></span>正在读取成员…</div>':'<div class="empty"><h3>读取成员失败</h3><p>'+esc(m.error)+'</p></div>',
+        '<button type="button" class="btn" data-action="close-modal">关闭</button>');
       const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username,false,"",{hide:true})+' · ID '+esc(u.id)+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+'></div>').join("");
       if(m.readOnly){
         const list=m.users.map(u=>'<div class="status-row"><span>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'<small class="cell-sub">@'+esc(u.username)+' · ID '+esc(u.id)+'</small></span></div>').join("");
@@ -3133,19 +3136,28 @@
   async function groupMembers(id,anchor){
     const group=state.rows.find(r=>String(r.id)===String(id));
     if(!group)return;
-    const personal=state.page==="mygroups";
+    const personal=state.page==="mygroups",epoch=accountEpoch;
+    const readOnly=!personal&&!canPageAction("groups","edit");
+    const m={kind:anchor?"anchors":"members",group,personal,readOnly,loading:true,error:"",selected:new Set(),users:[]};
+    const current=()=>state.modal===m&&epoch===accountEpoch;
+    state.modal=m;render();
     try{
       const rootPath=personal?"/my/group":"/group";
       const selected=await request(rootPath+"/"+(anchor?"anchors":"members")+"?group_id="+encodeURIComponent(id));
-      const readOnly=!personal&&!canPageAction("groups","edit");
-      const rows=readOnly?(selected.users||[]):anchor?((await request(rootPath+"/members?group_id="+encodeURIComponent(id))).users||[]):(personal||!canPageAction("users","view"))?(selected.users||[]):((await request("/user/list?page=1&page_size=500")).list||[]);
+      if(!current())return;
+      const candidates=readOnly?selected.users:anchor?
+        (await request(rootPath+"/members?group_id="+encodeURIComponent(id))).users:
+        (personal||!canPageAction("users","view"))?selected.users:
+        (await request("/user/list?page=1&page_size=500")).list;
+      if(!current())return;
+      const rows=[...(candidates||[])];
       const displayed=new Set(rows.map(x=>Number(x.id)));
       for(const member of anchor?[]:(selected.users||[])){
         if(!displayed.has(Number(member.id))){rows.push(member);displayed.add(Number(member.id));}
       }
-      state.modal={kind:anchor?"anchors":"members",group,personal,readOnly,selected:new Set((selected.user_ids||[]).map(Number)),users:rows};
-      render();
-    }catch(e){toast(e.message,true);}
+      m.selected=new Set((selected.user_ids||[]).map(Number));m.users=rows;
+    }catch(e){if(!current())return;m.error=e.message;}
+    if(current()){m.loading=false;render();}
   }
   function parseIds(value){
     if(!value.trim())return [];
@@ -3154,20 +3166,25 @@
     return list.map(Number);
   }
   async function submitMembers(action){
-    const m=state.modal,form=document.getElementById("member-form");if(!m||!form)return;
+    const m=state.modal,form=document.getElementById("member-form");if(!m||!form||m.loading||m.saving||m.error)return;
     let ids;try{
       ids=[...new Set([...Array.from(form.querySelectorAll('input[name="selected"]:checked')).map(x=>Number(x.value)),...(m.kind==="anchors"?[]:parseIds(form.elements.manual_ids.value))])];
     }catch(e){toast(e.message,true);return;}
     if(m.readOnly)return;
     if(action==="remove"&&!window.confirm("确定从群组移除这 "+ids.length+" 名选中成员吗？"))return;
     if(action==="replace"&&!window.confirm("确定将"+(m.kind==="anchors"?"公共成员":"群组成员")+"设为选中的 "+ids.length+" 人吗？"))return;
+    const epoch=accountEpoch;
+    const buttons=[...(root.querySelector(".drawer-footer")?.querySelectorAll("button")||[])];
+    m.saving=true;for(const button of buttons)button.disabled=true;
     try{
       const base=m.personal?"/my/group":"/group";
       const url=m.kind==="anchors"?base+"/anchors":base+"/members/batch";
       const payload=m.kind==="anchors"?{group_id:m.group.id,user_ids:ids}:{group_id:m.group.id,user_ids:ids,action};
       await request(url,"POST",payload);
+      if(epoch!==accountEpoch||state.modal!==m)return;
       state.modal=null;toast("群组成员已更新");await load();
-    }catch(e){toast(e.message,true);}
+    }catch(e){if(epoch===accountEpoch&&state.modal===m)toast(e.message,true);}
+    finally{m.saving=false;for(const button of buttons)button.disabled=false;}
   }
   async function transferAddressBookCSV(){
     const operation=state.modal?.operation;

@@ -96,7 +96,7 @@ func (ct *Tag) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.TagService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.TagService.ListWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
 		})
@@ -107,6 +107,7 @@ func (ct *Tag) List(c *gin.Context) {
 			tx.Where("collection_id = ?", query.CollectionId)
 		}
 	},query.SortBy,query.SortDir)
+	if err != nil { response.Error(c, "数据库查询失败"); return }
 	response.Success(c, res)
 }
 

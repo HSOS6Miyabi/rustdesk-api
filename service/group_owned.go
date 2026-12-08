@@ -34,7 +34,12 @@ func (gs *GroupService) OwnedGroup(ownerId, groupId uint) (*model.Group, error) 
 }
 
 func (gs *GroupService) OwnedGroups(ownerId, page, pageSize uint, sort ...string) *model.GroupList {
-	return gs.List(page, pageSize, func(tx *gorm.DB) {
+	result, _ := gs.OwnedGroupsWithError(ownerId, page, pageSize, sort...)
+	return result
+}
+
+func (gs *GroupService) OwnedGroupsWithError(ownerId, page, pageSize uint, sort ...string) (*model.GroupList, error) {
+	return gs.ListWithError(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("owner_user_id = ?", ownerId).Order("id DESC")
 	},sort...)
 }

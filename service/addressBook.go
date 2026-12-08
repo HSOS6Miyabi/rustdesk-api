@@ -138,18 +138,21 @@ func (s *AddressBookService) UpdateAddressBook(abs []*model.AddressBook, userId 
 	})
 }
 
-func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB),sort ...string) (res *model.AddressBookList) {
-	res = &model.AddressBookList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB),sort ...string) *model.AddressBookList {
+	res, _ := s.ListWithError(page, pageSize, where, sort...)
+	return res
+}
+
+func (s *AddressBookService) ListWithError(page, pageSize uint, where func(tx *gorm.DB),sort ...string) (*model.AddressBookList, error) {
+	page, pageSize = NormalizePagination(page, pageSize)
+	res := &model.AddressBookList{}
+	res.Page, res.PageSize = int64(page), int64(pageSize)
+	res.AddressBooks = make([]*model.AddressBook, 0)
 	tx := DB.Model(&model.AddressBook{})
-	if where != nil {
-		where(tx)
-	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,pageSize),SortScope(sort...))
-	tx.Find(&res.AddressBooks)
-	return
+	if where != nil { where(tx) }
+	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
+	if err := tx.Order("row_id ASC").Scopes(Paginate(page, pageSize), SortScope(sort...)).Find(&res.AddressBooks).Error; err != nil { return res, err }
+	return res, nil
 }
 
 func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
@@ -184,6 +187,14 @@ func (s *AddressBookService) UpdateByMap(u *model.AddressBook, data map[string]i
 // UpdateAll 更新
 func (s *AddressBookService) UpdateAll(u *model.AddressBook) error {
 	return DB.Model(u).Select("*").Omit("created_at").Updates(u).Error
+}
+
+// UpdateFields applies a partial edit to the original owner's active entry.
+func (s *AddressBookService) UpdateFields(u *model.AddressBook, originalOwner uint, fields []string) error {
+	if u == nil || u.RowId == 0 { return gorm.ErrRecordNotFound }
+	if len(fields) == 0 { return nil }
+	return DB.Model(&model.AddressBook{}).Where("row_id = ? AND user_id = ?", u.RowId, originalOwner).
+		Select(fields).Updates(u).Error
 }
 
 // ShareByWebClient 分享
@@ -221,18 +232,21 @@ func (s *AddressBookService) ListByUserIdAndCollectionId(userId, cid, page, page
 	})
 	return
 }
-func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *gorm.DB),sort ...string) (res *model.AddressBookCollectionList) {
-	res = &model.AddressBookCollectionList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *gorm.DB),sort ...string) *model.AddressBookCollectionList {
+	res, _ := s.ListCollectionWithError(page, pageSize, where, sort...)
+	return res
+}
+
+func (s *AddressBookService) ListCollectionWithError(page, pageSize uint, where func(tx *gorm.DB),sort ...string) (*model.AddressBookCollectionList, error) {
+	page, pageSize = NormalizePagination(page, pageSize)
+	res := &model.AddressBookCollectionList{}
+	res.Page, res.PageSize = int64(page), int64(pageSize)
+	res.AddressBookCollection = make([]*model.AddressBookCollection, 0)
 	tx := DB.Model(&model.AddressBookCollection{})
-	if where != nil {
-		where(tx)
-	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,pageSize),SortScope(sort...))
-	tx.Find(&res.AddressBookCollection)
-	return
+	if where != nil { where(tx) }
+	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
+	if err := tx.Order("id ASC").Scopes(Paginate(page, pageSize), SortScope(sort...)).Find(&res.AddressBookCollection).Error; err != nil { return res, err }
+	return res, nil
 }
 func (s *AddressBookService) ListCollectionByIds(ids []uint) (res []*model.AddressBookCollection) {
 	DB.Where("id in ?", ids).Find(&res)
@@ -450,18 +464,21 @@ func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) erro
 	return DB.Create(t).Error
 }
 
-func (s *AddressBookService) ListRules(page uint, size uint, f func(tx *gorm.DB),sort ...string) *model.AddressBookCollectionRuleList {
-	res := &model.AddressBookCollectionRuleList{}
-	res.Page = int64(page)
-	res.PageSize = int64(size)
-	tx := DB.Model(&model.AddressBookCollectionRule{})
-	if f != nil {
-		f(tx)
-	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,size),SortScope(sort...))
-	tx.Find(&res.AddressBookCollectionRule)
+func (s *AddressBookService) ListRules(page, pageSize uint, where func(tx *gorm.DB),sort ...string) *model.AddressBookCollectionRuleList {
+	res, _ := s.ListRulesWithError(page, pageSize, where, sort...)
 	return res
+}
+
+func (s *AddressBookService) ListRulesWithError(page, pageSize uint, where func(tx *gorm.DB),sort ...string) (*model.AddressBookCollectionRuleList, error) {
+	page, pageSize = NormalizePagination(page, pageSize)
+	res := &model.AddressBookCollectionRuleList{}
+	res.Page, res.PageSize = int64(page), int64(pageSize)
+	res.AddressBookCollectionRule = make([]*model.AddressBookCollectionRule, 0)
+	tx := DB.Model(&model.AddressBookCollectionRule{})
+	if where != nil { where(tx) }
+	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
+	if err := tx.Order("id ASC").Scopes(Paginate(page, pageSize), SortScope(sort...)).Find(&res.AddressBookCollectionRule).Error; err != nil { return res, err }
+	return res, nil
 }
 
 func (s *AddressBookService) UpdateRule(t *model.AddressBookCollectionRule) error {

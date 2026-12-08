@@ -34,7 +34,7 @@ func (ct *AddressBook) List(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	query.UserId = int(u.Id)
-	res := service.AllService.AddressBookService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AddressBookService.ListWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
 		//预加载地址簿名称
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
@@ -53,11 +53,7 @@ func (ct *AddressBook) List(c *gin.Context) {
 			tx.Where("collection_id = ?", query.CollectionId)
 		}
 	},query.SortBy,query.SortDir)
-
-	abCIds := make([]uint, 0)
-	for _, ab := range res.AddressBooks {
-		abCIds = append(abCIds, ab.CollectionId)
-	}
+	if err != nil { response.Error(c, "数据库查询失败"); return }
 	response.Success(c, res)
 }
 
@@ -147,28 +143,12 @@ func (ct *AddressBook) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	updated := *ex
-	if _, ok := provided["id"]; ok { updated.Id = f.Id }
-	if _, ok := provided["username"]; ok { updated.Username = f.Username }
-	if _, ok := provided["password"]; ok { updated.Password = f.Password }
-	if _, ok := provided["hostname"]; ok { updated.Hostname = f.Hostname }
-	if _, ok := provided["alias"]; ok { updated.Alias = f.Alias }
-	if _, ok := provided["platform"]; ok { updated.Platform = f.Platform }
-	if _, ok := provided["tags"]; ok { updated.Tags = f.ToAddressBook().Tags }
-	if _, ok := provided["hash"]; ok { updated.Hash = f.Hash }
-	if _, ok := provided["forceAlwaysRelay"]; ok { updated.ForceAlwaysRelay = f.ForceAlwaysRelay }
-	if _, ok := provided["rdpPort"]; ok { updated.RdpPort = f.RdpPort }
-	if _, ok := provided["rdpUsername"]; ok { updated.RdpUsername = f.RdpUsername }
-	if _, ok := provided["online"]; ok { updated.Online = f.Online }
-	if _, ok := provided["loginName"]; ok { updated.LoginName = f.LoginName }
-	if _, ok := provided["sameServer"]; ok { updated.SameServer = f.SameServer }
-	if _, ok := provided["collection_id"]; ok { updated.CollectionId = f.CollectionId }
-	updated.UserId = u.Id
+	updated, fields := f.UpdateFields(provided, ex, false)
 	if updated.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(u.Id, updated.CollectionId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	if err := service.AllService.AddressBookService.UpdateAll(&updated); err != nil {
+	if err := service.AllService.AddressBookService.UpdateFields(updated, ex.UserId, fields); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}

@@ -1869,3 +1869,43 @@ test("delegated account editors show only permitted account and session operatio
   assert.doesNotMatch(app.root.innerHTML,/data-action="session-revoke" data-id="31"/);
   assert.match(app.root.innerHTML,/data-action="session-revoke" data-id="32"/);
 });
+
+test("delayed group membership queries cannot reopen a dismissed drawer",async()=>{
+  const app=createConsole();
+  app.fixtures["/my/group/list"]={list:[{id:7,name:"Support",type:2}],total:1};
+  await app.settle();await app.open("mygroups");
+  let release;
+  app.behavior.beforeRequest=endpoint=>endpoint==="/my/group/members"?new Promise(resolve=>{release=resolve;}):undefined;
+  const pending=app.action("members",7);
+  await app.settle();
+  assert.equal(app.hooks.state.modal.loading,true);
+  await app.action("close-modal");
+  await app.open("mydevices");
+  release(responseData({user_ids:[12],users:[{id:12,username:"member"}]}));
+  await pending;
+  assert.equal(app.hooks.state.modal,null);
+  assert.equal(app.hooks.state.page,"mydevices");
+});
+
+test("group membership saves are serialized and do not close a newer drawer",async()=>{
+  const app=createConsole();
+  app.fixtures["/my/group/list"]={list:[{id:7,name:"Support",type:2}],total:1};
+  app.fixtures["/my/group/members"]={user_ids:[12],users:[{id:12,username:"member"}]};
+  await app.settle();await app.open("mygroups");await app.action("members",7);
+  const prior=app.hooks.state.modal;
+  const original=app.document.getElementById;
+  app.document.getElementById=id=>id==="member-form"?{
+    querySelectorAll:()=>[{value:"12"}],elements:{manual_ids:{value:""}}
+  }:original(id);
+  let release;
+  app.behavior.beforeRequest=endpoint=>endpoint==="/my/group/members/batch"?new Promise(resolve=>{release=resolve;}):undefined;
+  const first=app.action("member-replace");
+  await app.settle();await app.action("member-replace");
+  assert.equal(app.calls.filter(x=>x.endpoint==="/my/group/members/batch").length,1);
+  await app.open("mygroups");await app.action("create");
+  const next=app.hooks.state.modal;
+  assert.notEqual(next,prior);
+  release(responseData({}));
+  await first;
+  assert.equal(app.hooks.state.modal,next);
+});
