@@ -117,19 +117,20 @@ func (ct *User) List(c *gin.Context) {
 				tx=tx.Where("username LIKE ?","%"+query.Username+"%")
 			}
 			if err:=tx.Count(&records.Total).Error;err!=nil{response.Error(c,err.Error());return}
-			if err:=tx.Scopes(service.Paginate(query.Page,query.PageSize), service.SortScope(query.SortBy,query.SortDir)).
+			if err:=tx.Order("id ASC").Scopes(service.Paginate(query.Page,query.PageSize), service.SortScope(query.SortBy,query.SortDir)).
 				Find(&records.Users).Error;err!=nil{response.Error(c,err.Error());return}
 			if err:=service.EnrichUserDeviceCounts(records.Users);err!=nil{response.Error(c,err.Error());return}
 			response.Success(c,records)
 			return
 		}
 	}
-	res := service.AllService.UserService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.UserService.ListWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
 		service.DirectoryUserKeyword(tx,query.Keyword)
 		if query.Username != "" {
 			tx.Where("username like ?", "%"+query.Username+"%")
 		}
 	},query.SortBy,query.SortDir)
+	if err != nil { response.Error(c, "数据库查询失败"); return }
 	if err:=service.EnrichUserDeviceCounts(res.Users);err!=nil{response.Error(c,err.Error());return}
 	response.Success(c, res)
 }
@@ -356,11 +357,30 @@ func (ct *User) MyOauth(c *gin.Context) {
 
 // groupUsers
 func (ct *User) GroupUsers(c *gin.Context) {
-	aG := service.AllService.GroupService.List(1, 999, nil)
-	aU := service.AllService.UserService.List(1, 9999, nil)
+	var query admin.PageQuery
+	if err := c.ShouldBindQuery(&query); err != nil { response.Fail(c,101,response.TranslateMsg(c,"ParamsError")); return }
+	if query.PageSize == 0 { query.PageSize = service.MaxPageSize }
+	user := service.AllService.UserService.CurUser(c)
+	if user == nil || user.Id == 0 { response.Fail(c,403,response.TranslateMsg(c,"NeedLogin")); return }
+	var where func(*gorm.DB)
+	var groupWhere func(*gorm.DB)
+	if !service.AllService.UserService.IsAdmin(user) {
+		visible, err := service.AllService.GroupService.VisibleDirectoryUsers(user)
+		if err != nil { response.Error(c,"数据库查询失败"); return }
+		where = func(tx *gorm.DB) { tx.Where("users.id IN (?)",visible).Select("id","username","nickname","avatar","group_id","status") }
+		groupWhere = func(tx *gorm.DB) { tx.Where("id IN (?)", service.DB.Model(&model.User{}).Select("group_id").Where("id IN (?)",visible)) }
+	}
+	aG, err := service.AllService.GroupService.ListWithError(query.Page, query.PageSize, groupWhere)
+	if err != nil { response.Error(c,"数据库查询失败"); return }
+	aU, err := service.AllService.UserService.ListWithError(query.Page, query.PageSize, where)
+	if err != nil { response.Error(c,"数据库查询失败"); return }
 	response.Success(c, gin.H{
 		"groups": aG.Groups,
 		"users":  aU.Users,
+		"group_total": aG.Total,
+		"user_total": aU.Total,
+		"page": aU.Page,
+		"page_size": aU.PageSize,
 	})
 }
 

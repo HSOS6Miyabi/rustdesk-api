@@ -78,18 +78,21 @@ func (ps *PeerService) ListByUserIds(userIds []uint, page, pageSize uint) (res *
 	return
 }
 
-func (ps *PeerService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (res *model.PeerList) {
-	res = &model.PeerList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+func (ps *PeerService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) *model.PeerList {
+	res, _ := ps.ListWithError(page, pageSize, where, sort...)
+	return res
+}
+
+func (ps *PeerService) ListWithError(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (*model.PeerList, error) {
+	page, pageSize = NormalizePagination(page, pageSize)
+	res := &model.PeerList{}
+	res.Page, res.PageSize = int64(page), int64(pageSize)
+	res.Peers = make([]*model.Peer,0)
 	tx := DB.Model(&model.Peer{})
-	if where != nil {
-		where(tx)
-	}
-	tx.Count(&res.Total)
-	tx.Order("row_id ASC").Scopes(Paginate(page,pageSize),SortScope(sort...))
-	tx.Find(&res.Peers)
-	return
+	if where != nil { where(tx) }
+	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
+	if err := tx.Order("row_id ASC").Scopes(Paginate(page,pageSize),SortScope(sort...)).Find(&res.Peers).Error; err != nil { return res, err }
+	return res, nil
 }
 
 // ListFilterByUserId 根据用户id过滤Peer列表

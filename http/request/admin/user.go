@@ -45,7 +45,7 @@ func (uf *UserForm) ToUser() *model.User {
 
 type PageQuery struct {
 	Page     uint `form:"page"`
-	PageSize uint `form:"page_size"`
+	PageSize uint `form:"page_size" binding:"omitempty,max=1000"`
 	SortBy string `form:"sort_by"`
 	SortDir string `form:"sort_dir"`
 }

@@ -54,10 +54,17 @@ func New(c *config.Config, g *gorm.DB, l *log.Logger, j *jwt.Jwt, lo lock.Locker
 
 const MaxPageSize uint = 1000
 
-func Paginate(page, pageSize uint) func(db *gorm.DB) *gorm.DB {
+func NormalizePagination(page, pageSize uint) (uint, uint) {
 	if page == 0 { page = 1 }
 	if pageSize == 0 { pageSize = 10 }
 	if pageSize > MaxPageSize { pageSize = MaxPageSize }
+	maxInt := ^uint(0) >> 1
+	if page > maxInt { page = maxInt }
+	return page, pageSize
+}
+
+func Paginate(page, pageSize uint) func(db *gorm.DB) *gorm.DB {
+	page, pageSize = NormalizePagination(page, pageSize)
 	return func(db *gorm.DB) *gorm.DB {
 		maxInt := ^uint(0) >> 1
 		if page-1 > maxInt/pageSize {

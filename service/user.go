@@ -167,18 +167,21 @@ func (us *UserService) CurUser(c *gin.Context) *model.User {
 	return u
 }
 
-func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (res *model.UserList) {
-	res = &model.UserList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) *model.UserList {
+	res, _ := us.ListWithError(page, pageSize, where, sort...)
+	return res
+}
+
+func (us *UserService) ListWithError(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (*model.UserList, error) {
+	page, pageSize = NormalizePagination(page, pageSize)
+	res := &model.UserList{}
+	res.Page, res.PageSize = int64(page), int64(pageSize)
+	res.Users = make([]*model.User,0)
 	tx := DB.Model(&model.User{})
-	if where != nil {
-		where(tx)
-	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,pageSize),SortScope(sort...))
-	tx.Find(&res.Users)
-	return
+	if where != nil { where(tx) }
+	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
+	if err := tx.Order("id ASC").Scopes(Paginate(page,pageSize),SortScope(sort...)).Find(&res.Users).Error; err != nil { return res, err }
+	return res, nil
 }
 
 func (us *UserService) ListByIds(ids []uint) (res []*model.User) {
