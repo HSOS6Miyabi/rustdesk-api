@@ -103,6 +103,8 @@ func (oci *OauthCacheItem) UpdateFromOauthUser(oauthUser *model.OauthUser) {
     oci.Username = oauthUser.Username
     oci.Name = oauthUser.Name
     oci.Email = oauthUser.Email
+	oci.VerifiedEmail = oauthUser.VerifiedEmail
+	oci.Picture = oauthUser.Picture
 }
 
 func validOAuthCacheKey(key string) bool {

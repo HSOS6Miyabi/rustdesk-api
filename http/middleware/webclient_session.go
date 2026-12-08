@@ -1,11 +1,13 @@
 package middleware
 
 import (
+    "net"
     "net/http"
     "net/url"
     "strings"
 
     "github.com/gin-gonic/gin"
+    "github.com/lejianwen/rustdesk-api/v2/global"
     "github.com/lejianwen/rustdesk-api/v2/service"
 )
 
@@ -15,6 +17,17 @@ func webClientRequestHTTPS(c *gin.Context) bool {
     if c.Request.TLS != nil {
         return true
     }
+    host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+    if err != nil { return false }
+    remote := net.ParseIP(host)
+    if remote == nil { return false }
+    trusted := false
+    for _, entry := range strings.Split(global.Config.Gin.TrustProxy, ",") {
+        entry = strings.TrimSpace(entry)
+        if ip := net.ParseIP(entry); ip != nil && ip.Equal(remote) { trusted = true; break }
+        if _, subnet, err := net.ParseCIDR(entry); err == nil && subnet.Contains(remote) { trusted = true; break }
+    }
+    if !trusted { return false }
     protocol := strings.TrimSpace(strings.Split(c.GetHeader("X-Forwarded-Proto"), ",")[0])
     return strings.EqualFold(protocol, "https")
 }
