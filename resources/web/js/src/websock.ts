@@ -196,13 +196,13 @@ export default class Websock {
 
   _recv_message(e: any) {
     if (e.data instanceof window.ArrayBuffer) {
-      let bytes = new Uint8Array(e.data);
-      const k = this._secretKey;
-      if (k) {
-        k[2] += 1;
-        bytes = globals.decrypt(bytes, k[2], k[0]);
-      }
       try{
+        let bytes = new Uint8Array(e.data);
+        const k = this._secretKey;
+        if (k) {
+          k[2] += 1;
+          bytes = globals.decrypt(bytes, k[2], k[0]);
+        }
         const decoded=this._isRendezvous?this.parseRendezvous(bytes):this.parseMessage(bytes);
         const waiter=this._waiting.shift();
         if(waiter){

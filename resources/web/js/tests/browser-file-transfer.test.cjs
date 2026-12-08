@@ -129,3 +129,73 @@ test("remote upload errors close outstanding confirmation tasks without uploadin
   assert.ok(events.some(([name,value])=>name==="job_error"&&value.err==="Permission denied"));
   assert.equal(sent.filter(x=>x.file_response?.block).length,0);
 });
+
+
+test("upload failure cancels pending work and does not affect a reused transfer ID",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const {transfer,sent,events}=harness(BrowserFileTransfer);
+  transfer.pendingBytes=()=>1024*1024;
+  transfer.register([new File([new Uint8Array(65536)],"first.bin")]);
+  transfer.startUpload({id:9,handle_index:1,to:"first.bin"});
+  transfer.confirm({id:9,file_num:0,offset_blk:0});
+  await settle();
+  await transfer.handleMessage({file_response:{error:{id:9,file_num:0,error:"Stopped"}}});
+  transfer.pendingBytes=()=>0;
+  transfer.startDownload({id:9,path:"second.bin"});
+  await settle();
+  assert.equal(sent.filter(x=>x.file_response?.block).length,0);
+  assert.equal(sent.filter(x=>x.file_response?.done).length,0);
+  assert.equal(transfer.jobs.get(9).direction,"download");
+  assert.equal(events.filter(([name])=>name==="job_error").length,1);
+  transfer.close();
+});
+
+test("failed transfer initiation leaves no job and retains an upload selection",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const {transfer}=harness(BrowserFileTransfer);
+  transfer.register([new File(["hello"],"file.txt")]);
+  transfer.send=()=>{throw Error("connection lost")};
+  assert.throws(()=>transfer.startUpload({id:1,handle_index:1,to:"file.txt"}),/connection lost/);
+  assert.equal(transfer.jobs.size,0);
+  assert.equal(transfer.handles.size,1);
+  assert.throws(()=>transfer.startDownload({id:1,path:"file.txt"}),/connection lost/);
+  assert.equal(transfer.jobs.size,0);
+});
+
+test("file resume offsets and single-entry directory archives preserve the correct bytes and names",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const {transfer,sent,events,saved}=harness(BrowserFileTransfer);
+  const size=65537;
+  transfer.register([new File([new Uint8Array(size)],"resume.bin")]);
+  transfer.startUpload({id:1,handle_index:1,to:"resume.bin"});
+  transfer.confirm({id:1,file_num:0,offset_blk:1});
+  await settle();
+  const blocks=sent.filter(x=>x.file_response?.block).map(x=>x.file_response.block);
+  assert.equal(blocks.length,1);
+  assert.equal(blocks[0].blk_id,1);
+  assert.equal(blocks[0].data.length,1);
+  assert.ok(events.some(([name,value])=>name==="job_progress"&&value.finished_size===size));
+  transfer.startDownload({id:2,path:"/remote/Documents"});
+  await transfer.handleMessage({file_response:{dir:{id:2,entries:[{name:"one.txt",entry_type:4,size:1}]}}});
+  await transfer.handleMessage({file_response:{block:{id:2,file_num:0,data:Uint8Array.of(7)}}});
+  await transfer.handleMessage({file_response:{done:{id:2,file_num:0}}});
+  assert.equal(saved[0].name,"Documents.zip");
+  assert.equal(saved[0].blob.type,"application/zip");
+});
+
+test("downloads reject incomplete metadata, repeated listings and oversized payloads immediately",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const {transfer,saved,events}=harness(BrowserFileTransfer);
+  transfer.startDownload({id:1,path:"data.bin"});
+  await transfer.handleMessage({file_response:{done:{id:1,file_num:0}}});
+  transfer.startDownload({id:2,path:"data.bin"});
+  await transfer.handleMessage({file_response:{dir:{id:2,entries:[{name:"",size:1,entry_type:4}]}}});
+  await transfer.handleMessage({file_response:{block:{id:2,file_num:0,data:Uint8Array.of(1,2)}}});
+  transfer.startDownload({id:3,path:"data.bin"});
+  const directory={file_response:{dir:{id:3,entries:[{name:"",size:1,entry_type:4}]}}};
+  await transfer.handleMessage(directory);
+  await transfer.handleMessage(directory);
+  assert.equal(saved.length,0);
+  assert.equal(transfer.jobs.size,0);
+  assert.equal(events.filter(([name])=>name==="job_error").length,3);
+});
