@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm/clause"
 )
 
@@ -320,11 +321,11 @@ func ProcessPushQueue(limit int) (int, error) {
 		if claim.RowsAffected != 1 { continue }
 		channel, found := channels[row.ChannelId]
         if !found {
-            if err:=DB.Where("id = ?",row.Id).Delete(&model.PushDelivery{}).Error;err!=nil{return sent,err}
+            if err := activeDeliveryClaim(&model.PushDelivery{}, row.Id, row.Attempts, now).Delete(&model.PushDelivery{}).Error; err != nil { return sent, err }
             continue
         }
         if !channel.Enabled {
-			_ = DB.Model(&model.PushDelivery{}).Where("id = ?", row.Id).Updates(map[string]interface{}{"status":"paused","locked_at":0}).Error
+			if err := activeDeliveryClaim(&model.PushDelivery{}, row.Id, row.Attempts, now).Updates(map[string]interface{}{"status":"paused","locked_at":0}).Error; err != nil { return sent, err }
 			continue
 		}
 		err := sendPushDelivery(&channel, &row)
@@ -333,12 +334,9 @@ func ProcessPushQueue(limit int) (int, error) {
 			values["status"] = "sent"
 			values["sent_at"] = time.Now().Unix()
 			values["last_error"] = ""
-			sent++
 		} else {
 			// Provider error messages are recorded without provider response bodies.
-			message := err.Error()
-			if len(message) > 250 { message = message[:250] }
-			values["last_error"] = message
+			values["last_error"] = utils.BoundedUTF8Text(err.Error(), 250)
 			if row.Attempts+1 >= pushMaxAttempts {
 				values["status"] = "failed"
 			} else {
@@ -346,8 +344,9 @@ func ProcessPushQueue(limit int) (int, error) {
 				values["next_attempt_at"] = time.Now().Unix() + int64(10*(1<<row.Attempts))
 			}
 		}
-		if err := DB.Model(&model.PushDelivery{}).Where("id = ? AND status = ?", row.Id, "sending").
-			Updates(values).Error; err != nil { return sent, err }
+		result := activeDeliveryClaim(&model.PushDelivery{}, row.Id, row.Attempts, now).Updates(values)
+		if result.Error != nil { return sent, result.Error }
+		if result.RowsAffected == 1 && err == nil { sent++ }
 	}
 	return sent, nil
 }

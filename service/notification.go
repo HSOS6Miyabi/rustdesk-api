@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -115,10 +116,7 @@ func QueueNotification(event, reference, description string) error {
 	if DB == nil { return nil }
 	config, err := notificationSettingsForEvent(event)
 	if err != nil || config == nil { return err }
-	if len(description) > 2000 { description = description[:2000] }
-	description = strings.Map(func(r rune) rune {
-		if r == '\x00' { return -1 }; return r
-	}, description)
+	description = utils.BoundedUTF8Text(description, 2000)
 	now := time.Now().Unix()
 	key := notificationReference(reference)
 	for _, recipient := range strings.Split(config.Recipients, ",") {
@@ -197,18 +195,16 @@ func ProcessNotificationQueue(limit int) (int, error) {
 			values["status"] = "sent"
 			values["sent_at"] = time.Now().Unix()
 			values["last_error"] = ""
-			sent++
 		} else {
-			message := sendErr.Error()
-			if len(message) > 500 { message = message[:500] }
-			values["last_error"] = message
+			values["last_error"] = utils.BoundedUTF8Text(sendErr.Error(), 500)
 			if row.Attempts+1 >= 3 { values["status"] = "failed" } else {
 				values["status"] = "retry"
 				values["next_attempt_at"] = time.Now().Unix() + int64(60*(row.Attempts+1))
 			}
 		}
-		if err := DB.Model(&model.NotificationDelivery{}).Where("id = ? AND status = ?",row.Id,"sending").
-			Updates(values).Error; err != nil { return sent, err }
+		result := activeDeliveryClaim(&model.NotificationDelivery{}, row.Id, row.Attempts, now).Updates(values)
+		if result.Error != nil { return sent, result.Error }
+		if result.RowsAffected == 1 && sendErr == nil { sent++ }
 	}
 	return sent, nil
 }

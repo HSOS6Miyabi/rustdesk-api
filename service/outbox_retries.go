@@ -5,6 +5,7 @@ import (
     "time"
     "gorm.io/gorm"
     "github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 )
 
 const outboxMaxAttempts = 8
@@ -20,8 +21,7 @@ func recordOutboxFailure(table interface{}, id uint, attempts int, cause error, 
         if exponent > 7 { exponent = 7 }
         wait = int64(5 << exponent)
     }
-    message := cause.Error()
-    if len(message) > 240 { message = message[:240] }
+    message := utils.BoundedUTF8Text(cause.Error(), 240)
     query:=DB.Model(table).Where("id = ?", id)
     if owner!="" {query=query.Where("lease_owner = ?",owner)}
     return query.Updates(map[string]interface{}{

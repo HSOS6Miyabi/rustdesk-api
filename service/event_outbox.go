@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"github.com/lejianwen/rustdesk-api/v2/config"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -57,8 +58,8 @@ func persistPushEvent(event PushEvent) error {
 
 func persistNotificationEvent(event, reference, description string) error {
 	if DB == nil { return errors.New("database is unavailable") }
-	if len(reference) > 512 { reference = reference[:512] }
-	if len(description) > 2000 { description = description[:2000] }
+	reference = utils.BoundedUTF8Text(reference, 512)
+	description = utils.BoundedUTF8Text(description, 2000)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := DB.WithContext(ctx).Create(&model.NotificationEventOutbox{
