@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "app.js"), "utf8")
-  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker};\n  bootstrap().catch");
+  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker}; bootstrap().catch");
 
 function storage(initial = {}) {
   const entries = new Map(Object.entries(initial));
@@ -183,7 +183,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
     setTimeout: behavior.setTimeout||(()=>1), clearTimeout: behavior.clearTimeout||(()=>{}),
     console
   };
-  vm.runInNewContext(source, context, { filename: "resources/admin/app.js" });
+  vm.runInNewContext(source, context, { filename: path.join(__dirname, "app.js") });
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return {
     location:browserLocation, root, hooks:mockWindow.testHooks, calls, events, windowEvents, fixtures, settle, assigned, opened, replaced, pushed, document:mockDocument, session, local, behavior,
@@ -1920,7 +1920,7 @@ test("device group search invalidates pending results and prevents mutations unt
     window,document,URLSearchParams,
     setTimeout(fn){timers.set(++timerID,fn);return timerID;},
     clearTimeout(id){timers.delete(id);}
-  });
+  },{filename:path.join(__dirname,"device-group-manager.js")});
   const manager=window.RustDeskDeviceGroupManager({
     state,request:(url,method,body)=>new Promise((resolve,reject)=>pending.push({url,method,body,resolve,reject})),
     render(){renders++;},modal:(_title,_name,body,footer)=>body+footer,toast(){},esc:String,dateTime:String,

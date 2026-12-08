@@ -18,6 +18,25 @@ npm --prefix resources/admin install --no-save --no-package-lock playwright@1.56
 node --test resources/admin/browser.e2e.cjs
 ```
 
+## 测试覆盖率检查
+
+`Frontend-driven API integration audit` 工作流合并 Go 单元测试和真实 HTTP 集成测试的覆盖率报告，并在 `http-statement-coverage` 构建产物中保存：
+
+- `coverage-gaps/summary.json`：已覆盖和未覆盖的语句数，以及未纳入当前覆盖率文件的 Go 源文件。
+- `coverage-gaps/files.csv`：逐文件覆盖率及未执行的语句数。
+- `coverage-gaps/uncovered-blocks.csv`：未执行的代码块及准确的源文件行列范围。
+- `go-coverage.html`：可按源文件查看执行情况的 Go 覆盖率报告。
+- `frontend-coverage.txt`：控制台和 WebClient2 JavaScript 单元测试的行、分支和函数覆盖率。
+
+本地生成 Go 报告：
+
+```bash
+go test ./... -count=1 -coverpkg=./... -covermode=atomic -coverprofile=/tmp/unit-coverage.out
+python3 scripts/report_go_coverage.py --root . --profile /tmp/unit-coverage.out --output /tmp/coverage-gaps
+```
+
+Go 语句覆盖率仅统计当前构建中被插桩的代码。报告同时列出未插桩文件，供检查平台条件编译、无可执行语句的文件等情况。JavaScript 报告仅统计实际执行且纳入筛选范围的脚本，浏览器布局、真实客户端连接以及其他平台的行为仍由各自的测试验证。完整的测试覆盖检查还需要考察分支条件和运行场景。
+
 ## Server
 
 ```bash

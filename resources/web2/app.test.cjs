@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "app.js"), "utf8")
-  .replace("  localStorage.removeItem(\"access_token\");", "  window.testHooks={state,loadDevices};\n  localStorage.removeItem(\"access_token\");");
+  .replace("  localStorage.removeItem(\"access_token\");", "  window.testHooks={state,loadDevices}; localStorage.removeItem(\"access_token\");");
 
 function storage(initial = {}) {
   const values = new Map(Object.entries(initial));
@@ -145,7 +145,7 @@ function fixture(options = {}) {
     FormData:class {constructor(form){this.form=form;}entries(){return Object.entries(this.form.values||{});}},
     MutationObserver: class {observe(){}disconnect(){}},
     console
-  }, {filename:"resources/web2/app.js"});
+  }, {filename:path.join(__dirname,"app.js")});
   const settle=async()=>{await new Promise(resolve=>setImmediate(resolve));await new Promise(resolve=>setImmediate(resolve));};
   const flushLongTimers=()=>{
     for(const timer of longTimers.splice(0)){
