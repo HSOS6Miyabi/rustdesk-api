@@ -203,6 +203,12 @@ func TestManagedDeploymentCreatesOwnedPeerAndProtectsSysInfo(t *testing.T) {
 		t.Fatal("rejected inventory request changed saved device data")
 	}
 	global.Config.App.RequireDeviceDeployment = false
+	if response := send("/api/sysinfo", map[string]string{"id": id, "hostname": "Unverified Host"}); response.Code != http.StatusForbidden {
+		t.Fatalf("inventory update without UUID returned %d", response.Code)
+	}
+	if err := db.Where("id = ?", id).First(&peer).Error; err != nil || peer.Hostname != "Updated Linux" {
+		t.Fatalf("unverified inventory changed saved device data: %+v, %v", peer, err)
+	}
 	if response := send("/api/sysinfo", map[string]string{"id":id,"uuid":"different-uuid","hostname":"Wrong host"}); response.Code != http.StatusForbidden { t.Fatalf("unmanaged identity replacement returned %d",response.Code) }
 	if response := send("/api/sysinfo", map[string]string{
 		"id": "legacy-device-001", "uuid": "legacy-uuid-001", "hostname": "Legacy Desk",

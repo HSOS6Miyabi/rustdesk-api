@@ -64,7 +64,10 @@ func (p *Peer) SysInfo(c *gin.Context) {
 			f.Uuid = uuid
 			approvedOwner = deployment.OwnerUserId
 		}
-		if peer.Uuid != "" && f.Uuid != "" && peer.Uuid != f.Uuid {
+		if peer.Uuid != "" && f.Uuid == "" {
+			return errInventoryIdentity
+		}
+		if peer.Uuid != "" && peer.Uuid != f.Uuid {
 			stored, storedOK := normalizedBase64(peer.Uuid, 8, 128)
 			supplied, suppliedOK := normalizedBase64(f.Uuid, 8, 128)
 			if !storedOK || !suppliedOK || stored != supplied { return errInventoryIdentity }

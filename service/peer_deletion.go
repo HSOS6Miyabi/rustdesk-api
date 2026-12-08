@@ -56,19 +56,36 @@ func (ps *PeerService) DeleteInScope(ids []uint, scope AdminRoleAccess) error {
 				return err
 			}
 		}
-		return revokeDeviceTokens(tx, uuids)
+		return revokeDeviceTokensByIdentity(tx, deviceIDs, uuids)
 	})
 }
 
 func revokeDeviceTokens(tx *gorm.DB, uuids []string) error {
-	devices := make([]string, 0, len(uuids))
-	for _, id := range uuids {
-		if id != "" {
-			devices = append(devices, id)
+	return revokeDeviceTokensByIdentity(tx, nil, uuids)
+}
+
+func revokeDeviceTokensByIdentity(tx *gorm.DB, ids, uuids []string) error {
+	nonEmpty := func(values []string) []string {
+		result := make([]string, 0, len(values))
+		for _, value := range values {
+			if value != "" {
+				result = append(result, value)
+			}
 		}
+		return result
 	}
-	if len(devices) == 0 {
+	ids, uuids = nonEmpty(ids), nonEmpty(uuids)
+	if len(ids) == 0 && len(uuids) == 0 {
 		return nil
 	}
-	return tx.Where("device_uuid IN ?", devices).Delete(&model.UserToken{}).Error
+	query := tx.Model(&model.UserToken{})
+	switch {
+	case len(ids) == 0:
+		query = query.Where("device_uuid IN ?", uuids)
+	case len(uuids) == 0:
+		query = query.Where("device_id IN ?", ids)
+	default:
+		query = query.Where("device_id IN ? OR device_uuid IN ?", ids, uuids)
+	}
+	return query.Delete(&model.UserToken{}).Error
 }

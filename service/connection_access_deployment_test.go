@@ -25,7 +25,7 @@ func TestConnectionAccessChecksManagedDeviceDeployment(t *testing.T) {
 	users := seedGroups(t)
 	owner, viewer := users["anchor"], users["member"]
 	id := "managed-access-device"
-	uuid := base64.StdEncoding.EncodeToString([]byte("managed-access-test-uuid"))
+	uuid := base64.StdEncoding.EncodeToString([]byte("managed-access-test-uuid-1"))
 	peer := &model.Peer{Id: id, Uuid: uuid, UserId: owner.Id}
 	if err := DB.Create(peer).Error; err != nil {
 		t.Fatal(err)
@@ -70,6 +70,19 @@ func TestConnectionAccessChecksManagedDeviceDeployment(t *testing.T) {
 	}
 	check(owner, true, "device_owner")
 	check(viewer, true, "matching_allow")
+	// Inventory records may predate deployment and use unpadded Base64.
+	if err := DB.Model(peer).Update("uuid", base64.RawStdEncoding.EncodeToString([]byte("managed-access-test-uuid-1"))).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(owner, true, "device_owner")
+	check(viewer, true, "matching_allow")
+	if err := DB.Model(peer).Update("uuid", "invalid!").Error; err != nil {
+		t.Fatal(err)
+	}
+	check(owner, false, "device_not_approved")
+	if err := DB.Model(peer).Update("uuid", uuid).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	set := func(column string, value interface{}) {
 		t.Helper()
