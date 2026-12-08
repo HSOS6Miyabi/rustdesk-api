@@ -1722,3 +1722,73 @@ test("browser account association resumes the requested WebAuth page using the n
   assert.match(app.root.innerHTML,/允许此客户端登录/);
   assert.match(app.root.innerHTML,/bound-user/);
 });
+
+const responseData=data=>({ok:true,status:200,async json(){return {code:0,data};}});
+function pickerFor(kind,keyword){
+  const results={};return {results,dataset:{picker:kind},isConnected:true,querySelector(selector){return selector===".picker-query"?{value:keyword}:results;}};
+}
+
+test("switching console accounts clears private sources and reference caches",async()=>{
+  const app=createConsole(true);await app.settle();
+  app.fixtures["/shared_devices/sources"]={sources:[{id:1,type:"group",name:"Private first group"}]};
+  await app.open("shared");app.hooks.state.referenceNames.user={11:"Private first user"};
+  app.fixtures["/shared_devices/sources"]={sources:[{id:2,type:"group",name:"Second group"}]};
+  app.fixtures["/user/current"]={username:"second-account",route_names:[],id:2};
+  app.local.setItem("rustdesk.console.token","second-token");
+  app.windowEvents.storage({key:"rustdesk.console.token",newValue:"second-token"});await app.settle();await app.settle();
+  assert.doesNotMatch(app.root.innerHTML,/Private first group/);
+  assert.match(app.root.innerHTML,/Second group/);
+  assert.equal(app.hooks.state.referenceNames.user,undefined);
+  assert.equal(app.calls.filter(x=>x.endpoint==="/shared_devices/sources").length,2);
+});
+
+test("entity picker searches across the complete paginated directory",async()=>{
+  const app=createConsole(true);await app.settle();
+  const all=Array.from({length:201},(_,i)=>({id:i+1,name:"Group "+(i+1)}));
+  app.behavior.beforeRequest=(endpoint,_options,url)=>{
+    if(endpoint!=="/group/list")return;
+    const page=Number(url.searchParams.get("page")),size=Number(url.searchParams.get("page_size"));
+    return responseData({list:all.slice((page-1)*size,page*size),total:all.length});
+  };
+  const picker=pickerFor("user_group","Group 201");await app.hooks.lookupPicker(picker);
+  assert.match(picker.results.innerHTML,/data-id="201"/);
+  assert.ok(app.calls.some(x=>x.endpoint==="/group/list"&&x.query.includes("page=3&")));
+  const first=pickerFor("user_group","");await app.hooks.lookupPicker(first);
+  assert.match(first.results.innerHTML,/data-id="100"/);
+  assert.match(first.results.innerHTML,/data-action="picker-page"/);
+});
+
+test("delegated group permissions select the administration directory",async()=>{
+  const app=createConsole();Object.assign(app.fixtures["/user/current"],{route_names:["users.view","users.edit","user_groups.view"]});await app.settle();
+  await app.hooks.lookupPicker(pickerFor("user_group","group"));
+  assert.ok(app.calls.some(x=>x.endpoint==="/group/list"));
+  assert.ok(!app.calls.some(x=>x.endpoint==="/my/group/list"));
+});
+
+test("removing the final entry on a page reloads the last valid page",async()=>{
+  const app=createConsole(true);await app.settle();await app.open("groups");app.hooks.state.pageNo=2;
+  app.behavior.beforeRequest=(endpoint,_options,url)=>endpoint==="/group/list"?responseData({list:url.searchParams.get("page")==="1"?[{id:1,name:"Remaining group",type:1}]:[],total:100}):undefined;
+  await app.hooks.load();
+  assert.equal(app.hooks.state.pageNo,1);assert.match(app.root.innerHTML,/Remaining group/);
+  assert.match(app.calls.filter(x=>x.endpoint==="/group/list").at(-1).query,/page=1&/);
+});
+
+test("a pending editor submission accepts only one create operation",async()=>{
+  const app=createConsole(true);await app.settle();await app.open("groups");
+  app.hooks.state.modal={kind:"edit",action:"create",data:{}};app.fixtures["/group/create"]={};
+  const releases=[];app.behavior.beforeRequest=endpoint=>endpoint==="/group/create"?new Promise(resolve=>releases.push(resolve)):undefined;
+  const form={elements:{namedItem:name=>({value:name==="name"?"New group":"1"})}};
+  const first=app.hooks.saveEditor(form),second=app.hooks.saveEditor(form);await app.settle();
+  assert.equal(releases.length,1);releases[0]();await Promise.all([first,second]);
+  assert.equal(app.calls.filter(x=>x.endpoint==="/group/create").length,1);
+});
+
+test("a delayed account lookup cannot overwrite a newer tab login",async()=>{
+  const app=createConsole(true);await app.settle();const releases=[];
+  app.behavior.beforeRequest=(endpoint,options)=>endpoint==="/user/current"&&options.headers["api-token"]==="older-token"?new Promise(resolve=>releases.push(resolve)):undefined;
+  app.local.setItem("rustdesk.console.token","older-token");app.windowEvents.storage({key:"rustdesk.console.token",newValue:"older-token"});await app.settle();
+  app.fixtures["/user/current"]={id:9,username:"newest-account",route_names:[]};
+  app.local.setItem("rustdesk.console.token","newest-token");app.windowEvents.storage({key:"rustdesk.console.token",newValue:"newest-token"});await app.settle();await app.settle();
+  releases[0](responseData({id:8,username:"older-account",route_names:[]}));await app.settle();
+  assert.equal(app.local.getItem("rustdesk.console.token"),"newest-token");assert.match(app.root.innerHTML,/newest-account/);assert.doesNotMatch(app.root.innerHTML,/older-account/);
+});
