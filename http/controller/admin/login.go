@@ -64,6 +64,7 @@ func (ct *Login) Login(c *gin.Context) {
 			UserId:u.Id,Client:model.LoginLogClientWebAdmin,
 			Ip:clientIp,Type:model.LoginLogTypeAccount,Platform:f.Platform,
 		})
+		if session == nil { response.Fail(c, 101, response.TranslateMsg(c, "LoginFailed")); return }
 		loginLimiter.RemoveAttempts(clientIp)
 		responseLoginSuccess(c,u,session.Token)
 		return
@@ -150,6 +151,7 @@ func (ct *Login) Login(c *gin.Context) {
 		Platform: f.Platform,
 	})
 
+	if ut == nil { response.Fail(c, 101, response.TranslateMsg(c, "LoginFailed")); return }
 	// 登录成功，清除登录限制
 	loginLimiter.RemoveAttempts(clientIp)
 	responseLoginSuccess(c, u, ut.Token)

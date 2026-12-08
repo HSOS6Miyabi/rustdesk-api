@@ -44,30 +44,19 @@ func (ps *PeerService) FindByUserIdAndUuid(uuid string, userId uint) *model.Peer
 	return p
 }
 
-// UuidBindUserId 绑定用户id
-func (ps *PeerService) UuidBindUserId(deviceId string, uuid string, userId uint) {
-	peer := ps.FindByUuid(uuid)
-	// 如果存在则更新
-	if peer.RowId > 0 {
-		peer.UserId = userId
-		ps.Update(peer)
-	} else {
-		// 不存在则创建
-		/*if deviceId != "" {
-			DB.Create(&model.Peer{
-				Id:     deviceId,
-				Uuid:   uuid,
-				UserId: userId,
-			})
-		}*/
-	}
+// A regular client login may associate an unowned device with its account.
+// Deployment and explicit assignment are authoritative for managed devices.
+func bindLoginDevice(tx *gorm.DB, deviceID, uuid string, userID uint) error {
+	if deviceID == "" || uuid == "" || userID == 0 ||
+		(Config != nil && Config.App.RequireDeviceDeployment) { return nil }
+	return tx.Model(&model.Peer{}).
+		Where("id = ? AND uuid = ? AND user_id = ?", deviceID, uuid, 0).
+		Update("user_id", userID).Error
 }
 
-// UuidUnbindUserId 解绑用户id, 用于用户注销
-func (ps *PeerService) UuidUnbindUserId(uuid string, userId uint) {
-	peer := ps.FindByUserIdAndUuid(uuid, userId)
-	if peer.RowId > 0 {
-		DB.Model(peer).Update("user_id", 0)
+func (ps *PeerService) UuidBindUserId(deviceId string, uuid string, userId uint) {
+	if err := bindLoginDevice(DB, deviceId, uuid, userId); err != nil && Logger != nil {
+		Logger.WithError(err).Warn("cannot associate device with account")
 	}
 }
 

@@ -813,7 +813,8 @@
     if(!auth||auth.status!=="ready"||auth.busy)return;
     auth.busy=true;auth.error="";render();
     try{
-      const result=await request("/oauth/"+(cancel?"cancel":auth.bind?"bindConfirm":"confirm"),"POST",{code:auth.code});
+      const payload={code:auth.code};
+      const result=cancel?await request("/oauth/cancel","POST",payload):auth.bind?await request("/oauth/bindConfirm","POST",payload):await request("/oauth/confirm","POST",payload);
       if(state.authorization!==auth)return;
       sessionStorage.removeItem(authorizationStorageKey);
       if(!cancel&&auth.bind&&result?.device_type==="webadmin"){

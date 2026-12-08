@@ -131,7 +131,9 @@ func (us *UserService) GenerateToken(u *model.User) string {
 
 // Login 登录
 func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserToken {
+	if u == nil || u.Id == 0 || llog == nil || !us.CheckUserEnable(u) { return nil }
 	token := us.GenerateToken(u)
+	if token == "" { return nil }
 	ut := &model.UserToken{
 		UserId:     u.Id,
 		Token:      token,
@@ -139,11 +141,18 @@ func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserTok
 		DeviceId:   llog.DeviceId,
 		ExpiredAt:  us.UserTokenExpireTimestamp(),
 	}
-	DB.Create(ut)
-	llog.UserTokenId = ut.Id
-	DB.Create(llog)
-	if llog.Uuid != "" {
-		AllService.PeerService.UuidBindUserId(llog.DeviceId, llog.Uuid, u.Id)
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		var account model.User
+		if err := tx.Select("id", "status").Where("id = ?", u.Id).Take(&account).Error; err != nil { return err }
+		if !us.CheckUserEnable(&account) { return errors.New("account disabled") }
+		if err := tx.Create(ut).Error; err != nil { return err }
+		llog.UserId = u.Id
+		llog.UserTokenId = ut.Id
+		if err := tx.Create(llog).Error; err != nil { return err }
+		return bindLoginDevice(tx, llog.DeviceId, llog.Uuid, u.Id)
+	}); err != nil {
+		if Logger != nil { Logger.WithError(err).Warn("cannot persist login session") }
+		return nil
 	}
 	return ut
 }
@@ -229,17 +238,10 @@ func (us *UserService) GetUuidByToken(u *model.User, token string) string {
 	return ut.DeviceUuid
 }
 
-// Logout 退出登录 -> 删除token, 解绑uuid
+// Logout revokes the session. Device ownership is managed separately.
 func (us *UserService) Logout(u *model.User, token string) error {
-	uuid := us.GetUuidByToken(u, token)
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
-	if err != nil {
-		return err
-	}
-	if uuid != "" {
-		AllService.PeerService.UuidUnbindUserId(uuid, u.Id)
-	}
-	return nil
+	if u == nil || u.Id == 0 || token == "" { return errors.New("invalid login session") }
+	return DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
 }
 
 // Delete 删除用户和oauth信息
