@@ -52,6 +52,31 @@ func (gs *GroupService) directoryGroups(user *model.User) ([]model.Group, bool, 
 	return groups, hasAnchor, nil
 }
 
+// VisibleDirectoryUsers selects directory account IDs without materializing
+// every visible account in memory. It applies the same grants as VisibleUserIds.
+func (gs *GroupService) VisibleDirectoryUsers(user *model.User) (*gorm.DB, error) {
+	if user == nil || user.Id == 0 { return nil, errors.New("user does not exist") }
+	groups, hasAnchor, err := gs.directoryGroups(user)
+	if err != nil { return nil, err }
+	query := DB.Model(&model.User{}).Select("users.id")
+	if !hasAnchor && user.IsAdmin != nil && *user.IsAdmin { return query, nil }
+	condition := DB.Where("users.id = ?", user.Id)
+	var shared, anchors []uint
+	for _, group := range groups {
+		if group.Type == model.GroupTypeShare && !hasAnchor { shared = append(shared, group.Id) }
+		if group.Type == model.GroupTypeAnchor { anchors = append(anchors, group.Id) }
+	}
+	if len(shared) != 0 {
+		condition = condition.Or("users.group_id IN ?", shared).
+			Or("users.id IN (?)", DB.Model(&model.GroupMembership{}).Select("user_id").Where("group_id IN ?", shared))
+	}
+	if len(anchors) != 0 {
+		condition = condition.Or("users.id IN (?)", validGroupAnchors(DB).Select("user_id").Where("group_id IN ?", anchors))
+	}
+	condition = condition.Or("users.id IN (?)", DB.Model(&model.Contact{}).Select("owner_user_id").Where("recipient_user_id = ?", user.Id))
+	return query.Where(condition), nil
+}
+
 // VisibleUserIds filters only directory responses and never denies direct device-ID connections.
 func (gs *GroupService) VisibleUserIds(user *model.User) ([]uint, error) {
 	if user == nil || user.Id == 0 {

@@ -73,7 +73,7 @@ func (ps *PeerService) ListByUserIds(userIds []uint, page, pageSize uint) (res *
 	tx := DB.Model(&model.Peer{})
 	tx.Where("user_id in (?)", userIds)
 	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
+	tx.Order("row_id ASC").Scopes(Paginate(page, pageSize))
 	tx.Find(&res.Peers)
 	return
 }
@@ -87,7 +87,7 @@ func (ps *PeerService) List(page, pageSize uint, where func(tx *gorm.DB), sort .
 		where(tx)
 	}
 	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,pageSize),SortScope(sort...))
+	tx.Order("row_id ASC").Scopes(Paginate(page,pageSize),SortScope(sort...))
 	tx.Find(&res.Peers)
 	return
 }
