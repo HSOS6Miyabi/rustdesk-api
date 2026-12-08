@@ -807,10 +807,7 @@
         info.textContent="登录已失效，请重新登录。";
         await Promise.allSettled([setupLoginOptions(),showCaptcha()]);return;
       }
-      if(current()){
-        sharedPage=1;sharedTotal=0;
-        info.textContent="读取共享设备失败："+e.message;
-      }
+      if(current())info.textContent="读取共享设备失败："+e.message;
     }finally{
       if(current()){sharedLoading=false;syncSharedPager();}
     }

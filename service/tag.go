@@ -1,6 +1,8 @@
 package service
 
 import (
+	"errors"
+
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
 )
@@ -32,34 +34,45 @@ func (s *TagService) ListByUserIdAndCollectionId(userId, cid uint) (res *model.T
 	})
 	return
 }
-func (s *TagService) UpdateTags(userId uint, tags map[string]uint) {
-	tx := DB.Begin()
-	//先查询所有tag
-	var allTags []*model.Tag
-	tx.Where("user_id = ?", userId).Find(&allTags)
-	for _, t := range allTags {
-		if _, ok := tags[t.Name]; !ok {
-			//删除
-			tx.Delete(t)
-		} else {
-			if tags[t.Name] != t.Color {
-				//更新
-				t.Color = tags[t.Name]
-				tx.Save(t)
+func (s *TagService) UpdateTags(userID uint, tags map[string]uint) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		return syncDefaultTags(tx, userID, tags)
+	})
+}
+
+func syncDefaultTags(tx *gorm.DB, userID uint, tags map[string]uint) error {
+	if userID == 0 {
+		return errors.New("user ID is required")
+	}
+	var saved []model.Tag
+	if err := tx.Where("user_id = ? AND collection_id = 0", userID).Order("id ASC").Find(&saved).Error; err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(saved))
+	for _, tag := range saved {
+		color, keep := tags[tag.Name]
+		if !keep || seen[tag.Name] {
+			if err := tx.Delete(&tag).Error; err != nil {
+				return err
 			}
-			//移除
-			delete(tags, t.Name)
+			continue
+		}
+		seen[tag.Name] = true
+		if color != tag.Color {
+			if err := tx.Model(&tag).Update("color", color).Error; err != nil {
+				return err
+			}
 		}
 	}
-	//新增
-	for tag, color := range tags {
-		t := &model.Tag{}
-		t.Name = tag
-		t.Color = color
-		t.UserId = userId
-		tx.Create(t)
+	for name, color := range tags {
+		if seen[name] {
+			continue
+		}
+		if err := tx.Create(&model.Tag{UserId: userID, Name: name, Color: color}).Error; err != nil {
+			return err
+		}
 	}
-	tx.Commit()
+	return nil
 }
 
 // InfoById 根据用户id取用户信息
@@ -86,10 +99,26 @@ func (s *TagService) ListWithError(page, pageSize uint, where func(tx *gorm.DB),
 	return res, nil
 }
 
+func validateTagCollection(tx *gorm.DB, tag *model.Tag) error {
+	if tag == nil || tag.UserId == 0 {
+		return errors.New("tag owner is required")
+	}
+	if tag.CollectionId == 0 {
+		return nil
+	}
+	var collection model.AddressBookCollection
+	return tx.Where("id = ? AND user_id = ?", tag.CollectionId, tag.UserId).First(&collection).Error
+}
+
 // Create 创建
 func (s *TagService) Create(u *model.Tag) error {
-	res := DB.Create(u).Error
-	return res
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := validateTagCollection(tx, u); err != nil {
+			return err
+		}
+		u.Id = 0
+		return tx.Create(u).Error
+	})
 }
 func (s *TagService) Delete(u *model.Tag) error {
 	return DB.Delete(u).Error
@@ -97,5 +126,10 @@ func (s *TagService) Delete(u *model.Tag) error {
 
 // Update 更新
 func (s *TagService) Update(u *model.Tag) error {
-	return DB.Model(u).Select("*").Omit("created_at").Updates(u).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := validateTagCollection(tx, u); err != nil {
+			return err
+		}
+		return tx.Model(u).Select("*").Omit("created_at").Updates(u).Error
+	})
 }

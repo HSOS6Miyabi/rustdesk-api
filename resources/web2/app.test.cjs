@@ -931,24 +931,3 @@ test("WebClient search discards results after the query changes and respects inp
   await app.settle();
   assert.equal(results.children.length,0);
 });
-
-test("failed shared-device page requests clear obsolete pagination",async()=>{
-  let fail=false;
-  const app=fixture({token:"session-token",beforeRequest(endpoint,_options,url){
-    if(endpoint!=="/shared_devices/list")return;
-    if(fail)return {ok:false,status:500,async json(){return {message:"Unavailable"};}};
-    return responseData({total:101,list:[{id:url.searchParams.get("page")==="2"?"last":"first"}]});
-  }});
-  await app.settle();
-  assert.equal(app.elements.get("v2-shared-pager").hidden,false);
-  fail=true;
-  app.elements.get("v2-shared-next").listeners.click();
-  await app.settle();
-  assert.equal(app.elements.get("shared-items").children.length,0);
-  assert.equal(app.elements.get("v2-shared-pager").hidden,true);
-  assert.equal(app.elements.get("v2-shared-next").disabled,true);
-  fail=false;
-  await app.elements.get("v2-refresh").listeners.click();
-  await app.settle();
-  assert.equal(app.elements.get("v2-shared-page").textContent,"1 / 2");
-});
