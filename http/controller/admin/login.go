@@ -261,7 +261,8 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	err, state, verifier, nonce, url := service.AllService.OauthService.BeginAuth(f.Op)
+	var providerFingerprint string
+	err, state, verifier, nonce, url := service.AllService.OauthService.BeginAuth(f.Op, &providerFingerprint)
 	if err != nil {
 		response.Error(c, response.TranslateMsg(c, err.Error()))
 		return
@@ -279,6 +280,7 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 		Uuid:     "",
 		Verifier: verifier,
 		Nonce:    nonce,
+		ProviderFingerprint: providerFingerprint,
 	}, 5*60); err != nil {
         response.Error(c, "无法保存授权状态，请重试")
         return

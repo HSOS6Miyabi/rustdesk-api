@@ -82,3 +82,29 @@ func TestOAuthProviderListAndScopes(t *testing.T){
 	if err:=DB.Migrator().DropTable(&model.Oauth{});err!=nil{t.Fatal(err)}
 	if _,err:=s.ListWithError(1,10,nil);err==nil{t.Fatal("database failure was ignored")}
 }
+
+func TestOAuthPendingStateRejectsProviderChanges(t *testing.T){
+	defer setupGroupDB(t)()
+	if err:=DB.AutoMigrate(&model.UserThird{});err!=nil{t.Fatal(err)}
+	users:=seedGroups(t)
+	s:=&OauthService{}
+	enabled:=true
+	p:=&model.Oauth{Op:"company",OauthType:"oidc",Issuer:"https://id.example.test",ClientId:"app",ClientSecret:"secret",AutoRegister:&enabled}
+	if err:=s.Create(p);err!=nil{t.Fatal(err)}
+	state:=&OauthCacheItem{Op:p.Op,ProviderFingerprint:oauthProviderFingerprint(s.InfoByOp(p.Op))}
+	if err:=s.ValidateProviderState(state);err!=nil{t.Fatal(err)}
+	p.DisplayName="Changed label"
+	if err:=s.Update(p);err!=nil{t.Fatal(err)}
+	if err:=s.ValidateProviderState(state);err!=nil{t.Fatal("display name changed provider identity",err)}
+	p.ClientSecret="new secret"
+	if err:=s.Update(p);err!=nil{t.Fatal(err)}
+	if err:=s.ValidateProviderState(state);err==nil{t.Fatal("old authorization accepted after credential change")}
+	if err:=s.BindOauthUser(users["member"].Id,&model.OauthUser{OpenId:"old-subject"},p.Op,state.ProviderFingerprint);err==nil{t.Fatal("stale authorization could bind a new identity")}
+	err,user:=(&UserService{}).RegisterByOauth(&model.OauthUser{OpenId:"old-subject",Username:"old-user"},p.Op,state.ProviderFingerprint)
+	if err==nil||user!=nil{t.Fatal("stale authorization registered a user")}
+	state.ProviderFingerprint=oauthProviderFingerprint(s.InfoByOp(p.Op))
+	if err:=s.Delete(p);err!=nil{t.Fatal(err)}
+	replacement:=&model.Oauth{Op:p.Op,OauthType:p.OauthType,Issuer:p.Issuer,ClientId:p.ClientId,ClientSecret:p.ClientSecret}
+	if err:=s.Create(replacement);err!=nil{t.Fatal(err)}
+	if err:=s.ValidateProviderState(state);err==nil{t.Fatal("old authorization survived provider replacement")}
+}

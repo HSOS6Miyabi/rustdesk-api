@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 
@@ -56,6 +58,7 @@ type OauthCacheItem struct {
 	Picture string `json:"picture,omitempty"`
 	Verifier   string `json:"verifier"` // used for oauth pkce
 	Nonce      string `json:"nonce"`
+	ProviderFingerprint string `json:"provider_fingerprint,omitempty"`
     expiresAt time.Time
     original string
 }
@@ -211,7 +214,7 @@ func (os *OauthService) DeleteOauthCache(key string) error {
     return os.ConsumeOauthCache(key, item)
 }
 
-func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonce, url string) {
+func (os *OauthService) BeginAuth(op string, fingerprint ...*string) (error error, state, verifier, nonce, url string) {
 	state = utils.RandomString(48)
 	if state == "" { return errors.New("cannot generate OAuth state"), "", "", "", "" }
 	verifier = ""
@@ -224,6 +227,7 @@ func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonc
 	}
 	err, oauthInfo, oauthConfig, _ := os.GetOauthConfig(op)
 	if err == nil {
+		if len(fingerprint) > 0 && fingerprint[0] != nil { *fingerprint[0] = oauthProviderFingerprint(oauthInfo) }
 		extras := make([]oauth2.AuthCodeOption, 0, 3)
 
 		nonce = utils.RandomString(48)
@@ -461,12 +465,13 @@ func (os *OauthService) oidcCallback(oauthConfig *oauth2.Config, provider *oidc.
 }
 
 // Callback: Get user information by code and op(Oauth provider)
-func (os *OauthService) Callback(code, verifier, op, nonce string) (err error, oauthUser *model.OauthUser) {
+func (os *OauthService) Callback(code, verifier, op, nonce string, fingerprint ...string) (err error, oauthUser *model.OauthUser) {
 	err, oauthInfo, oauthConfig, provider := os.GetOauthConfig(op)
 	// oauthType is already validated in GetOauthConfig
 	if err != nil {
 		return err, nil
 	}
+	if err := checkOAuthFingerprint(oauthInfo, fingerprint); err != nil { return err, nil }
 	oauthType := oauthInfo.OauthType
 	switch oauthType {
 	case model.OauthTypeGithub:
@@ -498,8 +503,36 @@ func findOAuthProvider(tx *gorm.DB, op string, lock bool) (*model.Oauth, error) 
 	return &providers[0], nil
 }
 
-func lockOAuthProvider(tx *gorm.DB, op string) (*model.Oauth, error) {
-	return findOAuthProvider(tx, op, true)
+// Bind pending authorization to the provider that issued the request,
+// including its identity namespace and credentials.
+func oauthProviderFingerprint(p *model.Oauth) string {
+	fields := []interface{}{p.Id,time.Time(p.CreatedAt).UTC().Format(time.RFC3339Nano),
+		p.Op,p.OauthType,p.Issuer,p.ClientId,p.ClientSecret}
+	raw,_:=json.Marshal(fields)
+	sum:=sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func checkOAuthFingerprint(p *model.Oauth, expected []string) error {
+	if len(expected)>0 && (expected[0]=="" || expected[0]!=oauthProviderFingerprint(p)) {
+		return errors.New("OAuth provider configuration has changed")
+	}
+	return nil
+}
+
+func (os *OauthService) ValidateProviderState(item *OauthCacheItem) error {
+	if item==nil{return errors.New("invalid OAuth authorization state")}
+	if item.Op==model.OauthTypeWebauth{return nil}
+	provider,err:=findOAuthProvider(DB,item.Op,false)
+	if err!=nil{return err}
+	return checkOAuthFingerprint(provider,[]string{item.ProviderFingerprint})
+}
+
+func lockOAuthProvider(tx *gorm.DB, op string, fingerprint ...string) (*model.Oauth, error) {
+	provider,err:=findOAuthProvider(tx, op, true)
+	if err!=nil{return nil,err}
+	if err:=checkOAuthFingerprint(provider,fingerprint);err!=nil{return nil,err}
+	return provider,nil
 }
 
 func bindOAuthUserTx(tx *gorm.DB, userId uint, oauthUser *model.OauthUser, provider *model.Oauth) error {
@@ -520,9 +553,9 @@ func bindOAuthUserTx(tx *gorm.DB, userId uint, oauthUser *model.OauthUser, provi
 	return tx.Create(&binding).Error
 }
 
-func (os *OauthService) BindOauthUser(userId uint, oauthUser *model.OauthUser, op string) error {
+func (os *OauthService) BindOauthUser(userId uint, oauthUser *model.OauthUser, op string, fingerprint ...string) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
-		provider, err := lockOAuthProvider(tx, op)
+		provider, err := lockOAuthProvider(tx, op, fingerprint...)
 		if err != nil { return err }
 		return bindOAuthUserTx(tx, userId, oauthUser, provider)
 	})

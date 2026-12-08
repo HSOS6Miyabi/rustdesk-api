@@ -517,7 +517,7 @@ func (us *UserService) InfoByOauthIdWithError(op string, openId string) (*model.
 }
 
 // RegisterByOauth 注册
-func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (error, *model.User) {
+func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string, fingerprint ...string) (error, *model.User) {
 	if oauthUser == nil || strings.TrimSpace(oauthUser.OpenId) == "" { return errors.New("invalid OAuth identity"), nil }
 	profile := *oauthUser
 	profile.Email = strings.ToLower(strings.TrimSpace(profile.Email))
@@ -534,7 +534,7 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 	name = us.GenerateUsernameByOauth(name)
 	var user model.User
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		provider, err := lockOAuthProvider(tx, op)
+		provider, err := lockOAuthProvider(tx, op, fingerprint...)
 		if err != nil { return err }
 		var bindings []model.UserThird
 		if err := tx.Where("op = ? AND open_id = ?", op, profile.OpenId).Limit(2).Find(&bindings).Error; err != nil { return err }
