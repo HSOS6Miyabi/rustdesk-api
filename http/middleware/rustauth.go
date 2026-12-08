@@ -1,35 +1,27 @@
 package middleware
 
 import (
+	"strings"
 	"github.com/gin-gonic/gin"
 	"github.com/lejianwen/rustdesk-api/v2/service"
 )
 
+func bearerToken(header string) (string, bool) {
+	parts := strings.Fields(header)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return "", false
+	}
+	return parts[1], true
+}
+
 func RustAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		//fmt.Println(c.Request.URL, c.Request.Header)
-		//获取HTTP_AUTHORIZATION
-		token := c.GetHeader("Authorization")
-		if token == "" {
-			c.JSON(401, gin.H{
-				"error": "Unauthorized",
-			})
-			c.Abort()
+		token, ok := bearerToken(c.GetHeader("Authorization"))
+		if !ok {
+			c.AbortWithStatusJSON(401, gin.H{"error": "Unauthorized"})
 			return
 		}
-		if len(token) <= 7 {
-			c.JSON(401, gin.H{
-				"error": "Unauthorized",
-			})
-			c.Abort()
-			return
-		}
-		//提取token，格式是Bearer {token}
-		//这里只是简单的提取
-		token = token[7:]
 
-		// Login sessions are validated against the persistent database so
-		// rotating an optional legacy JWT key does not log out active users.
 		user, ut := service.AllService.UserService.InfoByAccessToken(token)
 		if user.Id == 0 {
 			c.JSON(401, gin.H{

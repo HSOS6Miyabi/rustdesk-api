@@ -3,6 +3,7 @@ package jwt
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"time"
 
@@ -52,14 +53,17 @@ func (s *Jwt) GenerateToken(userId uint) string {
 }
 
 func (s *Jwt) ParseToken(tokenString string) (uint, error) {
+	if s == nil || len(s.Key) == 0 {
+		return 0, errors.New("JWT verification key is unavailable")
+	}
 	token, err := jwt.ParseWithClaims(tokenString, &UserClaims{}, func(token *jwt.Token) (interface{}, error) {
 		return s.Key, nil
-	})
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
 	if err != nil {
 		return 0, err
 	}
-	if claims, ok := token.Claims.(*UserClaims); ok && token.Valid {
+	if claims, ok := token.Claims.(*UserClaims); ok && token.Valid && claims.UserId != 0 {
 		return claims.UserId, nil
 	}
-	return 0, err
+	return 0, errors.New("invalid login token")
 }

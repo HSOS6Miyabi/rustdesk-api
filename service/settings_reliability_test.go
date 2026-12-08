@@ -97,3 +97,20 @@ func TestApplicationSettingsSaveAndVersionConflict(t *testing.T) {
     if err:=LoadConfiguredSettings(afterReset);err!=nil{t.Fatal(err)}
     if !afterReset.App.Register{t.Fatal("disabled override still changed the running value")}
 }
+
+func TestOutboxStatusReadsOldestPendingTimestamp(t *testing.T) {
+    cleanup:=setupPushTestDB(t)
+    defer cleanup()
+    first:=time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+    for i,status:=range []string{"pending","retry","failed"} {
+        row:=&model.PushEventOutbox{Payload:"{}",Status:status}
+        if err:=DB.Create(row).Error;err!=nil{t.Fatal(err)}
+        stamp:=first.Add(time.Duration(i)*time.Minute)
+        if status=="failed"{stamp=first.Add(-time.Hour)}
+        if err:=DB.Model(row).Update("created_at",stamp).Error;err!=nil{t.Fatal(err)}
+    }
+    stats,err:=ReadOutboxStatus(&model.PushEventOutbox{})
+    if err!=nil||stats.Pending!=2||stats.Failed!=1||stats.OldestPendingAt==nil||!stats.OldestPendingAt.Equal(first){
+        t.Fatalf("unexpected outbox status: %+v (%v)",stats,err)
+    }
+}

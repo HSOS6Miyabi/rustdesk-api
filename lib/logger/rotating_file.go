@@ -47,6 +47,7 @@ func (w *rotatingFileWriter) Write(data []byte) (int,error) {
         if err := w.rotate(now); err != nil { return 0, err }
     }
     n,err := w.file.Write(data)
+    if w.size == 0 && n > 0 { w.day = now.Format("20060102") }
     w.size += int64(n)
     return n,err
 }
@@ -111,6 +112,7 @@ func ProcessLogArchives(path string, now time.Time, days int, remove bool) (int6
         if days!=0&&!archivedAt.Before(cutoff){continue}
         if remove {
             if err:=os.Remove(filepath.Join(dir,entry.Name()));err!=nil {
+                if os.IsNotExist(err) { continue }
                 return total,err
             }
         }

@@ -12,13 +12,11 @@ import (
 // explicitly scoped API token. Management endpoints require a full administrator.
 func AutomationTokenAuth(permission string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		const bearerPrefix = "Bearer "
-		header := c.GetHeader("Authorization")
-		if !strings.HasPrefix(header, bearerPrefix+"rdapi_") {
+		token, ok := bearerToken(c.GetHeader("Authorization"))
+		if !ok || !strings.HasPrefix(token, "rdapi_") {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "API token required"})
 			return
 		}
-		token := strings.TrimPrefix(header, bearerPrefix)
 		user, err := service.AuthenticateAPIToken(token, permission)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or insufficient API token"})

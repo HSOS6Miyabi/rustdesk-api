@@ -37,9 +37,11 @@ func (c *FileCache) getValue(key string) (string, error) {
 	lock.Lock()
 	defer lock.Unlock()
 	fileInfo, err := os.Stat(f)
-	if err != nil {
-		//文件不存在
+	if os.IsNotExist(err) {
 		return "", nil
+	}
+	if err != nil {
+		return "", err
 	}
 	difT := time.Now().Sub(fileInfo.ModTime())
 	if difT >= 0 {
@@ -47,8 +49,11 @@ func (c *FileCache) getValue(key string) (string, error) {
 		return "", nil
 	}
 	data, err := os.ReadFile(f)
-	if err != nil {
+	if os.IsNotExist(err) {
 		return "", nil
+	}
+	if err != nil {
+		return "", err
 	}
 	return string(data), nil
 }
@@ -60,18 +65,29 @@ func (c *FileCache) saveValue(key string, value string, exp int) error {
 	lock.Lock()
 	defer lock.Unlock()
 
-	err := os.MkdirAll(c.Dir,0700)
-    if err != nil { return err }
-    err = os.WriteFile(f,([]byte)(value),0600)
+	if err := os.MkdirAll(c.Dir, 0700); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(c.Dir, ".cache-*")
 	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	defer temp.Close()
+	if _, err := temp.WriteString(value); err != nil {
 		return err
 	}
 	if exp <= 0 {
 		exp = MaxTimeOut
 	}
-	expFromNow := time.Now().Add(time.Duration(exp) * time.Second)
-	err = os.Chtimes(f, expFromNow, expFromNow)
-	return err
+	expires := time.Now().Add(time.Duration(exp) * time.Second)
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chtimes(temp.Name(), expires, expires); err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), f)
 }
 
 func (c *FileCache) Set(key string, value interface{}, exp int) error {

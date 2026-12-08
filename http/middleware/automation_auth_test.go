@@ -60,6 +60,9 @@ func TestAutomationTokenRequiresScopeAndAdministrator(t *testing.T) {
 		expected int
 	}{
 		{"authorized read", "GET", "/read", "Bearer " + readToken, http.StatusNoContent},
+		{"case-insensitive scheme", "GET", "/read", "bearer " + readToken, http.StatusNoContent},
+		{"wrong scheme", "GET", "/read", "Custom " + readToken, http.StatusUnauthorized},
+		{"additional credential", "GET", "/read", "Bearer " + readToken + " another", http.StatusUnauthorized},
 		{"read scope cannot write", "POST", "/write", "Bearer " + readToken, http.StatusUnauthorized},
 		{"write scope cannot read", "GET", "/read", "Bearer " + writeToken, http.StatusUnauthorized},
 		{"authorized write", "POST", "/write", "Bearer " + writeToken, http.StatusNoContent},
