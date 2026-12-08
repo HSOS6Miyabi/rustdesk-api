@@ -26,6 +26,10 @@ func TestNativeDefaultAddressBookReadIsComplete(t *testing.T) {
 	got, gotTags, err := ReadNativeDefaultAddressBook(1)
 	if err != nil || len(got) != len(peers) || len(gotTags) != len(tags) { t.Fatalf("truncated default book: %d %d %v",len(got),len(gotTags),err) }
 	if err := DB.Migrator().DropTable(&model.Tag{}); err != nil { t.Fatal(err) }
+	if p, err := ReadNativeDefaultAddressBookPeers(1); err != nil || len(p) != len(peers) {
+		t.Fatalf("incomplete peer-only snapshot: %d %v", len(p), err)
+	}
+	if _, err := ReadNativeDefaultAddressBookPeers(0); err == nil { t.Fatal("accepted empty user ID") }
 	if p,tags,err := ReadNativeDefaultAddressBook(1); err == nil || p != nil || tags != nil {
 		t.Fatal("partial snapshot returned after query error")
 	}

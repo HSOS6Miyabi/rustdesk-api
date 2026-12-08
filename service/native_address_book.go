@@ -12,17 +12,28 @@ import (
 // Return the whole snapshot or an error; never return a truncated list.
 const nativeAddressBookLimit = 5000
 
-func ReadNativeDefaultAddressBook(userID uint) ([]*model.AddressBook, []*model.Tag, error) {
-	if userID == 0 { return nil, nil, errors.New("user ID is required") }
+func readNativeDefaultAddressBookPeers(tx *gorm.DB, userID uint) ([]*model.AddressBook, error) {
+	if userID == 0 { return nil, errors.New("user ID is required") }
 	peers := make([]*model.AddressBook, 0)
+	if err := tx.Where("user_id = ? AND collection_id = 0", userID).
+		Order("row_id ASC").Limit(nativeAddressBookLimit+1).Find(&peers).Error; err != nil {
+		return nil, err
+	}
+	if len(peers) > nativeAddressBookLimit { return nil, errors.New("address book exceeds synchronization limit") }
+	return peers, nil
+}
+
+func ReadNativeDefaultAddressBookPeers(userID uint) ([]*model.AddressBook, error) {
+	return readNativeDefaultAddressBookPeers(DB, userID)
+}
+
+func ReadNativeDefaultAddressBook(userID uint) ([]*model.AddressBook, []*model.Tag, error) {
+	var peers []*model.AddressBook
 	var tags []*model.Tag
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("user_id = ? AND collection_id = 0", userID).
-			Order("row_id ASC").Limit(nativeAddressBookLimit+1).Find(&peers).Error; err != nil {
-			return err
-		}
-		if len(peers) > nativeAddressBookLimit { return errors.New("address book exceeds synchronization limit") }
 		var err error
+		peers, err = readNativeDefaultAddressBookPeers(tx, userID)
+		if err != nil { return err }
 		tags, err = readNativeAddressBookTags(tx, userID, 0)
 		return err
 	})

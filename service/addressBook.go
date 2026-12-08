@@ -213,6 +213,9 @@ func (s *AddressBookService) UpdateFields(u *model.AddressBook, originalOwner ui
 
 // ShareByWebClient 分享
 func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
+	if m == nil || m.Expire < 0 {
+		return errors.New("invalid share lifetime")
+	}
 	m.ShareToken = uuid.New().String()
 	return DB.Create(m).Error
 }
