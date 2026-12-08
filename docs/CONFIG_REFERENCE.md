@@ -27,7 +27,7 @@
 | `app.register-status` | 新账户状态。选择新注册账户的初始状态：1 启用、2 禁用。 | `1` | `RUSTDESK_API_APP_REGISTER_STATUS` | 数据库 |
 | `app.show-swagger` | 接口文档。是否公开管理接口的 Swagger 页面。 | `0` | `RUSTDESK_API_APP_SHOW_SWAGGER` | 数据库 |
 | `app.token-expire` | 登录有效期。普通账户登录令牌的有效时间。 | `168h` | `RUSTDESK_API_APP_TOKEN_EXPIRE` | 数据库 |
-| `app.web-sso` | 网页登录单点登录。控制网页中的单点登录入口。 | `true` | `RUSTDESK_API_APP_WEB_SSO` | 数据库 |
+| `app.web-sso` | 客户端 WebAuth。关闭后服务端拒绝创建及完成 WebAuth 登录请求。 | `true` | `RUSTDESK_API_APP_WEB_SSO` | 数据库 |
 | `app.disable-pwd-login` | 停用密码登录。阻止账户使用密码登录，启用前应确认其他登录方式可用。 | `false` | `RUSTDESK_API_APP_DISABLE_PWD_LOGIN` | 数据库 |
 | `app.captcha-threshold` | 验证码阈值。登录失败达到多少次后要求填写验证码，负数表示关闭。 | `3` | `RUSTDESK_API_APP_CAPTCHA_THRESHOLD` | 数据库 |
 | `app.ban-threshold` | IP 封禁阈值。登录失败达到多少次后封禁 IP 地址，0 表示关闭。 | `0` | `RUSTDESK_API_APP_BAN_THRESHOLD` | 数据库 |
@@ -44,7 +44,7 @@
 | `gin.admin-addr` | 管理端监听地址。保留配置项，当前版本未单独启用管理监听端口。 | 未在配置模板列出 | `RUSTDESK_API_GIN_ADMIN_ADDR` | 本机启动文件（当前未启用） |
 | `gin.mode` | 服务运行模式。选择 release、debug 或 test。 | `release` | `RUSTDESK_API_GIN_MODE` | 本机启动文件 |
 | `gin.resources-path` | 静态资源目录。控制台网页和静态文件所在的目录。 | `resources` | `RUSTDESK_API_GIN_RESOURCES_PATH` | 本机启动文件 |
-| `gin.trust-proxy` | 可信代理。设置可信反向代理地址，影响真实客户端 IP 的识别。 | （空字符串） | `RUSTDESK_API_GIN_TRUST_PROXY` | 本机启动文件 |
+| `gin.trust-proxy` | 可信代理。填写直接连接 API 的代理 IP 地址或 CIDR 网段，多个值以逗号分隔。空值表示不信任转发标头。HTTPS 代理部署须配置此项，以便安全识别客户端 IP 和 HTTPS 会话。 | （空字符串） | `RUSTDESK_API_GIN_TRUST_PROXY` | 本机启动文件 |
 | **数据库** | | | | |
 | `gorm.type` | 数据库类型。选择 sqlite、mysql 或 postgresql。 | `sqlite` | `RUSTDESK_API_GORM_TYPE` | 本机启动文件 |
 | `gorm.max-idle-conns` | 空闲数据库连接数。连接池允许保留的空闲连接数。 | `10` | `RUSTDESK_API_GORM_MAX_IDLE_CONNS` | 本机启动文件 |
@@ -150,3 +150,21 @@
 ## 客户端安装文件目录
 
 `runtime.client-build-dir` 对应 `RUSTDESK_CLIENT_BUILD_DIR`，用于修改服务器保存官方安装文件和构建完成文件的目录。默认使用 `data/client-builds`。修改前应迁移现有文件并检查目录读写权限，随后重新启动 API。Docker 用户应将目标目录挂载为持久化存储，以免容器更新后丢失已经生成的安装文件。
+
+## 文件存储
+
+| 配置标识 | 名称和作用 | 配置文件模板值 | 环境变量 | 网页设置保存位置 |
+| --- | --- | --- | --- | --- |
+| `storage.type` | 文件存储类型。选择本地文件系统 local 或 S3 兼容对象存储 s3。 | local | `RUSTDESK_API_STORAGE_TYPE` | 本机启动文件 |
+| `storage.local-dir` | 本地文件目录。应用私有文件的持久保存目录。 | data/files | `RUSTDESK_API_STORAGE_LOCAL_DIR` | 本机启动文件 |
+| `storage.max-bytes` | 单个文件大小上限。存储服务单次写入允许的最大字节数（1 至 1073741824）。 | 67108864 | `RUSTDESK_API_STORAGE_MAX_BYTES` | 本机启动文件 |
+| `storage.timeout-seconds` | 对象存储请求超时。S3 HTTP 请求超时秒数（1 至 600）。 | 60 | `RUSTDESK_API_STORAGE_TIMEOUT_SECONDS` | 本机启动文件 |
+| `storage.s3-endpoint` | S3 服务地址。S3 兼容服务的 HTTP 或 HTTPS 地址，不包含路径。 | （空字符串） | `RUSTDESK_API_STORAGE_S3_ENDPOINT` | 本机启动文件 |
+| `storage.s3-region` | S3 签名区域。用于对象存储请求签名的区域。 | us-east-1 | `RUSTDESK_API_STORAGE_S3_REGION` | 本机启动文件 |
+| `storage.s3-bucket` | S3 存储桶。应用文件所在的私有存储桶。 | （空字符串） | `RUSTDESK_API_STORAGE_S3_BUCKET` | 本机启动文件 |
+| `storage.s3-prefix` | S3 对象前缀。在存储桶中为应用文件设置独立目录前缀。 | （空字符串） | `RUSTDESK_API_STORAGE_S3_PREFIX` | 本机启动文件 |
+| `storage.s3-access-key-id` | S3 访问标识。访问私有存储桶的访问标识。 | 空（敏感值） | `RUSTDESK_API_STORAGE_S3_ACCESS_KEY_ID` | 本机启动文件 |
+| `storage.s3-secret-access-key` | S3 访问密钥。用于对象存储请求签名的秘密密钥。 | 空（敏感值） | `RUSTDESK_API_STORAGE_S3_SECRET_ACCESS_KEY` | 本机启动文件 |
+| `storage.s3-session-token` | S3 临时会话令牌。临时访问凭据使用的会话令牌。 | 空（敏感值） | `RUSTDESK_API_STORAGE_S3_SESSION_TOKEN` | 本机启动文件 |
+
+参见 [文件存储说明](FILE_STORAGE.md)。

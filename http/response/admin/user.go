@@ -19,7 +19,7 @@ func (lp *LoginPayload) FromUser(user *model.User) {
 	lp.GroupID = user.GroupId
 	lp.Username = user.Username
 	lp.Email = user.Email
-	lp.Avatar = user.Avatar
+	lp.Avatar = user.AvatarURL()
 	lp.Nickname = user.Nickname
 	lp.HasLocalPassword = user.Password != ""
 }

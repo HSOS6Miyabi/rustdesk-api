@@ -18,6 +18,7 @@ type Oauth struct {
 
 // Info
 func (o *Oauth) Info(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	code := c.Query("code")
 	if code == "" {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
@@ -25,6 +26,10 @@ func (o *Oauth) Info(c *gin.Context) {
 	}
 	v := service.AllService.OauthService.GetOauthCache(code)
 	if v == nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+		return
+	}
+	if v.Action != service.OauthActionTypeLogin || (v.UserId != 0 && v.UserId != service.AllService.UserService.CurUser(c).Id) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
@@ -48,6 +53,10 @@ func (o *Oauth) ToBind(c *gin.Context) {
 	err := c.ShouldBindJSON(f)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if f.Op == model.OauthTypeWebauth {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
@@ -98,7 +107,7 @@ func (o *Oauth) Confirm(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
-	if v.Action != service.OauthActionTypeLogin || v.Op != model.OauthTypeWebauth || v.UserId != 0 {
+	if v.Action != service.OauthActionTypeLogin || v.Op != model.OauthTypeWebauth || v.UserId != 0 || !global.Config.App.WebSso || v.DeviceType == model.LoginLogClientWebAdmin {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
@@ -143,12 +152,22 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
 		return
 	}
+	oauthCache.Action = service.OauthActionTypeProcessing
+	if err := oauthService.SetOauthCache(j.Code, oauthCache, 0); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+		return
+	}
 	err = oauthService.BindOauthUser(user.Id, oauthUser, oauthCache.Op)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "BindFail"))
 		return
 	}
 
+	if err := service.AllService.GroupService.AutoJoinOAuthGroups(user.Id, oauthCache.Op); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "BindFail"))
+		return
+	}
+	oauthCache.Action = service.OauthActionTypeLogin
 	oauthCache.UserId = user.Id
 	if err := oauthService.SetOauthCache(j.Code, oauthCache, 0); err != nil {
 		response.Error(c, "无法更新授权状态，请重试")
@@ -174,7 +193,10 @@ func (o *Oauth) Cancel(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	service.AllService.OauthService.DeleteOauthCache(form.Code)
+	if err := service.AllService.OauthService.ConsumeOauthCache(form.Code, pending); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+		return
+	}
 	response.Success(c, nil)
 }
 

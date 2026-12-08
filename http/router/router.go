@@ -7,12 +7,15 @@ import (
     "github.com/gin-gonic/gin"
     "github.com/lejianwen/rustdesk-api/v2/global"
     "github.com/lejianwen/rustdesk-api/v2/http/controller/web"
+    "github.com/lejianwen/rustdesk-api/v2/http/controller/admin"
     "github.com/lejianwen/rustdesk-api/v2/http/middleware"
 )
 
 func WebInit(g *gin.Engine) {
     index := &web.Index{}
     g.GET("/", index.Index)
+    g.GET("/avatar/:id/:version", (&admin.Avatar{}).Image)
+    g.HEAD("/avatar/:id/:version", (&admin.Avatar{}).Image)
 
     if global.Config.App.WebClient == 1 {
         protected := middleware.WebClientSessionAuth()

@@ -39,7 +39,7 @@ func (ct *Peer) List(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
-	res := service.AllService.PeerService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.PeerService.ListWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", u.Id)
 		service.DirectoryPeerKeyword(tx,query.Keyword)
 		service.DirectoryPeerTime(tx, query.TimeAgo, time.Now().Unix())
@@ -53,6 +53,7 @@ func (ct *Peer) List(c *gin.Context) {
 			service.DirectoryPeerUUIDs(tx, query.Uuids)
 		}
 	},query.SortBy,query.SortDir)
+	if err != nil { response.Error(c, "数据库查询失败"); return }
 	response.Success(c, res)
 }
 

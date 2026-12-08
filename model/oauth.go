@@ -107,7 +107,7 @@ func (ou *OauthUser) ToUser(user *User, overideUsername bool) {
 	}
 	user.Email = ou.Email
 	user.Nickname = ou.Name
-	user.Avatar = ou.Picture
+	user.Avatar = ExternalAvatarURL(ou.Picture)
 }
 
 type OauthUserBase struct {
@@ -167,6 +167,7 @@ type LinuxdoUser struct {
 	Id       int    `json:"id"`
 	Username string `json:"username"`
 	Avatar   string `json:"avatar_url"`
+	VerifiedEmail bool `json:"email_verified"`
 }
 
 func (lu *LinuxdoUser) ToOauthUser() *OauthUser {
@@ -175,7 +176,7 @@ func (lu *LinuxdoUser) ToOauthUser() *OauthUser {
 		Name:          lu.Name,
 		Username:      strings.ToLower(lu.Username),
 		Email:         lu.Email,
-		VerifiedEmail: true, // linux.do 用户邮箱默认已验证
+		VerifiedEmail: lu.VerifiedEmail,
 		Picture:       lu.Avatar,
 	}
 }

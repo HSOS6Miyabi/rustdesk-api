@@ -64,6 +64,7 @@ func (ct *Login) Login(c *gin.Context) {
 			UserId:u.Id,Client:model.LoginLogClientWebAdmin,
 			Ip:clientIp,Type:model.LoginLogTypeAccount,Platform:f.Platform,
 		})
+		if session == nil { response.Fail(c, 101, response.TranslateMsg(c, "LoginFailed")); return }
 		loginLimiter.RemoveAttempts(clientIp)
 		responseLoginSuccess(c,u,session.Token)
 		return
@@ -150,6 +151,7 @@ func (ct *Login) Login(c *gin.Context) {
 		Platform: f.Platform,
 	})
 
+	if ut == nil { response.Fail(c, 101, response.TranslateMsg(c, "LoginFailed")); return }
 	// 登录成功，清除登录限制
 	loginLimiter.RemoveAttempts(clientIp)
 	responseLoginSuccess(c, u, ut.Token)
@@ -254,6 +256,11 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 		return
 	}
 
+	if f.Op == model.OauthTypeWebauth {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	c.Header("Cache-Control", "no-store")
 	err, state, verifier, nonce, url := service.AllService.OauthService.BeginAuth(f.Op)
 	if err != nil {
 		response.Error(c, response.TranslateMsg(c, err.Error()))
@@ -264,12 +271,12 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 	if err := service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
 		Action:     service.OauthActionTypeLogin,
 		Op:         f.Op,
-		Id:         f.Id,
+		Id:         "webadmin",
 		DeviceType: model.LoginLogClientWebAdmin,
 		ReturnTo:   returnTo,
 		// DeviceOs: ct.Platform(c),
 		DeviceOs: f.DeviceInfo.Os,
-		Uuid:     f.Uuid,
+		Uuid:     "",
 		Verifier: verifier,
 		Nonce:    nonce,
 	}, 5*60); err != nil {
@@ -299,7 +306,7 @@ func (ct *Login) OidcAuthQuery(c *gin.Context) {
 		return
 	}
 	o := &api.Oauth{}
-	u, ut := o.OidcAuthQueryPre(c)
+	u, ut := o.OidcAuthQueryPre(c, true)
 	if ut == nil {
 		return
 	}

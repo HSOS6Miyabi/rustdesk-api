@@ -2,7 +2,7 @@ name: Verify WebAuth authorization
 
 on:
   push:
-    branches: [master, fix/webauth-authorization]
+    branches: [master]
     paths:
       - 'http/**'
       - 'service/**'
@@ -68,4 +68,4 @@ jobs:
             resources/admin/test-screenshots/webauth/
             oauth-test-results/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14

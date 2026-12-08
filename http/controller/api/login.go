@@ -63,6 +63,7 @@ func (l *Login) Login(c *gin.Context) {
 			UserId:user.Id,Client:f.DeviceInfo.Type,DeviceId:f.Id,
 			Uuid:f.Uuid,Ip:clientIp,Type:model.LoginLogTypeAccount,Platform:f.DeviceInfo.Os,
 		})
+		if session == nil { response.Error(c, response.TranslateMsg(c, "LoginFailed")); return }
 		loginLimiter.RemoveAttempts(clientIp)
 		c.JSON(http.StatusOK,apiResp.LoginRes{
 			AccessToken:session.Token,Type:"access_token",
@@ -136,6 +137,8 @@ func (l *Login) Login(c *gin.Context) {
 		Platform: f.DeviceInfo.Os,
 	})
 
+	if ut == nil { response.Error(c, response.TranslateMsg(c, "LoginFailed")); return }
+	loginLimiter.RemoveAttempts(clientIp)
 	c.JSON(http.StatusOK, apiResp.LoginRes{
 		AccessToken: ut.Token,
 		Type:        "access_token",
@@ -189,8 +192,12 @@ func (l *Login) LoginOptions(c *gin.Context) {
 func (l *Login) Logout(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	token, ok := c.Get("token")
-	if accessToken, valid := token.(string); ok && valid {
-		service.AllService.UserService.Logout(u, accessToken)
+	accessToken, valid := token.(string)
+	if !ok || !valid || accessToken == "" || u == nil || u.Id == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"}); return
+	}
+	if err := service.AllService.UserService.Logout(u, accessToken); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Unable to revoke login session"}); return
 	}
 	c.JSON(http.StatusOK, nil)
 

@@ -126,10 +126,23 @@ func TestWebClientStaticRequiresActiveBrowserLogin(t *testing.T) {
 }
 
 func TestWebClientSessionCookieUsesSecureHttpOnlySessions(t *testing.T) {
+    old := global.Config.Gin.TrustProxy
+    global.Config.Gin.TrustProxy = "192.0.2.1"
+    t.Cleanup(func(){global.Config.Gin.TrustProxy = old})
     gin.SetMode(gin.TestMode)
     engine:=gin.New()
     engine.GET("/issue",func(c *gin.Context){middleware.SetWebClientSessionCookie(c,"valid-cookie-token");c.Status(204)})
     engine.GET("/logout",func(c *gin.Context){middleware.ClearWebClientSessionCookie(c);c.Status(204)})
+    spoof:=httptest.NewRequest("GET","http://localhost/issue",nil)
+    spoof.RemoteAddr="198.51.100.1:1234"
+    spoof.Header.Set("X-Forwarded-Proto","https")
+    reply:=httptest.NewRecorder()
+    engine.ServeHTTP(reply,spoof)
+    if reply.Result().Cookies()[0].Secure { t.Fatal("untrusted forwarding header was accepted") }
+    tlsReq:=httptest.NewRequest("GET","https://localhost/issue",nil)
+    reply=httptest.NewRecorder()
+    engine.ServeHTTP(reply,tlsReq)
+    if !reply.Result().Cookies()[0].Secure { t.Fatal("TLS session was not secured") }
     for _,protocol:=range []string{"http","https"}{
         req:=httptest.NewRequest("GET","http://localhost/issue",nil)
         req.Header.Set("X-Forwarded-Proto",protocol)

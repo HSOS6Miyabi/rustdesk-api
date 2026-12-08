@@ -121,6 +121,7 @@ func main() {
 	if global.LoginLimiter!=nil {global.LoginLimiter.Close()}
 	if closer,ok:=global.Cache.(interface{Close() error});ok {_=closer.Close()}
 	if global.Redis!=nil {_=global.Redis.Close()}
+	if service.FileStorage != nil { service.FileStorage.Close() }
 	if err!=nil {
 		if global.Logger!=nil {global.Logger.Error(err)}
 		os.Exit(1)
@@ -182,6 +183,7 @@ func InitGlobal() error {
 	if err := DatabaseAutoUpdate(); err != nil { return fmt.Errorf("database startup migration: %w", err) }
 	service.DB = global.DB
 	if err := service.LoadConfiguredSettings(&global.Config); err != nil { return fmt.Errorf("load application settings: %w", err) }
+	if err := service.ConfigureFileStorage(global.Config.Storage); err != nil { return err }
 	if err := initOptionalCache(); err != nil { return err }
 	//validator
 	global.ApiInitValidator()

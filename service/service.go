@@ -52,16 +52,25 @@ func New(c *config.Config, g *gorm.DB, l *log.Logger, j *jwt.Jwt, lo lock.Locker
 	return AllService
 }
 
+const MaxPageSize uint = 1000
+
+func NormalizePagination(page, pageSize uint) (uint, uint) {
+	if page == 0 { page = 1 }
+	if pageSize == 0 { pageSize = 10 }
+	if pageSize > MaxPageSize { pageSize = MaxPageSize }
+	maxInt := ^uint(0) >> 1
+	if page > maxInt { page = maxInt }
+	return page, pageSize
+}
+
 func Paginate(page, pageSize uint) func(db *gorm.DB) *gorm.DB {
+	page, pageSize = NormalizePagination(page, pageSize)
 	return func(db *gorm.DB) *gorm.DB {
-		if page == 0 {
-			page = 1
+		maxInt := ^uint(0) >> 1
+		if page-1 > maxInt/pageSize {
+			return db.Where("1 = 0").Limit(int(pageSize))
 		}
-		if pageSize == 0 {
-			pageSize = 10
-		}
-		offset := (page - 1) * pageSize
-		return db.Offset(int(offset)).Limit(int(pageSize))
+		return db.Offset(int((page-1)*pageSize)).Limit(int(pageSize))
 	}
 }
 

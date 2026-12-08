@@ -21,6 +21,7 @@ type contactAccount struct {
 	UserId uint `json:"user_id"`
 	Username string `json:"username"`
 	Nickname string `json:"nickname"`
+	Avatar string `json:"avatar"`
 }
 
 func (ct *Contact) List(c *gin.Context) {
@@ -29,18 +30,19 @@ func (ct *Contact) List(c *gin.Context) {
 	incoming := make([]contactAccount, 0)
 	db := service.DB
 	err := db.Table("contacts").
-		Select("users.id AS user_id, users.username, users.nickname").
+		Select("users.id AS user_id, users.username, users.nickname, users.avatar").
 		Joins("JOIN users ON users.id = contacts.recipient_user_id").
 		Where("contacts.owner_user_id = ?", current.Id).
 		Order("users.username").Scan(&outgoing).Error
 	if err == nil {
 		err = db.Table("contacts").
-			Select("users.id AS user_id, users.username, users.nickname").
+			Select("users.id AS user_id, users.username, users.nickname, users.avatar").
 			Joins("JOIN users ON users.id = contacts.owner_user_id").
 			Where("contacts.recipient_user_id = ?", current.Id).
 			Order("users.username").Scan(&incoming).Error
 	}
 	if err != nil { response.Fail(c, 101, err.Error()); return }
+	for _, list := range [][]contactAccount{outgoing,incoming} {for i:=range list {list[i].Avatar=(&model.User{IdModel:model.IdModel{Id:list[i].UserId},Avatar:list[i].Avatar}).AvatarURL()}}
 	response.Success(c, gin.H{"outgoing": outgoing, "incoming": incoming})
 }
 

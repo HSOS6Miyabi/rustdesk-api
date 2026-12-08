@@ -131,7 +131,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
     const location = new URL(String(url), "https://example.test");
     const endpoint = location.pathname.replace(/^\/api\/admin/, "");
     calls.push({ endpoint, method: options?.method || "GET", query:location.search, body:options?.body?JSON.parse(options.body):undefined });
-    if(behavior.beforeRequest)await behavior.beforeRequest(endpoint);
+    if(behavior.beforeRequest)await behavior.beforeRequest(endpoint,options);
     if(endpoint==="/oidc/auth-query"){
       if(behavior.oidcNetworkError)throw Error("Network unavailable");
       if(behavior.oidcError)return {ok:true,status:200,async json(){
@@ -1608,4 +1608,71 @@ test("late authorization details cannot replace a newer request",async()=>{
   await app.windowEvents.hashchange();await app.settle();
   unblock();await app.settle();await app.action("authorization-confirm");
   assert.deepEqual(app.calls.find(r=>r.endpoint==="/oauth/confirm").body,{code:"SecondRequest12345"});
+});
+
+
+test("storage settings save edited backend and credentials in a single request",async()=>{
+  const writes=[];
+  const app=createConsole(true,{}, {}, {beforeRequest(endpoint,options){
+    if(endpoint==="/settings/overrides")writes.push(JSON.parse(options.body));
+  }});
+  const fields=[
+    {key:"storage.type",name:"文件存储类型",current_value:"local"},
+    {key:"storage.s3-endpoint",name:"S3 服务地址",current_value:""},
+    {key:"storage.s3-bucket",name:"S3 存储桶",current_value:""},
+    {key:"storage.s3-access-key-id",name:"S3 访问标识",sensitive:true},
+    {key:"storage.s3-secret-access-key",name:"S3 访问密钥",sensitive:true},
+    {key:"storage.s3-session-token",name:"S3 临时会话令牌",sensitive:true,override_enabled:true},
+    {key:"storage.local-dir",name:"本地文件目录",current_value:"data/files"}
+  ];
+  app.fixtures["/settings/effective"].items.push(...fields.map(x=>({category:"文件存储",active:true,bootstrap:true,value_type:"string",source:"配置文件",...x})));
+  await app.settle();await app.open("settings");
+  await app.events.click({target:{closest:()=>({dataset:{action:"settings-tab",tab:"storage"}})}});
+  await app.events.click({target:{closest:()=>({dataset:{action:"settings-category",category:"文件存储"}})}});
+  assert.match(app.root.innerHTML,/保存文件存储配置/);
+  assert.match(app.root.innerHTML,/清空此凭据/);
+  const values={"storage.type":"s3","storage.s3-endpoint":"https://storage.example.test","storage.s3-bucket":"avatars","storage.s3-access-key-id":"new-access","storage.s3-secret-access-key":"new-secret","storage.s3-session-token":"","storage.local-dir":"data/files"};
+  const original=app.document.getElementById;
+  app.document.getElementById=id=>id==="setting-value-storage.s3-session-token-clear"?{checked:true}:
+    Object.prototype.hasOwnProperty.call(values,id.replace("setting-value-",""))?{value:values[id.replace("setting-value-","")]}:original(id);
+  await app.action("storage-settings-save");
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].bootstrap_version,0);
+  assert.deepEqual(Object.fromEntries(writes[0].changes.map(x=>[x.key,x.value])),{
+    "storage.type":"s3","storage.s3-endpoint":"https://storage.example.test","storage.s3-bucket":"avatars","storage.s3-access-key-id":"new-access","storage.s3-secret-access-key":"new-secret","storage.s3-session-token":""
+  });
+});
+
+
+test("avatar crop averages high frequency content in linear light and preserves alpha",()=>{
+  const {areaResize,cropRect,safeURL,SIZE,QUALITY}=require("./avatar.js");
+  assert.equal(SIZE,256);assert.equal(QUALITY,0.78);
+  const checker=new Uint8ClampedArray(8*8*4);
+  for(let y=0;y<8;y++)for(let x=0;x<8;x++){
+    const p=(y*8+x)*4,v=(x+y)%2?255:0;checker.set([v,v,v,255],p);
+  }
+  const resized=areaResize(checker,8,8,2,2);
+  for(let i=0;i<resized.length;i+=4)assert.deepEqual([...resized.slice(i,i+4)],[188,188,188,255]);
+  const edge=areaResize(new Uint8ClampedArray([255,0,0,255,0,0,255,0]),2,1,1,1);
+  assert.deepEqual([...edge],[255,0,0,128]);
+  assert.deepEqual(cropRect(1024,512,2,512,256),{size:256,x:384,y:128});
+  assert.deepEqual(cropRect(1024,512,20,-99,9999),{size:256,x:0,y:256});
+  assert.deepEqual(cropRect(120,80,3,60,40),{size:80,x:20,y:0});
+  assert.equal(safeURL("/avatar/3/"+"a".repeat(48)+".webp"),"/avatar/3/"+"a".repeat(48)+".webp");
+  for(const bad of ["javascript:alert(1)","//example.test/a","/upload/x","https://user:pass@example.test/a","http://example.test/x"])assert.equal(safeURL(bad),"");
+});
+
+test("user links and account profile render compact avatars without changing device references",async()=>{
+  const app=createConsole(true);
+  const url="/avatar/3/"+"a".repeat(48)+".webp";
+  app.fixtures["/user/current"]={...app.fixtures["/user/current"],id:3,avatar:url};
+  await app.settle();await app.settle();
+  await app.open("profile");
+  assert.match(app.root.innerHTML,/user-avatar profile-avatar/);
+  assert.match(app.root.innerHTML,/data-action="avatar-edit"/);
+  assert.match(app.root.innerHTML,/data-action="avatar-remove"/);
+  assert.ok(app.root.innerHTML.includes(url));
+  await app.open("myconnections");
+  assert.match(app.root.innerHTML,/data-avatar-ref="(?:id|name):/);
+  assert.match(app.root.innerHTML,/device-status-dot/);
 });

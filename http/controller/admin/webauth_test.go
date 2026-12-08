@@ -55,6 +55,7 @@ func newWebAuthTestServer(t *testing.T) *webAuthTestServer {
 		global.Config, global.Logger, global.Cache, global.Localizer = oldGlobalConfig, oldGlobalLogger, oldCache, oldLocalizer
 	})
 	conf := &config.Config{}
+	conf.App.WebSso = true
 	conf.Rustdesk.ApiServer = "https://api.example.test"
 	conf.Gin.ResourcesPath = "../../../resources"
 	conf.Lang = "en"
@@ -244,4 +245,14 @@ func TestWebAuthDisabledUserCannotReceiveSession(t *testing.T) {
 	if rec := s.send(t, "GET", poll, nil, false); rec.Code != http.StatusBadRequest {
 		t.Fatal(rec.Body.String())
 	}
+}
+
+
+// A disabled WebAuth option must also reject direct API requests.
+func TestWebAuthDisabledRejectsAuthorization(t *testing.T) {
+    s := newWebAuthTestServer(t)
+    service.Config.App.WebSso = false
+    global.Config.App.WebSso = false
+    rec := s.send(t, "POST", "/api/oidc/auth", gin.H{"op":"webauth","id":"123456","uuid":"device-uuid"}, false)
+    if rec.Code == http.StatusOK { t.Fatal(rec.Body.String()) }
 }

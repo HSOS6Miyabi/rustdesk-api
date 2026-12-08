@@ -107,6 +107,8 @@ func UserBind(rg *gin.RouterGroup) {
 	{
 		cont := &admin.User{}
 		aR.GET("/current", cont.Current)
+		aR.POST("/avatar", (&admin.Avatar{}).Upload)
+		aR.DELETE("/avatar", (&admin.Avatar{}).Remove)
 		aR.POST("/changeCurPwd", cont.ChangeCurPwd)
 		aR.POST("/myOauth", cont.MyOauth)
 		//aR.GET("/myPeer", cont.MyPeer)
@@ -368,6 +370,7 @@ func MyBind(rg *gin.RouterGroup) {
 		cont := &my.Directory{}
 		rg.GET("/my/directory/users", cont.Users)
 		rg.GET("/my/directory/user", cont.User)
+		rg.POST("/my/directory/avatars", (&admin.Avatar{}).Lookup)
 		rg.GET("/my/directory/user/relations", cont.UserRelations)
 		rg.GET("/my/directory/devices", cont.Devices)
 		rg.GET("/my/directory/device", cont.Device)

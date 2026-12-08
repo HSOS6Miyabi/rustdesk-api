@@ -8,3 +8,7 @@ data/rustdeskapi.db
 resources/geoip/*.mmdb
 
 /oauth-test-results/
+
+# Application-owned files and private startup configuration.
+/data/files/
+/data/settings-bootstrap.json*

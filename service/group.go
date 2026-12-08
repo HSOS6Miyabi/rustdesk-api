@@ -17,18 +17,21 @@ func (us *GroupService) InfoById(id uint) *model.Group {
 	return u
 }
 
-func (us *GroupService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (res *model.GroupList) {
-	res = &model.GroupList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+func (us *GroupService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) *model.GroupList {
+	res, _ := us.ListWithError(page, pageSize, where, sort...)
+	return res
+}
+
+func (us *GroupService) ListWithError(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (*model.GroupList, error) {
+	page, pageSize = NormalizePagination(page, pageSize)
+	res := &model.GroupList{}
+	res.Page, res.PageSize = int64(page), int64(pageSize)
+	res.Groups = make([]*model.Group,0)
 	tx := DB.Model(&model.Group{})
-	if where != nil {
-		where(tx)
-	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,pageSize),SortScope(sort...))
-	tx.Find(&res.Groups)
-	return
+	if where != nil { where(tx) }
+	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
+	if err := tx.Order("id ASC").Scopes(Paginate(page,pageSize),SortScope(sort...)).Find(&res.Groups).Error; err != nil { return res, err }
+	return res, nil
 }
 
 // Create 创建
@@ -84,18 +87,21 @@ func (us *GroupService) DeviceGroupInfoById(id uint) *model.DeviceGroup {
 	return u
 }
 
-func (us *GroupService) DeviceGroupList(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (res *model.DeviceGroupList) {
-	res = &model.DeviceGroupList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+func (us *GroupService) DeviceGroupList(page, pageSize uint, where func(tx *gorm.DB), sort ...string) *model.DeviceGroupList {
+	res, _ := us.DeviceGroupListWithError(page, pageSize, where, sort...)
+	return res
+}
+
+func (us *GroupService) DeviceGroupListWithError(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (*model.DeviceGroupList, error) {
+	page, pageSize = NormalizePagination(page, pageSize)
+	res := &model.DeviceGroupList{}
+	res.Page, res.PageSize = int64(page), int64(pageSize)
+	res.DeviceGroups = make([]*model.DeviceGroup,0)
 	tx := DB.Model(&model.DeviceGroup{})
-	if where != nil {
-		where(tx)
-	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,pageSize),SortScope(sort...))
-	tx.Find(&res.DeviceGroups)
-	return
+	if where != nil { where(tx) }
+	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
+	if err := tx.Order("id ASC").Scopes(Paginate(page,pageSize),SortScope(sort...)).Find(&res.DeviceGroups).Error; err != nil { return res, err }
+	return res, nil
 }
 
 func (us *GroupService) DeviceGroupCreate(u *model.DeviceGroup) error {

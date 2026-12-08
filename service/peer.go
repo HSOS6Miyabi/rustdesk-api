@@ -44,30 +44,19 @@ func (ps *PeerService) FindByUserIdAndUuid(uuid string, userId uint) *model.Peer
 	return p
 }
 
-// UuidBindUserId 绑定用户id
-func (ps *PeerService) UuidBindUserId(deviceId string, uuid string, userId uint) {
-	peer := ps.FindByUuid(uuid)
-	// 如果存在则更新
-	if peer.RowId > 0 {
-		peer.UserId = userId
-		ps.Update(peer)
-	} else {
-		// 不存在则创建
-		/*if deviceId != "" {
-			DB.Create(&model.Peer{
-				Id:     deviceId,
-				Uuid:   uuid,
-				UserId: userId,
-			})
-		}*/
-	}
+// A regular client login may associate an unowned device with its account.
+// Deployment and explicit assignment are authoritative for managed devices.
+func bindLoginDevice(tx *gorm.DB, deviceID, uuid string, userID uint) error {
+	if deviceID == "" || uuid == "" || userID == 0 ||
+		(Config != nil && Config.App.RequireDeviceDeployment) { return nil }
+	return tx.Model(&model.Peer{}).
+		Where("id = ? AND uuid = ? AND user_id = ?", deviceID, uuid, 0).
+		Update("user_id", userID).Error
 }
 
-// UuidUnbindUserId 解绑用户id, 用于用户注销
-func (ps *PeerService) UuidUnbindUserId(uuid string, userId uint) {
-	peer := ps.FindByUserIdAndUuid(uuid, userId)
-	if peer.RowId > 0 {
-		DB.Model(peer).Update("user_id", 0)
+func (ps *PeerService) UuidBindUserId(deviceId string, uuid string, userId uint) {
+	if err := bindLoginDevice(DB, deviceId, uuid, userId); err != nil && Logger != nil {
+		Logger.WithError(err).Warn("cannot associate device with account")
 	}
 }
 
@@ -84,23 +73,26 @@ func (ps *PeerService) ListByUserIds(userIds []uint, page, pageSize uint) (res *
 	tx := DB.Model(&model.Peer{})
 	tx.Where("user_id in (?)", userIds)
 	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
+	tx.Order("row_id ASC").Scopes(Paginate(page, pageSize))
 	tx.Find(&res.Peers)
 	return
 }
 
-func (ps *PeerService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (res *model.PeerList) {
-	res = &model.PeerList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+func (ps *PeerService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) *model.PeerList {
+	res, _ := ps.ListWithError(page, pageSize, where, sort...)
+	return res
+}
+
+func (ps *PeerService) ListWithError(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (*model.PeerList, error) {
+	page, pageSize = NormalizePagination(page, pageSize)
+	res := &model.PeerList{}
+	res.Page, res.PageSize = int64(page), int64(pageSize)
+	res.Peers = make([]*model.Peer,0)
 	tx := DB.Model(&model.Peer{})
-	if where != nil {
-		where(tx)
-	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,pageSize),SortScope(sort...))
-	tx.Find(&res.Peers)
-	return
+	if where != nil { where(tx) }
+	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
+	if err := tx.Order("row_id ASC").Scopes(Paginate(page,pageSize),SortScope(sort...)).Find(&res.Peers).Error; err != nil { return res, err }
+	return res, nil
 }
 
 // ListFilterByUserId 根据用户id过滤Peer列表
