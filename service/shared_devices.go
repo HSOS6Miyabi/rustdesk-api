@@ -127,13 +127,11 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 	if len(sortArgs)>=2 { sortField=sortArgs[0];sortDir=strings.ToLower(sortArgs[1]) }
 	sortValid:=sortDir=="asc"||sortDir=="desc"
 	query := DB.Model(&model.Peer{}).Where("peers.user_id IN ?", ids)
-	if sortValid&&sortField=="owner_username" {
-		query=query.Joins("LEFT JOIN users AS owners ON owners.id = peers.user_id").Select("peers.*")
-	}
 	query = directoryPeerKeyword(query, filter, "peers.")
 	if err := query.Count(&result.Total).Error; err != nil { return nil, err }
 	ordered:=query.Order("peers.last_online_time DESC, peers.row_id DESC")
 	if sortValid&&sortField=="owner_username" {
+		ordered = ordered.Joins("LEFT JOIN users AS owners ON owners.id = peers.user_id").Select("peers.*")
 		ApplyComputedSort(ordered,"LOWER(owners.username)",nil,sortDir,"peers.row_id")
 	}
 	if sortValid&&sortField=="sources" {
