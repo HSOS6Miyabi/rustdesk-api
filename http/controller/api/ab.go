@@ -12,6 +12,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/service"
 	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"gorm.io/gorm"
@@ -405,7 +406,12 @@ func (a *Ab) Settings(c *gin.Context) {
 // @Security BearerAuth
 func (a *Ab) SharedProfiles(c *gin.Context) {
 
-	var res []*api.SharedProfilesPayload
+	res := make([]*api.SharedProfilesPayload, 0)
+	page, size, err := nativeAddressBookPage(c)
+	if err != nil {
+		response.Error(c, err.Error())
+		return
+	}
 
 	user := service.AllService.UserService.CurUser(c)
 	allowedOwners, anchorMode, err := anchorDirectoryScope(user)
@@ -468,10 +474,18 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 		})
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"total": 0, //len(res),
-		"data":  res,
-	})
+	total := len(res)
+	// Sort by the complete GUID for stable pages across database drivers.
+	sort.Slice(res, func(i, j int) bool { return res[i].Guid < res[j].Guid })
+	if page-1 > uint(total)/size {
+		res = res[:0]
+	} else {
+		start := (page-1)*size
+		end := start+size
+		if end > uint(total) { end = uint(total) }
+		res = res[start:end]
+	}
+	c.JSON(http.StatusOK, gin.H{"total": total, "data": res})
 }
 
 // ParseGuid
