@@ -141,10 +141,8 @@ func TestTOTPChallengeRejectsChangedAccountCredentials(t *testing.T) {
 	if _, err := CompleteTOTPLoginChallenge(old,user.Username,recovery[0]); err == nil {
 		t.Fatal("previous password challenge remained valid")
 	}
-	stale, err := StartTOTPLoginChallenge(user)
-	if err != nil { t.Fatal(err) }
-	if _, err := CompleteTOTPLoginChallenge(stale,user.Username,recovery[0]); err == nil {
-		t.Fatal("challenge issued from stale password authentication was accepted")
+	if _, err := StartTOTPLoginChallenge(user); err == nil {
+		t.Fatal("stale password authentication could issue a challenge")
 	}
 	current := (&UserService{}).InfoById(user.Id)
 	fresh, err := StartTOTPLoginChallenge(current)

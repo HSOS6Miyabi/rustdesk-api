@@ -246,6 +246,10 @@ func StartTOTPLoginChallenge(user *model.User)(string,error){
 	if user == nil || user.Id == 0 || user.Status != model.COMMON_STATUS_ENABLE {
 		return "",errors.New("account is unavailable")
 	}
+	current:=(&UserService{}).InfoById(user.Id)
+	if !sameAccountCredentials(user,current) || current.Status != model.COMMON_STATUS_ENABLE {
+		return "",errors.New("account credentials have changed")
+	}
 	if enabled,err:=TOTPEnabled(user.Id);err!=nil{return "",err}else if !enabled{
 		return "",errors.New("TOTP is not enabled")
 	}

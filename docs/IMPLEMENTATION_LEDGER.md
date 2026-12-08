@@ -73,7 +73,7 @@ API v3.0.0-api.114 将数据库迁移版本更新为 **291**。个人设置支�
 
 正式发行版本已经完成自动化测试。日常维护时，应核对对应的版本标签、GitHub Actions 和本台账；Server `v1.1.17-api.21` 的组合 Docker 镜像仍包含 API `v3.0.0-api.103`；独立 API 最新正式版为 `v3.0.0-api.127`。
 
-当前 API 数据库迁移版本：**292**。版本内容及对应发行测试见 [v3.0.0-api.127](https://github.com/HSOS6Miyabi/rustdesk-api/releases/tag/v3.0.0-api.127) 和 [正式发行工作流](https://github.com/HSOS6Miyabi/rustdesk-api/actions/workflows/verify-release.yml)。程序启动时会检查数据库的表、字段和索引，缺少时会自动执行迁移。已有用户、OAuth 配置、设备、审计记录及日志清理配置保持不变。
+当前 API 源码的数据库迁移版本：**293**。已发布的数据库版本 292 及对应发行测试见 [v3.0.0-api.127](https://github.com/HSOS6Miyabi/rustdesk-api/releases/tag/v3.0.0-api.127) 和 [正式发行工作流](https://github.com/HSOS6Miyabi/rustdesk-api/actions/workflows/verify-release.yml)。程序启动时会检查数据库的表、字段和索引，缺少时会自动执行迁移。已有用户、OAuth 配置、设备、审计记录及日志清理配置保持不变。
 
 CI 已实际通过的内容：
 
@@ -153,7 +153,7 @@ P0 项目的自动化测试已经纳入本阶段发行检查，依赖实际设�
 
 **多中继。** `hbbs` 可根据活动中继、CIDR 网络规则和 GeoLite2 国家数据选择节点；管理员指定的 CIDR 规则优先。GeoLite2 Country MMDB 文件或 CSV 目录由部署者自行提供，程序未包含正式地理位置数据库。未配置托管中继时使用原有中继配置。
 
-**数据库与兼容。** 当前 API 迁移版本 292；其中，设备登记、三级策略、会话管理、独立令牌、共享地址簿、SMTP/TOTP/邮箱验证码、GeoLite2 节点设置、控制角色、管理员角色和访问规则分别有对应的新表或字段。历史数据库必须先备份再迁移。详见 [数据库升级说明](UPGRADE.md)。
+**数据库与兼容。** 当前 API 源码迁移版本 293；其中，设备登记、三级策略、会话管理、独立令牌、共享地址簿、SMTP/TOTP/邮箱验证码、GeoLite2 节点设置、控制角色、管理员角色和访问规则分别有对应的新表或字段。历史数据库必须先备份再迁移。详见 [数据库升级说明](UPGRADE.md)。
 
 ### 6. 双仓库代码索引
 
