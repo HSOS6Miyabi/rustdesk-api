@@ -91,8 +91,9 @@ function fixture(options = {}) {
   });
   const assigned = [];
   const longTimers = [];
+  const windowEvents={};
   const window = {
-    addEventListener(){},
+    addEventListener(type,listener){windowEvents[type]=listener;},
     setTimeout(callback,delay){
       if(delay>=5000){
         const task={callback,cancelled:false};
@@ -152,7 +153,7 @@ function fixture(options = {}) {
     }
   };
   return {hooks:window.testHooks,elements,sessionStorage,localStorage,apiCalls,assigned,document,stage,docEvents,
-    frameEvents,bridgeCommands,window,settle,flushLongTimers};
+    frameEvents,bridgeCommands,window,windowEvents,settle,flushLongTimers};
 }
 
 test("WebClient v2 loads its own server settings and shared device list",async()=>{
@@ -850,4 +851,31 @@ test("shared device paging reaches records after the first hundred devices",asyn
   app.elements.get("v2-shared-next").listeners.click();await app.settle();
   assert.equal(app.elements.get("v2-shared-page").textContent,"2 / 2");assert.equal(app.elements.get("v2-shared-next").disabled,true);
   assert.equal(app.elements.get("shared-items").children[0].children[0].children[0].children[1].textContent,"last");
+});
+
+
+test("changing WebClient accounts closes old authenticated sessions and clears selected device data",async()=>{
+  const app=fixture({token:"old-account"});await app.settle();
+  const el=id=>app.elements.get(id);el("v2-id").value="private-device";
+  el("connect-form").listeners.submit({preventDefault(){}});
+  assert.match(el("v2-native-client").src,/private-device/);
+  app.localStorage.setItem("rustdesk.console.token","new-account");
+  app.windowEvents.storage({key:"rustdesk.console.token",newValue:"new-account"});await app.settle();
+  assert.equal(el("v2-native-client").src,"about:blank");
+  assert.equal(el("v2-id").value,"");assert.equal(app.sessionStorage.getItem("rustdesk.console.token"),"new-account");
+  assert.equal(app.localStorage.getItem("remote-id"),null);
+  assert.match(el("v2-message").textContent,/原账户的远程连接已断开/);
+});
+
+test("a stale linked device lookup cannot disclose details after an account change",async()=>{
+  let resolveDetails;
+  const app=fixture({token:"old-account",search:"?id=private-device",beforeRequest(endpoint){
+    if(endpoint==="/my/directory/device")return new Promise(resolve=>{resolveDetails=resolve;});
+  }});
+  await app.settle();
+  app.localStorage.setItem("rustdesk.console.token","new-account");
+  app.windowEvents.storage({key:"rustdesk.console.token",newValue:"new-account"});await app.settle();
+  resolveDetails(responseData({id:"private-device",alias:"Private account device"}));await app.settle();
+  assert.notEqual(app.hooks.state.activeName,"Private account device");
+  assert.equal(app.elements.get("v2-id").value,"");
 });

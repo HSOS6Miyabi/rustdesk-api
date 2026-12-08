@@ -8,6 +8,7 @@
   const tokenKey="rustdesk.console.token";
   const state = { token:localStorage.getItem(tokenKey)||sessionStorage.getItem(tokenKey)||"",captchaId:"",pendingMfa:null,ready:false,defaultsLoaded:false,
     pageFullscreen:false,autoConnect:Boolean(initialDeviceId),activeName:String(linkedDevice.get("name")||"").slice(0,160) };
+  let accountEpoch=0;
   if(state.token)sessionStorage.setItem(tokenKey,state.token);
   const config = {
     host: el("v2-host"), key: el("v2-key"), id: el("v2-id")
@@ -667,13 +668,15 @@
   syncFullscreen();
   function sanitize(s){return String(s===undefined||s===null?"":s).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));}
   async function request(path, method="GET", body){
-    const headers={"Accept":"application/json","Accept-Language":"zh-CN"};
+    const epoch=accountEpoch,headers={"Accept":"application/json","Accept-Language":"zh-CN"};
     if(state.token)headers["api-token"]=state.token;
     if(body!==undefined)headers["Content-Type"]="application/json";
     const ctl=typeof AbortController==="function"?new AbortController():null,timer=ctl?window.setTimeout(()=>ctl.abort(),18000):null;
     try{
     const res=await fetch("/api/admin"+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:ctl?.signal,credentials:"same-origin"});
+    if(epoch!==accountEpoch)throw Error("登录状态已变更");
     let data={};try{data=await res.json();}catch{if(res.ok)throw Error("服务器返回的数据无法读取");}
+    if(epoch!==accountEpoch)throw Error("登录状态已变更");
     if(!res.ok||typeof data.code==="number"&&data.code!==0){
       const error=Error(data.error||data.message||"HTTP "+res.status);
       error.httpStatus=res.status;error.apiCode=data.code;throw error;
@@ -705,10 +708,10 @@
       if(!initialDeviceId&&!config.host.value.trim())serverSettings.open=true;
       return;
     }
-    const token=state.token;
+    const epoch=accountEpoch;
     try{
       const server=await request("/config/server");
-      if(token!==state.token)return;
+      if(epoch!==accountEpoch)return;
       if(!config.host.value.trim()&&server.id_server){
         config.host.value=String(server.id_server);
         store("custom-rendezvous-server",config.host.value);
@@ -718,7 +721,7 @@
         store("key",config.key.value);
       }
     }catch(err){
-      if(token!==state.token)return;
+      if(epoch!==accountEpoch)return;
       message("无法自动读取服务器信息，请手动填写连接设置。");
     }
     if(!initialDeviceId&&!config.host.value.trim())serverSettings.open=true;
@@ -796,24 +799,26 @@
     }catch(e){
       if(!current())return;
       if(e.apiCode===403||[401,403].includes(e.httpStatus)){
-        state.token="";sessionStorage.removeItem(tokenKey);
+        changeAccountToken("");
         if(localStorage.getItem(tokenKey)===token)localStorage.removeItem(tokenKey);
-        sharedPage=1;sharedTotal=0;syncSharedPager();list.replaceChildren();el("v2-device-results").replaceChildren();login.hidden=false;
-        await Promise.allSettled([setupLoginOptions(),showCaptcha()]);
+        info.textContent="登录已失效，请重新登录。";
+        await Promise.allSettled([setupLoginOptions(),showCaptcha()]);return;
       }
       if(sequence===deviceLoadSequence)info.textContent="读取共享设备失败："+e.message;
     }
   }
   async function setupLoginOptions(){
+    const epoch=accountEpoch;
     try {
       const options=await request("/login-options");
+      if(epoch!==accountEpoch)return;
       const sso=el("sso-login-link");
       sso.hidden=!Array.isArray(options.ops)||options.ops.length===0;
       el("shared-login-form").hidden=!!options.disable_pwd;
       if(options.disable_pwd){
         if(sso.hidden)el("shared-info").textContent="密码登录已关闭，请在控制台使用 Passkey 登录。";
       }
-    }catch(err){message("无法获取登录方式："+err.message);}
+    }catch(err){if(epoch===accountEpoch)message("无法获取登录方式："+err.message);}
   }
   let captchaSequence=0;
   async function showCaptcha(){
@@ -985,16 +990,37 @@
   }
   el("v2-mfa-cancel")?.addEventListener("click",()=>{setMfa(null);showCaptcha();});
   el("v2-captcha-refresh")?.addEventListener("click",showCaptcha);
+  function changeAccountToken(token){
+    if(token===state.token)return false;
+    const previous=state.token;
+    state.token=token;accountEpoch++;setMfa(null);captchaSequence++;lookupSequence++;deviceLoadSequence++;
+    sharedPage=1;sharedTotal=0;syncSharedPager();state.captchaId="";
+    el("shared-items").replaceChildren();el("v2-device-results").replaceChildren();el("shared-login").hidden=!!token;
+    if(el("v2-pass"))el("v2-pass").value="";
+    if(previous){
+      const hadSessions=sessions.size>0;
+      for(const key of [...sessions.keys()])closeSession(key);
+      state.activeName="";state.autoConnect=false;config.id.value="";el("v2-device-query").value="";updateDeviceIdentity();
+      localStorage.removeItem("remote-id");localStorage.removeItem("id");
+      if(hadSessions)message("登录账户已变更，原账户的远程连接已断开。");
+    }
+    if(token)sessionStorage.setItem(tokenKey,token);else sessionStorage.removeItem(tokenKey);
+    return true;
+  }
+  async function refreshAccountDevices(){
+    const epoch=accountEpoch;await loadConnectionDefaults();if(epoch!==accountEpoch)return;
+    state.defaultsLoaded=true;attemptAutoConnect();return loadDevices();
+  }
   el("shared-login-form").addEventListener("submit",async e=>{
     e.preventDefault();
     const form=e.currentTarget;
     const submit=form.querySelector("button[type=submit]");if(submit.disabled)return;submit.disabled=true;
-    const token=state.token;
+    const epoch=accountEpoch;
     try{
       const body=Object.fromEntries(new FormData(form).entries()),pending=state.pendingMfa;
       const payload=pending?{username:pending.username,secret:pending.secret,type:pending.method==="email_check"?"email_code":"tfa_code",tfaCode:String(body.code||"").trim(),verificationCode:String(body.code||"").trim(),platform:"web"}:{...body,platform:"web"};
       const result=await request("/login","POST",payload);
-      if(token!==state.token||pending!==state.pendingMfa)return;
+      if(epoch!==accountEpoch||pending!==state.pendingMfa)return;
       if(result?.type==="tfa_check"||result?.type==="email_check"){
         if(!result.secret||!result.user?.name)throw Error("双重认证请求不完整");
         setMfa({username:result.user.name,secret:result.secret,method:result.tfa_type||result.type});
@@ -1002,30 +1028,23 @@
         el("shared-info").textContent="请输入验证码以完成登录";return;
       }
       if(!result?.token)throw Error("登录未返回令牌");
-      setMfa(null);state.token=result.token;
-      localStorage.setItem(tokenKey,result.token);sessionStorage.setItem(tokenKey,result.token);
-      if(el("v2-pass"))el("v2-pass").value="";
-      await loadConnectionDefaults();attemptAutoConnect();await loadDevices();
-    }catch(err){if(token===state.token){el("shared-info").textContent="登录失败："+err.message;if(!state.pendingMfa)await showCaptcha();}}
+      changeAccountToken(result.token);localStorage.setItem(tokenKey,result.token);
+      await refreshAccountDevices();
+    }catch(err){if(epoch===accountEpoch){el("shared-info").textContent="登录失败："+err.message;if(!state.pendingMfa)await showCaptcha();}}
     finally{submit.disabled=false;}
   });
   window.addEventListener("storage",event=>{
     if(event.key!==tokenKey)return;
-    const token=event.newValue||"";if(token===state.token)return;
-    state.token=token;setMfa(null);captchaSequence++;lookupSequence++;deviceLoadSequence++;sharedPage=1;sharedTotal=0;syncSharedPager();
-    el("shared-items").replaceChildren();el("v2-device-results").replaceChildren();
-    if(token){sessionStorage.setItem(tokenKey,token);loadConnectionDefaults().then(loadDevices);}
-    else{sessionStorage.removeItem(tokenKey);loadDevices();setupLoginOptions();showCaptcha();}
+    const token=event.newValue||"";if(!changeAccountToken(token))return;
+    if(token)refreshAccountDevices();
+    else{loadDevices();setupLoginOptions();showCaptcha();}
   });
   localStorage.removeItem("access_token");
-  loadConnectionDefaults().then(()=>{
-    state.defaultsLoaded=true;
-    attemptAutoConnect();
-    return loadDevices();
-  });
+  refreshAccountDevices();
   if(initialDeviceId&&state.token){
+    const epoch=accountEpoch;
     request("/my/directory/device?id="+encodeURIComponent(initialDeviceId)).then(info=>{
-      if(config.id.value.trim()===initialDeviceId&&info?.id){
+      if(epoch===accountEpoch&&config.id.value.trim()===initialDeviceId&&info?.id){
         state.activeName=String(info.alias||info.hostname||state.activeName||"").slice(0,160);
         updateDeviceIdentity();
       }
