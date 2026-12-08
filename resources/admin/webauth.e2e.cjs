@@ -166,6 +166,23 @@ test("rendered OAuth results display success, error, translations and close fall
       const page=await context.newPage(),errors=[];page.on("pageerror",err=>errors.push(err.message));
       await page.goto(origin+"/results/"+status+"-"+language+".html");
       await page.locator("#result-title").waitFor();
+      const contrast = () => page.locator(".authorization-actions .btn").evaluateAll(buttons => {
+        const luminance = color => {
+          const channels = color.match(/[\d.]+/g).slice(0,3).map(value => {
+            const channel = Number(value)/255;
+            return channel <= 0.04045 ? channel/12.92 : ((channel+0.055)/1.055)**2.4;
+          });
+          return channels[0]*0.2126 + channels[1]*0.7152 + channels[2]*0.0722;
+        };
+        return buttons.map(button => {
+          const style=getComputedStyle(button),text=luminance(style.color),background=luminance(style.backgroundColor);
+          return (Math.max(text,background)+0.05)/(Math.min(text,background)+0.05);
+        });
+      });
+      assert.ok((await contrast()).every(ratio=>ratio>=4.5),"Result buttons must have readable text immediately");
+      await page.locator(".authorization-actions a.btn").hover();
+      assert.ok((await contrast()).every(ratio=>ratio>=4.5),"Result buttons must remain readable on hover");
+      await page.mouse.move(0,0);
       await screenshot(page,`oauth-${status}-${language}-${viewport.width}-${dark?"dark":"light"}`);
       await page.evaluate(()=>{window.close=()=>{};});
       await page.locator("#close-result").click();

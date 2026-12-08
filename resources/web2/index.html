@@ -72,16 +72,19 @@
   <div id="shared-login" hidden>
     <p class="helper">登录后可以查看联系人和群组公开给您的设备。</p>
     <form id="shared-login-form">
-      <label for="v2-user">账户</label><input id="v2-user" name="username" required autocomplete="username">
+      <div id="v2-password-fields"><label for="v2-user">账户</label><input id="v2-user" name="username" required autocomplete="username">
       <label for="v2-pass">密码</label><input id="v2-pass" name="password" type="password" required autocomplete="current-password">
       <div id="v2-captcha" hidden>
-        <label for="v2-captcha-text">验证码</label><img id="v2-captcha-image" alt="登录验证码" width="130"><input id="v2-captcha-text" name="captcha" autocomplete="off"><input type="hidden" name="captcha_id">
+        <label for="v2-captcha-text">验证码</label><img id="v2-captcha-image" alt="登录验证码" width="130"><input id="v2-captcha-text" name="captcha" autocomplete="off"><input type="hidden" name="captcha_id"><button type="button" class="text-button" id="v2-captcha-refresh">刷新验证码</button>
       </div>
-      <button class="secondary wide" type="submit">登录以查看共享设备</button>
+      </div><div id="v2-mfa-fields" hidden><label for="v2-mfa-code" id="v2-mfa-label">动态验证码</label><input id="v2-mfa-code" name="code" autocomplete="one-time-code" maxlength="20" disabled><button type="button" class="text-button" id="v2-mfa-cancel">返回密码登录</button></div>
+      <button class="secondary wide" type="submit" id="v2-login-submit">登录以查看共享设备</button>
     </form>
+    <a class="secondary wide" id="v2-console-login" href="/_admin/#/login?return=webclient2">在控制台使用 Passkey 登录</a>
     <a class="secondary wide" id="sso-login-link" href="/_admin/#/login?return=webclient2" hidden>使用 OIDC / SSO 登录</a>
   </div>
   <div id="shared-items" class="device-list"></div>
+  <nav id="v2-shared-pager" class="shared-pager" aria-label="共享设备分页" hidden><button type="button" class="text-button" id="v2-shared-prev">上一页</button><span id="v2-shared-page"></span><button type="button" class="text-button" id="v2-shared-next">下一页</button></nav>
  </aside>
  <section class="stage" aria-label="RustDesk 远程桌面">
   <div class="workspace-switcher">

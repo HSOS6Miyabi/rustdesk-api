@@ -22,6 +22,20 @@ let HOST = localStorage.getItem("rendezvous-server") || HOSTS[0];
 //根据协议设置为ws或wss
 const SCHEMA=location.protocol=="https:"?"wss://":"ws://";
 
+function frameSettings():DOMStringMap|undefined {
+  try { return typeof window!=="undefined" ? (window.frameElement as HTMLElement|null)?.dataset : undefined; }
+  catch { return undefined; }
+}
+function connectionHost():string {
+  return frameSettings()?.rustdeskHost ?? (localStorage.getItem("custom-rendezvous-server") || HOST);
+}
+function connectionKey():string {
+  return frameSettings()?.rustdeskKey ?? (localStorage.getItem("key") || "");
+}
+function preferWebRTC():boolean {
+  return (frameSettings()?.rustdeskWebrtc ?? sessionStorage.getItem("rustdesk.webclient.webrtc")) === "Y";
+}
+
 type MsgboxCallback = (type: string, title: string, text: string) => void;
 type DrawCallback = (data: Uint8Array) => void;
 //const cursorCanvas = document.createElement("canvas");
@@ -150,8 +164,7 @@ export default class Connection {
   }
 
   credentialStorageKey(id: string = this._id): string {
-    const server = String(localStorage.getItem("custom-rendezvous-server") ||
-      localStorage.getItem("rendezvous-server") || "").trim().toLowerCase();
+    const server = String(frameSettings()?.rustdeskHost ?? (localStorage.getItem("custom-rendezvous-server") || localStorage.getItem("rendezvous-server") || "")).trim().toLowerCase();
     return "rustdesk.webclient.credentials.v1:" + JSON.stringify([server, id]);
   }
 
@@ -209,7 +222,7 @@ export default class Connection {
     }
     if(this._sessionMode==="desktop"||this._sessionMode==="camera")await this.loadVideoDecoder();
     this._id=id;
-    if(sessionStorage.getItem("rustdesk.webclient.webrtc")==="Y" &&
+    if(preferWebRTC() &&
        typeof RTCPeerConnection!=="undefined"){
       try{
         if(await this.connectWebRTC(id))return;
@@ -232,7 +245,7 @@ export default class Connection {
     const nat_type = rendezvous.NatType.SYMMETRIC;
     const punch_hole_request = rendezvous.PunchHoleRequest.fromPartial({
       id,
-      licence_key: localStorage.getItem("key") || undefined,
+      licence_key: connectionKey() || undefined,
       conn_type,
       nat_type,
       token: sessionStorage.getItem("rustdesk.console.token") || undefined,
@@ -276,7 +289,7 @@ export default class Connection {
   // Prefer an authenticated WebRTC data channel, with the established relay
   // connection procedure retained as the fallback for unavailable peers.
   async connectWebRTC(id:string):Promise<boolean>{
-    const key=localStorage.getItem("key")||"";
+    const key=connectionKey();
     if(!key.trim())return false;
     const ws=new Websock(getDefaultUri(),true);
     const pc=new RTCPeerConnection({
@@ -395,7 +408,7 @@ export default class Connection {
     console.log(new Date() + ": Connected to relay server");
     this._ws = ws;
     const request_relay = rendezvous.RequestRelay.fromPartial({
-      licence_key: localStorage.getItem("key") || undefined,
+      licence_key: connectionKey() || undefined,
       uuid,
     });
     ws.sendRendezvous({ request_relay });
@@ -409,7 +422,7 @@ export default class Connection {
     if (pk) {
       const RS_PK = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
       try {
-        pk = await globals.verify(pk, localStorage.getItem("key") || RS_PK);
+        pk = await globals.verify(pk, connectionKey() || RS_PK);
         if (pk) {
           const idpk = message.IdPk.decode(pk);
           if (idpk.id == this._id) {
@@ -1223,8 +1236,7 @@ function testDelay() {
 
 
 function getDefaultUri(isRelay: Boolean = false): string {
-  const host = localStorage.getItem("custom-rendezvous-server");
-  return getrUriFromRs(host || HOST, isRelay);
+  return getrUriFromRs(connectionHost(), isRelay);
 }
 /*
 function isHttps() {

@@ -9,7 +9,7 @@ const ts=require("typescript");
 const source=fs.readFileSync(path.join(__dirname,"../src/connection.ts"),"utf8");
 const globalsSource=fs.readFileSync(path.join(__dirname,"../src/globals.js"),"utf8");
 
-function harness(){
+function harness(frameDataset){
   const memory=new Map();
   const localStorage={
     getItem(key){return memory.has(key)?memory.get(key):null;},
@@ -28,7 +28,7 @@ function harness(){
     name==="./websock"||name==="./webrtc_transport"?{default:class{}}:{};
   vm.runInNewContext(js,{
     module:mod,exports:mod.exports,require:requireStub,localStorage,
-    location:{protocol:"https:"},console,Uint8Array,Date,JSON,Number,
+    location:{protocol:"https:"},window:frameDataset?{frameElement:{dataset:frameDataset}}:undefined,console,Uint8Array,Date,JSON,Number,
     setTimeout,clearTimeout
   },{filename:"connection.js"});
   return {Connection:mod.exports.default,localStorage,peers};
@@ -81,4 +81,12 @@ test("Browser password bridge follows the checkbox and does not log credential p
   assert.match(globalsSource,/case 'session_login':[\s\S]*?setRemember\(request\.remember === true/);
   assert.match(globalsSource,/case 'forget_password'/);
   assert.doesNotMatch(globalsSource,/myconsole\('setByName', name, value\)/);
+});
+
+
+test("iframe credentials remain scoped to the session server despite browser setting changes",()=>{
+  const {Connection,localStorage}=harness({rustdeskHost:"first.example.test",rustdeskKey:"key-a",rustdeskWebrtc:"N"});
+  localStorage.setItem("custom-rendezvous-server","second.example.test");
+  const connection=new Connection();
+  assert.equal(connection.credentialStorageKey("peer-a"),"rustdesk.webclient.credentials.v1:"+JSON.stringify(["first.example.test","peer-a"]));
 });

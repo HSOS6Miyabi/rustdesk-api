@@ -3226,3 +3226,63 @@ test("user avatars fit the existing table row height",async()=>{
     }finally{await context.close();}
   }
 });
+
+test("editing drafts and keyboard focus survive related-record inspection",async()=>{
+  const {context,page}=await pageForViewport(1360,860,true);
+  try{
+    await page.locator('nav [data-view="accessRules"]').click();
+    await page.locator('[data-action="create"]').click();
+    await page.locator('#edit-form [name="name"]').fill('Draft access rule');
+    await page.locator('#edit-form [name="target_type"]').selectOption('device');
+    assert.equal(await page.locator('[data-picker-field="target_id"] .picker-manual-value').count(),1);
+    await page.locator('#edit-form [name="source_type"]').selectOption('user');
+    await page.locator('[data-picker-field="source_id"] [data-action="picker-open"]').click();
+    await page.locator('.picker-dialog [data-action="entity-detail"]').first().click();
+    await page.locator('.drawer [data-action="entity-back"]').click();
+    assert.equal(await page.locator('#edit-form [name="name"]').inputValue(),'Draft access rule');
+    assert.equal(await page.locator('#edit-form [name="source_type"]').inputValue(),'user');
+    await page.locator('.picker-dialog [data-action="picker-select"]').first().click();
+    assert.notEqual(await page.locator('[data-picker-field="source_id"] .picker-id').inputValue(),'');
+    await page.keyboard.press('Tab');
+    assert.ok(await page.evaluate(()=>!!document.activeElement.closest('.drawer')));
+    await page.keyboard.press('Escape');
+    await page.locator('.drawer').waitFor({state:'detached'});
+    await page.locator('nav [data-view="users"]').click();
+    await page.locator('#table-search').fill('alice');
+    await page.waitForRequest(req=>req.url().includes('/api/admin/user/list?')&&req.url().includes('keyword=alice'));
+    await page.waitForFunction(()=>!document.querySelector('.loading-table'));
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'table-search');
+  }finally{await context.close();}
+});
+
+test("captcha refresh preserves the login form",async()=>{
+  const context=await browser.newContext({viewport:{width:390,height:844}});
+  const page=await context.newPage();
+  try{
+    await page.route('**/api/admin/login-options',route=>route.fulfill({json:{code:0,data:{ops:[],need_captcha:true}}}));
+    let generation=0;
+    await page.route('**/api/admin/captcha',route=>route.fulfill({json:{code:0,data:{captcha:{id:String(++generation),b64:'data:image/png;base64,iVBORw0KGgo='}}}}));
+    await page.goto(baseUrl+'/_admin/',{waitUntil:'networkidle'});
+    await page.locator('#username').fill('alice');await page.locator('#password').fill('test-password');
+    await page.locator('[data-action="captcha"]').click();
+    await page.waitForFunction(()=>document.querySelector('[name="captcha_id"]')?.value==='2');
+    assert.equal(await page.locator('#username').inputValue(),'alice');assert.equal(await page.locator('#password').inputValue(),'test-password');
+  }finally{await context.close();}
+});
+
+test("long account names and the avatar editor stay within narrow viewports",async()=>{
+  const {context,page}=await pageForViewport(820,800,true);
+  try{
+    await page.route('**/api/admin/user/current',route=>route.fulfill({json:{code:0,data:{id:1,username:'a'.repeat(64),nickname:'超长显示名称'.repeat(12),route_names:['*']}}}));
+    await page.reload({waitUntil:'networkidle'});
+    const dimensions=await page.evaluate(()=>{
+      const metric=document.querySelector('.metric:last-child .metric-value'),logout=document.querySelector('[data-action="logout"]').getBoundingClientRect();
+      return {width:document.documentElement.scrollWidth,viewport:innerWidth,logoutRight:logout.right,metricWidth:metric.clientWidth,metricScroll:metric.scrollWidth};
+    });
+    assert.ok(dimensions.width<=dimensions.viewport+2&&dimensions.logoutRight<=dimensions.viewport&&dimensions.metricScroll<=dimensions.metricWidth+2);
+    await page.locator('button[data-view="profile"]').first().click();
+    await page.locator('[data-action="avatar-edit"]').click();await page.setViewportSize({width:320,height:640});
+    const bounds=await page.locator('dialog.avatar-editor').evaluate(dialog=>({height:dialog.clientHeight,scroll:dialog.scrollHeight,bottom:dialog.querySelector('[data-avatar-save]').getBoundingClientRect().bottom,viewport:innerHeight}));
+    assert.ok(bounds.scroll<=bounds.height+2&&bounds.bottom<=bounds.viewport);
+  }finally{await context.close();}
+});
