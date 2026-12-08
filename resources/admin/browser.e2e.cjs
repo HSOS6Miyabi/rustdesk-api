@@ -3332,7 +3332,7 @@ test("device and address book editors submit the selected ID and keep the row id
     await page.locator('button[form="edit-form"]').click();
     assert.equal((await created).postDataJSON().id,"new-office");
     await editor.waitFor({state:"detached"});
-    await page.locator('button[data-action="edit"][data-id="101"]').click();
+    await page.locator('button[data-action="edit"][data-id="101"]:visible').click();
     assert.equal(await editor.locator('[name="id"]').count(),1);
     await editor.locator('input[name="id"]').fill("renamed-office");
     const updated=page.waitForRequest(req=>req.url().endsWith("/api/admin/peer/update")&&req.method()==="POST");
@@ -3358,7 +3358,7 @@ test("device and address book editors submit the selected ID and keep the row id
     await page.locator('button[form="edit-form"]').click();
     assert.equal((await created).postDataJSON().id,"new-book-id");
     await editor.waitFor({state:"detached"});
-    await page.locator('button[data-action="edit"][data-id="71"]').click();
+    await page.locator('button[data-action="edit"][data-id="71"]:visible').click();
     await picker.locator('.picker-manual-value').fill("updated-book-id");
     await picker.locator('[data-action="picker-manual-single"]').click();
     const updated=page.waitForRequest(req=>req.url().endsWith("/api/admin/my/address_book/update")&&req.method()==="POST");
