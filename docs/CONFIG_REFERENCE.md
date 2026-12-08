@@ -150,3 +150,21 @@
 ## 客户端安装文件目录
 
 `runtime.client-build-dir` 对应 `RUSTDESK_CLIENT_BUILD_DIR`，用于修改服务器保存官方安装文件和构建完成文件的目录。默认使用 `data/client-builds`。修改前应迁移现有文件并检查目录读写权限，随后重新启动 API。Docker 用户应将目标目录挂载为持久化存储，以免容器更新后丢失已经生成的安装文件。
+
+## 文件存储
+
+| 配置标识 | 名称和作用 | 配置文件模板值 | 环境变量 | 网页设置保存位置 |
+| --- | --- | --- | --- | --- |
+| `storage.type` | 文件存储类型。选择本地文件系统 local 或 S3 兼容对象存储 s3。 | local | `RUSTDESK_API_STORAGE_TYPE` | 本机启动文件 |
+| `storage.local-dir` | 本地文件目录。应用私有文件的持久保存目录。 | data/files | `RUSTDESK_API_STORAGE_LOCAL_DIR` | 本机启动文件 |
+| `storage.max-bytes` | 单个文件大小上限。存储服务单次写入允许的最大字节数（1 至 1073741824）。 | 67108864 | `RUSTDESK_API_STORAGE_MAX_BYTES` | 本机启动文件 |
+| `storage.timeout-seconds` | 对象存储请求超时。S3 HTTP 请求超时秒数（1 至 600）。 | 60 | `RUSTDESK_API_STORAGE_TIMEOUT_SECONDS` | 本机启动文件 |
+| `storage.s3-endpoint` | S3 服务地址。S3 兼容服务的 HTTP 或 HTTPS 地址，不包含路径。 | （空字符串） | `RUSTDESK_API_STORAGE_S3_ENDPOINT` | 本机启动文件 |
+| `storage.s3-region` | S3 签名区域。用于对象存储请求签名的区域。 | us-east-1 | `RUSTDESK_API_STORAGE_S3_REGION` | 本机启动文件 |
+| `storage.s3-bucket` | S3 存储桶。应用文件所在的私有存储桶。 | （空字符串） | `RUSTDESK_API_STORAGE_S3_BUCKET` | 本机启动文件 |
+| `storage.s3-prefix` | S3 对象前缀。在存储桶中为应用文件设置独立目录前缀。 | （空字符串） | `RUSTDESK_API_STORAGE_S3_PREFIX` | 本机启动文件 |
+| `storage.s3-access-key-id` | S3 访问标识。访问私有存储桶的访问标识。 | 空（敏感值） | `RUSTDESK_API_STORAGE_S3_ACCESS_KEY_ID` | 本机启动文件 |
+| `storage.s3-secret-access-key` | S3 访问密钥。用于对象存储请求签名的秘密密钥。 | 空（敏感值） | `RUSTDESK_API_STORAGE_S3_SECRET_ACCESS_KEY` | 本机启动文件 |
+| `storage.s3-session-token` | S3 临时会话令牌。临时访问凭据使用的会话令牌。 | 空（敏感值） | `RUSTDESK_API_STORAGE_S3_SESSION_TOKEN` | 本机启动文件 |
+
+参见 [文件存储说明](FILE_STORAGE.md)。

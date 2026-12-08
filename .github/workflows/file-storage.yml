@@ -1,0 +1,61 @@
+name: Verify file storage
+on:
+  push:
+    branches: [master, 'feature/**']
+    paths: ['lib/storage/**', 'service/file_storage.go', 'config/**', 'conf/config.yaml', '.github/workflows/file-storage.yml']
+  pull_request:
+    paths: ['lib/storage/**', 'service/file_storage.go', 'config/**', 'conf/config.yaml', '.github/workflows/file-storage.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      STORAGE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+      STORAGE_TEST_S3_BUCKET: rustdesk-test
+      STORAGE_TEST_S3_ACCESS_KEY: storage-test-user
+      STORAGE_TEST_S3_SECRET_KEY: storage-test-password
+      AWS_ACCESS_KEY_ID: storage-test-user
+      AWS_SECRET_ACCESS_KEY: storage-test-password
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_PAGER: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Start a private S3-compatible test server
+        run: |
+          curl --fail --location --retry 3 -o /tmp/versitygw.deb https://github.com/versity/versitygw/releases/download/v1.11.0/versitygw_1.11.0_linux_amd64.deb
+          echo "93210fa3fb055ef27a9d5910cba97d6eb8b5a409bbe59fb824ecc4a55242e9d3  /tmp/versitygw.deb" | sha256sum -c -
+          dpkg-deb -x /tmp/versitygw.deb /tmp/versitygw
+          gateway=$(find /tmp/versitygw -type f -name versitygw | head -1)
+          mkdir -p "$RUNNER_TEMP/storage-test/data" "$RUNNER_TEMP/storage-test/iam"
+          "$gateway" --access "$AWS_ACCESS_KEY_ID" --secret "$AWS_SECRET_ACCESS_KEY" --port 127.0.0.1:9000 --iam-dir "$RUNNER_TEMP/storage-test/iam" posix "$RUNNER_TEMP/storage-test/data" >"$RUNNER_TEMP/storage-test/server.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/storage-test/pid"
+          for i in $(seq 1 30); do
+            if aws --endpoint-url "$STORAGE_TEST_S3_ENDPOINT" s3api list-buckets >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          aws --endpoint-url "$STORAGE_TEST_S3_ENDPOINT" s3api create-bucket --bucket "$STORAGE_TEST_S3_BUCKET"
+      - name: Exercise local and real S3 storage under the race detector
+        run: go test -race ./lib/storage -count=1 -v
+      - name: Verify all test objects were removed
+        run: |
+          aws --endpoint-url "$STORAGE_TEST_S3_ENDPOINT" s3api list-objects-v2 --bucket "$STORAGE_TEST_S3_BUCKET" --output json > "$RUNNER_TEMP/storage-test/objects.json"
+          python3 - "$RUNNER_TEMP/storage-test/objects.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as file:
+              result = json.load(file)
+          # POSIX-backed gateways may represent empty directories as zero-byte markers.
+          files = [obj for obj in result.get("Contents", []) if not (obj["Key"].endswith("/") and obj["Size"] == 0)]
+          assert not files, files
+          PY
+      - name: Stop test server
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/storage-test/server.log" ]; then cat "$RUNNER_TEMP/storage-test/server.log"; fi
+          if [ -f "$RUNNER_TEMP/storage-test/pid" ]; then kill "$(cat "$RUNNER_TEMP/storage-test/pid")" || true; fi

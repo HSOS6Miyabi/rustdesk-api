@@ -2081,6 +2081,9 @@
       if(key==="gorm.type"||key.startsWith("mysql.")||key.startsWith("postgresql.")){
         return "切换数据库前，请在新数据库恢复原有业务数据。保存时将检查目标数据库连接和迁移版本。";
       }
+      if(["storage.type","storage.local-dir","storage.s3-endpoint","storage.s3-bucket","storage.s3-prefix"].includes(key)){
+        return "切换存储位置前，请先将原有文件复制到新位置，并保持文件标识不变。保存时将检查目标存储的读写权限。";
+      }
       if(key==="gin.api-addr"||key==="gin.trust-proxy"){
         return "修改监听地址或可信代理前，请确认管理控制台的网络访问方式。";
       }
@@ -2095,7 +2098,7 @@
     const groups=[
       {key:"general",label:"常规与账户",categories:["常规与登录","账户与安全","令牌","LDAP"]},
       {key:"server",label:"服务器与网络",categories:["RustDesk 服务","HTTP 服务","网络代理"]},
-      {key:"storage",label:"数据库与存储",categories:["数据库","缓存","对象存储"]},
+      {key:"storage",label:"数据库与存储",categories:["数据库","缓存","文件存储","对象存储"]},
       {key:"runtime",label:"附加服务与日志",categories:["附加服务","日志","其他"]},
       {key:"overview",label:"服务概况",categories:[]},
       {key:"all",label:"全部配置",categories:[]}
@@ -2155,6 +2158,8 @@
       if(item.sensitive){
         input='<input id="'+esc(id)+'" type="password" autocomplete="new-password" placeholder="'+
           (item.override_enabled?"留空保持原来的覆盖值":"填写需要覆盖的新值")+'">';
+      }else if(item.key==="storage.type"){
+        input='<select id="'+esc(id)+'"><option value="local" '+(saved==="local"?"selected":"")+'>本地文件系统</option><option value="s3" '+(saved==="s3"?"selected":"")+'>S3 兼容对象存储</option></select>';
       }else if(item.value_type==="bool"){
         const selected=String(saved)==="true"||String(saved)==="1";
         input='<select id="'+esc(id)+'"><option value="true" '+(selected?"selected":"")+
@@ -2170,6 +2175,7 @@
       const status=item.pending_restart?
         '<span class="pill warn">待重启生效</span>':
         '<span class="pill muted">运行中</span>';
+      const storageField=item.key.startsWith("storage.");
       return '<article class="panel settings-item" data-setting-item="'+esc(item.key)+'">'+
         '<div class="panel-header settings-item-head"><div><h2 class="panel-title">'+esc(item.name)+'</h2>'+
         '<p class="panel-sub"><code>'+esc(item.key)+'</code></p></div>'+status+'</div>'+
@@ -2183,7 +2189,9 @@
         (item.bootstrap?'本机启动设置':'数据库中的应用设置')+' · 修改后重新启动 API</p>'+
         (item.active?
           '<div class="field"><label for="'+esc(id)+'">网页覆盖值</label>'+input+'</div>'+
-          '<div class="settings-item-actions"><button type="button" class="btn btn-primary btn-sm" data-action="setting-save" data-id="'+esc(item.key)+'">保存并启用覆盖</button>'+
+          (storageField&&item.sensitive?'<label class="settings-item-meta"><input type="checkbox" id="'+esc(id+'-clear')+'"> 清空此凭据</label>':"")+
+          '<div class="settings-item-actions">'+(storageField?'<button type="button" class="btn btn-primary btn-sm" data-action="storage-settings-save">保存文件存储配置</button>':
+          '<button type="button" class="btn btn-primary btn-sm" data-action="setting-save" data-id="'+esc(item.key)+'">保存并启用覆盖</button>')+
           (item.override_enabled?'<button type="button" class="btn btn-sm" data-action="setting-reset" data-id="'+esc(item.key)+'">关闭网页覆盖</button>':"")+
           '</div>':'<p class="settings-item-meta">此项尚未在当前程序中使用。</p>')+
         '</div></article>';
@@ -3199,6 +3207,33 @@
       if(!pages[activeKey()]?.columns?.some(([column])=>column===key))return;
       state.sort[state.page]={key,dir:order.key===key&&order.dir===1?-1:1};
       state.pageNo=1;await load();return;
+    }
+    if(a==="storage-settings-save"){
+      const current=state.settings;
+      if(!current)return;
+      const changes=[];
+      for(const item of current.items.filter(x=>x.active&&x.key.startsWith("storage."))){
+        const field=document.getElementById("setting-value-"+item.key);
+        if(!field)continue;
+        const clear=item.sensitive&&document.getElementById("setting-value-"+item.key+"-clear")?.checked;
+        if(item.sensitive){
+          if(clear)changes.push({key:item.key,enabled:true,value:""});
+          else if(field.value!=="")changes.push({key:item.key,enabled:true,value:field.value});
+        }else{
+          const saved=item.override_enabled?item.stored_value:item.current_value;
+          if(field.value!==String(saved??""))changes.push({key:item.key,enabled:true,value:field.value});
+        }
+      }
+      if(!changes.length){toast("没有需要保存的文件存储配置");return;}
+      if(!window.confirm("保存全部已编辑的文件存储配置？切换存储位置前，请先迁移现有文件。保存后需要重新启动 API。"))return;
+      const payload={bootstrap_version:current.bootstrap_version,database_version:current.database_version,changes};
+      el.disabled=true;
+      try{
+        await request("/settings/validate","POST",payload);
+        await request("/settings/overrides","PATCH",payload);
+        toast("已保存文件存储配置，重启 API 后生效");await load();
+      }catch(e){toast(e.message,true);}finally{el.disabled=false;}
+      return;
     }
     if(a==="setting-save"||a==="setting-reset"){
       const item=state.settings?.items?.find(x=>x.key===el.dataset.id);
