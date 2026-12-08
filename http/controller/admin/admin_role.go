@@ -22,7 +22,7 @@ func (h *AdminRoles) List(c *gin.Context){
 }
 
 func (h *AdminRoles) Create(c *gin.Context){
-	var role model.AdminRole
+	role:=model.AdminRole{Enabled:true}
 	if err:=c.ShouldBindJSON(&role);err!=nil{response.Error(c,"请填写管理员角色");return}
 	role.Id=0
 	if err:=service.SaveAdminRole(&role);err!=nil{response.Error(c,err.Error());return}

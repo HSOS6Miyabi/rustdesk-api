@@ -104,7 +104,14 @@ func ValidateAdminRole(role *model.AdminRole)error{
 
 func SaveAdminRole(role *model.AdminRole)error{
 	if err:=ValidateAdminRole(role);err!=nil{return err}
-	if role.Id==0{return DB.Create(role).Error}
+	if role.Id==0{
+		if role.Enabled{return DB.Create(role).Error}
+		return DB.Transaction(func(tx *gorm.DB)error{
+			if err:=tx.Create(role).Error;err!=nil{return err}
+			role.Enabled=false
+			return tx.Model(role).UpdateColumn("enabled",false).Error
+		})
+	}
 	r:=DB.Model(&model.AdminRole{}).Where("id = ?",role.Id).
 		Updates(map[string]interface{}{
 			"name":role.Name,"permissions":role.Permissions,
