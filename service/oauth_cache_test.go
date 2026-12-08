@@ -82,3 +82,34 @@ func TestOAuthSharedRedisStateAcrossInstances(t *testing.T) {
     global.Cache = clientTwo
     if got := service.GetOauthCache(stateID); got != nil { t.Fatal("Redis OAuth state survived deletion") }
 }
+
+
+// Competing snapshots cannot both authorize or consume the same state.
+func TestOAuthStateTransitionsRejectStaleSnapshots(t *testing.T) {
+    for _, kind := range []string{"memory", "file", "redis"} {
+        t.Run(kind, func(t *testing.T) {
+            var store cache.Handler
+            switch kind {
+            case "memory": store = cache.NewMemoryCache(1024*1024)
+            case "file": f := cache.NewFileCache(); f.SetDir(t.TempDir()); store = f
+            case "redis":
+                addr := os.Getenv("REDIS_TEST_ADDR")
+                if addr == "" { t.Skip("requires REDIS_TEST_ADDR") }
+                store = cache.NewRedis(&redis.Options{Addr: addr})
+            }
+            withOAuthStore(t, store)
+            s := &OauthService{}
+            key := "oauth-transition-" + time.Now().Format("150405.000000000")
+            if err := s.SetOauthCache(key, &OauthCacheItem{Action: OauthActionTypeLogin}, 30); err != nil { t.Fatal(err) }
+            first, second := s.GetOauthCache(key), s.GetOauthCache(key)
+            first.UserId = 1
+            second.UserId = 2
+            if err := s.SetOauthCache(key, first, 0); err != nil { t.Fatal(err) }
+            if err := s.SetOauthCache(key, second, 0); err == nil { t.Fatal("stale state was accepted") }
+            if err := s.ConsumeOauthCache(key, second); err == nil { t.Fatal("stale state cancelled an authorization") }
+            if err := s.ConsumeOauthCache(key, first); err != nil { t.Fatal(err) }
+            if err := s.ConsumeOauthCache(key, first); err == nil { t.Fatal("state consumed twice") }
+            if err := s.SetOauthCache(key, first, 0); err == nil { t.Fatal("consumed state recreated") }
+        })
+    }
+}

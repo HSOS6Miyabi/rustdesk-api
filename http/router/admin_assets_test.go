@@ -66,3 +66,17 @@ func TestConsoleAssetsChangeURLsAndRemainCacheable(t *testing.T) {
  if response:=call("/_admin/favicon.svg","");response.Code!=200 {t.Fatalf("other static files must remain accessible: %d",response.Code)}
  if response:=call("/_admin/index.html","");response.Code!=200 {t.Fatalf("index.html must be served: %d",response.Code)}
 }
+
+func TestConsoleCacheReusesUnchangedBytes(t *testing.T) {
+ root := t.TempDir()
+ if err := os.WriteFile(filepath.Join(root,"app.js"), []byte("initial"), 0600); err != nil { t.Fatal(err) }
+ cache := newConsoleCache(root)
+ first, err := cache.asset("app.js")
+ if err != nil { t.Fatal(err) }
+ second, err := cache.asset("app.js")
+ if err != nil { t.Fatal(err) }
+ if &first.content[0] != &second.content[0] { t.Fatal("unchanged resource was read again") }
+ if err := os.WriteFile(filepath.Join(root,"app.js"), []byte("changed resource"), 0600); err != nil { t.Fatal(err) }
+ third, err := cache.asset("app.js")
+ if err != nil || string(third.content) != "changed resource" || third.hash == first.hash { t.Fatalf("stale cache: %+v %v",third,err) }
+}

@@ -16,13 +16,11 @@ func ApiInit() error {
 
 	//[WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.
 	//Please check https://pkg.go.dev/github.com/gin-gonic/gin#readme-don-t-trust-all-proxies for details.
-	if global.Config.Gin.TrustProxy != "" {
-		pro := strings.Split(global.Config.Gin.TrustProxy, ",")
-		err := g.SetTrustedProxies(pro)
-		if err != nil {
-			panic(err)
-		}
+	var proxies []string
+	for _, value := range strings.Split(global.Config.Gin.TrustProxy, ",") {
+		if value = strings.TrimSpace(value); value != "" { proxies = append(proxies, value) }
 	}
+	if err := g.SetTrustedProxies(proxies); err != nil { return err }
 
 	if global.Config.Gin.Mode == gin.ReleaseMode {
 		//修改gin Recovery日志 输出为logger的输出点

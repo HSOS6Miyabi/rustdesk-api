@@ -52,6 +52,7 @@ func TestOIDCProviderAuthorizationAndAutomaticGroupEnrollment(t *testing.T) {
 	privateKey, err:=rsa.GenerateKey(rand.Reader,2048)
 	if err!=nil { t.Fatal(err) }
 	var issuer, validNonce string
+	userinfoSubject := "oidc-test-subject"
 	var tokenRequests, userInfoRequests int
 	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		w.Header().Set("Content-Type","application/json")
@@ -89,7 +90,7 @@ func TestOIDCProviderAuthorizationAndAutomaticGroupEnrollment(t *testing.T) {
 			}
 			userInfoRequests++
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"sub":"oidc-test-subject","preferred_username":"oidc-member",
+				"sub":userinfoSubject,"preferred_username":"oidc-member",
 				"name":"OIDC Test Member","email":"oidc@example.test","email_verified":true,
 			})
 		default:
@@ -158,6 +159,10 @@ func TestOIDCProviderAuthorizationAndAutomaticGroupEnrollment(t *testing.T) {
 	if len(members)!=1||members[0]!=member.Id {
 		t.Fatalf("duplicate OIDC member created: %v",members)
 	}
+	userinfoSubject = "different-subject"
+	validNonce = nonce
+	if err, _ := oauth.Callback("another-code", verifier, "local-oidc-test", nonce); err == nil { t.Fatal("accepted mismatched userinfo identity") }
+	userinfoSubject = "oidc-test-subject"
 	// A signed ID token with a different nonce must be rejected.
 	err,_,_,nextNonce,_:=oauth.BeginAuth("local-oidc-test")
 	if err!=nil{t.Fatal(err)}

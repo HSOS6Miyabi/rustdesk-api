@@ -1,0 +1,71 @@
+name: Verify WebAuth authorization
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'http/**'
+      - 'service/**'
+      - 'resources/admin/**'
+      - 'resources/templates/oauth*.html'
+      - 'resources/i18n/**'
+      - '.github/workflows/verify-webauth.yml'
+  pull_request:
+    paths:
+      - 'http/**'
+      - 'service/**'
+      - 'resources/admin/**'
+      - 'resources/templates/oauth*.html'
+      - 'resources/i18n/**'
+      - '.github/workflows/verify-webauth.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  authorization:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      RUSTDESK_OAUTH_RENDER_DIR: ${{ github.workspace }}/oauth-test-results
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run backend regression tests
+        run: go test ./... -count=1
+      - name: Build the API server
+        run: go build -o /tmp/rustdesk-api ./cmd/apimain.go
+      - name: Check console scripts and interactions
+        run: |
+          node --check resources/admin/app.js
+          node --check resources/admin/oauth-result.js
+          node --test resources/admin/app.test.cjs resources/admin/client-local.test.cjs resources/web2/app.test.cjs
+      - name: Install browser tests and fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk
+          npm --prefix resources/admin install --no-save --no-package-lock --no-audit --no-fund playwright@1.56.0
+          resources/admin/node_modules/.bin/playwright install --with-deps chromium
+      - name: Test client authorization and inspect responsive pages
+        run: node --test resources/admin/webauth.e2e.cjs
+      - name: Save authorization screenshots and rendered pages
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webauth-authorization-review
+          path: |
+            resources/admin/test-screenshots/webauth/
+            oauth-test-results/
+          if-no-files-found: error
+          retention-days: 14

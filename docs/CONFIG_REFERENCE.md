@@ -27,7 +27,7 @@
 | `app.register-status` | 新账户状态。选择新注册账户的初始状态：1 启用、2 禁用。 | `1` | `RUSTDESK_API_APP_REGISTER_STATUS` | 数据库 |
 | `app.show-swagger` | 接口文档。是否公开管理接口的 Swagger 页面。 | `0` | `RUSTDESK_API_APP_SHOW_SWAGGER` | 数据库 |
 | `app.token-expire` | 登录有效期。普通账户登录令牌的有效时间。 | `168h` | `RUSTDESK_API_APP_TOKEN_EXPIRE` | 数据库 |
-| `app.web-sso` | 网页登录单点登录。控制网页中的单点登录入口。 | `true` | `RUSTDESK_API_APP_WEB_SSO` | 数据库 |
+| `app.web-sso` | 客户端 WebAuth。关闭后服务端拒绝创建及完成 WebAuth 登录请求。 | `true` | `RUSTDESK_API_APP_WEB_SSO` | 数据库 |
 | `app.disable-pwd-login` | 停用密码登录。阻止账户使用密码登录，启用前应确认其他登录方式可用。 | `false` | `RUSTDESK_API_APP_DISABLE_PWD_LOGIN` | 数据库 |
 | `app.captcha-threshold` | 验证码阈值。登录失败达到多少次后要求填写验证码，负数表示关闭。 | `3` | `RUSTDESK_API_APP_CAPTCHA_THRESHOLD` | 数据库 |
 | `app.ban-threshold` | IP 封禁阈值。登录失败达到多少次后封禁 IP 地址，0 表示关闭。 | `0` | `RUSTDESK_API_APP_BAN_THRESHOLD` | 数据库 |
@@ -44,7 +44,7 @@
 | `gin.admin-addr` | 管理端监听地址。保留配置项，当前版本未单独启用管理监听端口。 | 未在配置模板列出 | `RUSTDESK_API_GIN_ADMIN_ADDR` | 本机启动文件（当前未启用） |
 | `gin.mode` | 服务运行模式。选择 release、debug 或 test。 | `release` | `RUSTDESK_API_GIN_MODE` | 本机启动文件 |
 | `gin.resources-path` | 静态资源目录。控制台网页和静态文件所在的目录。 | `resources` | `RUSTDESK_API_GIN_RESOURCES_PATH` | 本机启动文件 |
-| `gin.trust-proxy` | 可信代理。设置可信反向代理地址，影响真实客户端 IP 的识别。 | （空字符串） | `RUSTDESK_API_GIN_TRUST_PROXY` | 本机启动文件 |
+| `gin.trust-proxy` | 可信代理。填写直接连接 API 的代理 IP 地址或 CIDR 网段，多个值以逗号分隔。空值表示不信任转发标头。HTTPS 代理部署须配置此项，以便安全识别客户端 IP 和 HTTPS 会话。 | （空字符串） | `RUSTDESK_API_GIN_TRUST_PROXY` | 本机启动文件 |
 | **数据库** | | | | |
 | `gorm.type` | 数据库类型。选择 sqlite、mysql 或 postgresql。 | `sqlite` | `RUSTDESK_API_GORM_TYPE` | 本机启动文件 |
 | `gorm.max-idle-conns` | 空闲数据库连接数。连接池允许保留的空闲连接数。 | `10` | `RUSTDESK_API_GORM_MAX_IDLE_CONNS` | 本机启动文件 |

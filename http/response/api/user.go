@@ -35,7 +35,7 @@ func (up *UserPayload) FromUser(user *model.User) *UserPayload {
 	up.Avatar = user.AvatarURL()
 	up.Email = user.Email
 	up.IsAdmin = user.IsAdmin
-	up.Status = int(user.Status)
+	if user.Status == model.COMMON_STATUS_ENABLE { up.Status = 1 } else { up.Status = 0 }
 	up.Info = map[string]interface{}{}
 	return up
 }

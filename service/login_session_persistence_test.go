@@ -105,3 +105,39 @@ func TestSignedSessionsRemainCompatibleWithServerAuthentication(t *testing.T) {
         t.Fatal("signed JWT remained valid after changing its verification key")
     }
 }
+
+
+func TestLoginTransactionAndDeviceOwnership(t *testing.T) {
+    cleanup := setupGroupDB(t)
+    defer cleanup()
+    oldConfig, oldJWT := Config, Jwt
+    Config = &config.Config{}
+    Jwt = legacyjwt.NewJwt("", time.Second)
+    defer func(){ Config, Jwt = oldConfig, oldJWT }()
+    if err := DB.AutoMigrate(&model.UserToken{}, &model.LoginLog{}); err != nil { t.Fatal(err) }
+    owner := &model.User{Username:"owner", Status:model.COMMON_STATUS_ENABLE}
+    other := &model.User{Username:"other", Status:model.COMMON_STATUS_ENABLE}
+    for _, u := range []*model.User{owner,other} {
+        if err := DB.Create(u).Error; err != nil { t.Fatal(err) }
+    }
+    peer := &model.Peer{Id:"registered", Uuid:"shared-uuid", UserId:owner.Id}
+    unowned := &model.Peer{Id:"unowned", Uuid:"shared-uuid"}
+    if err := DB.Create(peer).Error; err != nil { t.Fatal(err) }
+    if err := DB.Create(unowned).Error; err != nil { t.Fatal(err) }
+    us := &UserService{}
+    login := us.Login(other, &model.LoginLog{DeviceId:unowned.Id, Uuid:unowned.Uuid})
+    if login == nil { t.Fatal("login failed") }
+    if err := DB.First(peer,peer.RowId).Error; err != nil || peer.UserId != owner.Id { t.Fatalf("another device owner changed: %+v %v",peer,err) }
+    if err := DB.First(unowned,unowned.RowId).Error; err != nil || unowned.UserId != other.Id { t.Fatalf("unowned device not associated: %+v %v",unowned,err) }
+    if err := us.Logout(other, login.Token); err != nil { t.Fatal(err) }
+    if err := DB.First(unowned,unowned.RowId).Error; err != nil || unowned.UserId != other.Id { t.Fatalf("logout changed device owner: %+v %v",unowned,err) }
+    Config.App.RequireDeviceDeployment = true
+    login = us.Login(other, &model.LoginLog{DeviceId:peer.Id,Uuid:peer.Uuid})
+    if login == nil { t.Fatal("login failed") }
+    if err := DB.First(peer,peer.RowId).Error; err != nil || peer.UserId != owner.Id { t.Fatalf("managed owner changed: %+v %v",peer,err) }
+    if err := DB.Migrator().DropTable(&model.LoginLog{}); err != nil { t.Fatal(err) }
+    var before, after int64
+    if err := DB.Model(&model.UserToken{}).Count(&before).Error; err != nil { t.Fatal(err) }
+    if failed := us.Login(owner,&model.LoginLog{}); failed != nil { t.Fatal("login succeeded without log persistence") }
+    if err := DB.Model(&model.UserToken{}).Count(&after).Error; err != nil || after != before { t.Fatalf("uncommitted token remained: %d -> %d (%v)",before,after,err) }
+}
