@@ -1975,3 +1975,32 @@ test("delegated API token editors cannot revoke administrator-owned tokens", asy
   await app.action("revoke-api-token",101);
   assert.ok(!app.calls.some(call=>call.endpoint==="/api_token/delete"));
 });
+
+
+test("address book search requests matching entries and collections across pages",async()=>{
+  for(const isAdmin of [false,true]){
+    const app=createConsole(isAdmin);await app.settle();
+    const prefix=isAdmin?"":"/my";
+    const rows=[{row_id:11,id:"ordinary-device",alias:"First page"},{row_id:12,id:"later-device",alias:"Remote office"}];
+    const collections=[{id:1,name:"First collection",user_id:1},{id:2,name:"Remote office",user_id:1}];
+    app.behavior.beforeRequest=(endpoint,_options,url)=>{
+      if(![prefix+"/address_book/list",prefix+"/address_book_collection/list"].includes(endpoint))return;
+      const source=endpoint.includes("_collection")?collections:rows;
+      const keyword=url.searchParams.get("keyword");
+      return responseData({list:keyword?source.filter(row=>JSON.stringify(row).includes(keyword)):source.slice(0,1),total:keyword?1:2});
+    };
+    await app.open("addressbooks");await app.settle();
+    assert.match(app.root.innerHTML,/新增设备条目/);
+    assert.doesNotMatch(app.root.innerHTML,/筛选本页内容/);
+    app.hooks.state.query="Remote office";
+    await app.hooks.load();
+    assert.equal(app.hooks.state.rows[0].id,"later-device");
+    assert.equal(app.hooks.state.total,1);
+    assert.ok(app.calls.some(call=>call.endpoint===prefix+"/address_book/list"&&new URLSearchParams(call.query).get("keyword")==="Remote office"));
+    app.hooks.state.bookTab="collections";
+    await app.hooks.load();
+    assert.equal(app.hooks.state.rows[0].id,2);
+    assert.match(app.root.innerHTML,/新增地址簿分类/);
+    assert.ok(app.calls.some(call=>call.endpoint===prefix+"/address_book_collection/list"&&new URLSearchParams(call.query).get("keyword")==="Remote office"));
+  }
+});

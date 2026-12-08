@@ -120,30 +120,9 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 		f.CollectionId = 0
 	}
 
-	//创建标签
-	/*for _, fu := range f.UserIds {
-		if fu == 0 {
-			continue
-		}
-		for _, ft := range f.Tags {
-			exTag := service.AllService.TagService.InfoByUserIdAndNameAndCollectionId(fu, ft, 0)
-			if exTag.Id == 0 {
-				service.AllService.TagService.Create(&model.Tag{
-					UserId: fu,
-					Name:   ft,
-				})
-			}
-		}
-	}*/
-	ts := f.ToAddressBooks()
-	for _, t := range ts {
-		if t.UserId == 0 {
-			continue
-		}
-		ex := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(t.UserId, t.Id, t.CollectionId)
-		if ex.RowId == 0 {
-			service.AllService.AddressBookService.Create(t)
-		}
+	if err := service.AllService.AddressBookService.CreateBatch(f.ToAddressBooks()); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		return
 	}
 
 	response.Success(c, nil)
@@ -173,6 +152,7 @@ func (ct *AddressBook) List(c *gin.Context) {
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
 		})
+		service.DirectoryAddressBookKeyword(tx, query.Keyword)
 		if query.Id != "" {
 			tx.Where("id like ?", "%"+query.Id+"%")
 		}
@@ -325,40 +305,9 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-
-	if f.UserId == 0 {
-		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+	if err := service.AllService.AddressBookService.CreateBatchFromPeers(f.UserId, f.CollectionId, f.PeerIds, f.Tags, false); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
-	}
-
-	if f.CollectionId != 0 {
-		collection := service.AllService.AddressBookService.CollectionInfoById(f.CollectionId)
-		if collection.Id == 0 {
-			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-			return
-		}
-	}
-
-	pl := int64(len(f.PeerIds))
-	peers := service.AllService.PeerService.List(1, uint(pl), func(tx *gorm.DB) {
-		tx.Where("row_id in ?", f.PeerIds)
-	})
-	if peers.Total == 0 || pl != peers.Total {
-		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-		return
-	}
-
-	tags, _ := json.Marshal(f.Tags)
-	for _, peer := range peers.Peers {
-		ab := service.AllService.AddressBookService.FromPeer(peer)
-		ab.Tags = tags
-		ab.CollectionId = f.CollectionId
-		ab.UserId = f.UserId
-		ex := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(f.UserId, ab.Id, ab.CollectionId)
-		if ex.RowId != 0 {
-			continue
-		}
-		service.AllService.AddressBookService.Create(ab)
 	}
 	response.Success(c, nil)
 }

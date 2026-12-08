@@ -78,35 +78,18 @@ func (a AddressBookForm) UpdateFields(provided map[string]json.RawMessage, curre
 }
 
 func (a AddressBookForm) ToAddressBooks() []*model.AddressBook {
-	//tags转换
-	tags, _ := json.Marshal(a.Tags)
-
 	abs := make([]*model.AddressBook, 0, len(a.UserIds))
 	for _, userId := range a.UserIds {
-		abs = append(abs, &model.AddressBook{
-			RowId:            a.RowId,
-			Id:               a.Id,
-			Username:         a.Username,
-			Password:         a.Password,
-			Hostname:         a.Hostname,
-			Alias:            a.Alias,
-			Platform:         a.Platform,
-			Tags:             tags,
-			Hash:             a.Hash,
-			UserId:           userId,
-			ForceAlwaysRelay: a.ForceAlwaysRelay,
-			RdpPort:          a.RdpPort,
-			RdpUsername:      a.RdpUsername,
-			Online:           a.Online,
-			LoginName:        a.LoginName,
-			SameServer:       a.SameServer,
-			CollectionId:     a.CollectionId,
-		})
+		entry := a.ToAddressBook()
+		entry.RowId = 0
+		entry.UserId = userId
+		abs = append(abs, entry)
 	}
 	return abs
 }
 
 type AddressBookQuery struct {
+	Keyword string `form:"keyword"`
 	UserId       int    `form:"user_id"`
 	CollectionId *int   `form:"collection_id"`
 	IsMy         int    `form:"is_my"`
@@ -134,6 +117,7 @@ func (sbwcf ShareByWebClientForm) ToShareRecord() *model.ShareRecord {
 }
 
 type AddressBookCollectionQuery struct {
+	Keyword string `form:"keyword"`
 	UserId int `form:"user_id"`
 	IsMy   int `form:"is_my"`
 	PageQuery

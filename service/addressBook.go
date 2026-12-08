@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"strings"
 )
 
@@ -446,8 +447,13 @@ func (s *AddressBookService) UpdateCollection(t *model.AddressBookCollection) er
 func (s *AddressBookService) DeleteCollection(t *model.AddressBookCollection) error {
 	if t == nil || t.Id == 0 { return errors.New("address book collection ID is required") }
 	return DB.Transaction(func(tx *gorm.DB) error {
+		var current model.AddressBookCollection
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?",t.Id).Take(&current).Error; err != nil { return err }
 		if err := tx.Where("collection_id = ?", t.Id).
 			Delete(&model.AddressBookCollectionRule{}).Error; err != nil { return err }
+		if tx.Migrator().HasTable(&model.Tag{}) {
+			if err := tx.Where("collection_id = ?",t.Id).Delete(&model.Tag{}).Error; err != nil { return err }
+		}
 		// Deleting a collection also removes any previously archived entries
 		// belonging to that collection, which cannot be restored afterwards.
 		if err := tx.Unscoped().Where("collection_id = ?", t.Id).
@@ -518,11 +524,17 @@ func (s *AddressBookService) CheckCollectionOwner(uid uint, cid uint) bool {
 	return p.UserId == uid
 }
 
-func (s *AddressBookService) BatchUpdateTags(abs []*model.AddressBook, tags []string) error {
-	ids := make([]uint, 0)
-	for _, ab := range abs {
-		ids = append(ids, ab.RowId)
-	}
-	tagsv, _ := json.Marshal(tags)
-	return DB.Model(&model.AddressBook{}).Where("row_id in ?", ids).Update("tags", tagsv).Error
+func (s *AddressBookService) BatchUpdateTags(ownerID uint, rowIDs []uint, tags []string) error {
+	if ownerID == 0 { return errors.New("account ID is required") }
+	ids, err := addressBookWriteIDs(rowIDs)
+	if err != nil { return err }
+	raw, err := json.Marshal(tags)
+	if err != nil { return err }
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var found []model.AddressBook
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Select("row_id").
+			Where("user_id = ? AND row_id IN ?",ownerID,ids).Find(&found).Error; err != nil { return err }
+		if len(found) != len(ids) { return gorm.ErrRecordNotFound }
+		return tx.Model(&model.AddressBook{}).Where("user_id = ? AND row_id IN ?",ownerID,ids).Update("tags",raw).Error
+	})
 }

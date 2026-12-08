@@ -66,6 +66,7 @@ func (abc *AddressBookCollection) List(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	query.UserId = int(u.Id)
 	res, err := service.AllService.AddressBookService.ListCollectionWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
+		service.DirectoryAddressBookCollectionKeyword(tx, query.Keyword)
 		tx.Where("user_id = ?", query.UserId)
 	},query.SortBy,query.SortDir)
 	if err != nil { response.Error(c, "数据库查询失败"); return }
