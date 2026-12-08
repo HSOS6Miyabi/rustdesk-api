@@ -2871,25 +2871,31 @@
   function modal(title,desc,body,footer,actor=null){
     return '<div class="overlay" id="modal-overlay"><section class="drawer" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div class="drawer-head"><div><h2>'+esc(title)+'</h2><p>'+(actor?userAvatar(actor.id||actor.username,actor.username,"",{url:actor.avatar,byName:!actor.id})+" ":"")+esc(desc||"")+'</p></div><button type="button" class="icon-btn" aria-label="关闭" data-action="close-modal">'+icon("close")+'</button></div><div class="drawer-body">'+body+'</div><div class="drawer-footer">'+footer+'</div></section></div>';
   }
+  function editorFields(p,m){
+    return (p.fields||[]).filter(f=>{
+      if(state.page==="users"&&((m.action==="edit"&&f[0]==="password")||(!state.isAdmin&&f[0]==="is_admin")))return false;
+      if(state.page==="addressbooks"&&f[0]==="user_id"&&(!state.isAdmin||activeKey()==="collections"&&m.action==="edit"))return false;
+      return true;
+    });
+  }
   function renderModal(){
     const m=state.modal;if(!m)return "";
     if(m.kind==="device-group-devices"&&deviceGroupManager)return deviceGroupManager.renderModal(m);
     if(m.kind==="entity")return entityPanel(m);
     if(m.kind==="edit"){
-      const p=pages[activeKey()],fields=(p.fields||[]).filter(f=>{
-        if(state.page==="users"&&((m.action==="edit"&&f[0]==="password")||(!state.isAdmin&&f[0]==="is_admin")))return false;
-        if(!state.isAdmin&&state.page==="addressbooks"&&(f[0]==="user_id"))return false;
-        return true;
-      }).map(f=>{
+      const p=pages[activeKey()],fields=editorFields(p,m).map(f=>{
         if(state.page==="oauth"&&m.action==="edit"&&f[0]==="client_secret")return [f[0],"Client Secret（留空表示保持当前密钥）",f[2],false];
         if(state.page==="apiTokens"&&!state.isAdmin&&f[0]==="user_id")return [f[0],"所属普通账户 ID（留空为自己）",f[2],f[3]];
         if(state.page==="apiTokens"&&!state.isAdmin&&f[0]==="permissions")return [f[0],"允许的操作（devices.assign、devices.deploy、events.read，以逗号分隔）",f[2],f[3]];
         return f;
       });
       const providerHint=state.page==="oauth"?'<p class="subtitle">登录按钮名称可以修改。认证标识用于现有登录地址及账户绑定，GitHub 等预设类型保持固定。</p>':"";
-      const body='<form id="edit-form"><input type="hidden" name="id" value="'+esc(m.data.id||"")+'"><input type="hidden" name="row_id" value="'+esc(m.data.row_id||"")+'">'+providerHint+'<div class="form-grid">'+fields.map(f=>
+      const identity=fields.some(f=>f[0]==="id")?"":'<input type="hidden" name="id" value="'+esc(m.data.id??"")+'">';
+      const body='<form id="edit-form">'+identity+'<input type="hidden" name="row_id" value="'+esc(m.data.row_id??"")+'">'+providerHint+'<div class="form-grid">'+fields.map(f=>
         state.page==="oauth"&&m.action==="edit"&&f[0]==="op"?
           '<div class="field"><label>认证标识</label><input name="op" type="text" value="'+esc(m.data.op||"")+'" readonly><small>认证标识用于登录及账户绑定，修改上面的登录按钮名称即可。</small></div>':
+          state.page==="devices"&&m.action==="edit"&&!state.isAdmin&&f[0]==="id"?
+          '<div class="field"><label>设备 ID</label><input name="id" type="text" value="'+esc(m.data.id||"")+'" readonly></div>':
           fieldInput(f,m.data)).join("")+'</div></form>';
       const saveButton=state.page==="apiTokens"?
         '<button class="btn btn-primary" type="button" data-action="submit-api-token">创建令牌</button>':
@@ -3081,11 +3087,7 @@
     const m=state.modal;if(m?.kind!=="edit"||m.saving)return;
     const p=pages[activeKey()],data={};
     const oldData=m.data;
-    for(const f of p.fields.filter(f=>{
-      if(state.page==="users"&&((state.modal.action==="edit"&&f[0]==="password")||(!state.isAdmin&&f[0]==="is_admin")))return false;
-      if(!state.isAdmin&&state.page==="addressbooks"&&f[0]==="user_id")return false;
-      return true;
-    })){
+    for(const f of editorFields(p,m)){
       const [name,,type="text",required=false]=f;
       const el=form.elements.namedItem(name);
       if(!el)continue;
@@ -3111,7 +3113,7 @@
       }else data[name]=el.value.trim();
     }
     if(state.modal.action==="edit"){
-      if(oldData.id!==undefined)data.id=oldData.id;
+      if(oldData.id!==undefined&&!Object.prototype.hasOwnProperty.call(data,"id"))data.id=oldData.id;
       if(oldData.row_id!==undefined)data.row_id=oldData.row_id;
     }
     const buttons=[...(root.querySelector(".drawer-footer")?.querySelectorAll("button")||[])];

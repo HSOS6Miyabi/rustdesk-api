@@ -20,6 +20,10 @@ func TestAddressBookBatchWriteOwnershipAndRollback(t *testing.T) {
 	peers:=[]model.Peer{{Id:"first-device",UserId:owner},{Id:"second-device",UserId:owner},{Id:"foreign-device",UserId:foreign}}
 	if err:=DB.Create(&peers).Error;err!=nil{t.Fatal(err)}
 	s:=&AddressBookService{}
+	if err:=s.UpdateCollection(&model.AddressBookCollection{IdModel:collection.IdModel,UserId:foreign,Name:"Invalid transfer"});err==nil{t.Fatal("collection owner change accepted")}
+	if err:=s.UpdateCollection(&model.AddressBookCollection{IdModel:collection.IdModel,Name:"Renamed office"});err!=nil{t.Fatal(err)}
+	var saved model.AddressBookCollection
+	if err:=DB.First(&saved,collection.Id).Error;err!=nil||saved.UserId!=owner||saved.Name!="Renamed office"{t.Fatalf("collection changed incorrectly: %+v %v",saved,err)}
 	ids:=[]uint{peers[0].RowId,peers[1].RowId}
 	if err:=s.CreateBatchFromPeers(owner,foreignCollection.Id,ids,nil,false);err==nil{t.Fatal("foreign collection accepted")}
 	if err:=s.CreateBatchFromPeers(owner,collection.Id,[]uint{ids[0],peers[2].RowId},nil,true);err==nil{t.Fatal("foreign device accepted")}

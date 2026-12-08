@@ -642,10 +642,10 @@ def verify_share_group_alarm_contract(admin, user, stranger, user_id, device_id,
     check(admin.success("GET", alarm_path)["total"] == before + 1,
           "Alarm retry generated duplicate audit records")
     alarms = user.success("GET", "/my/audit_alarm/list?page=1&page_size=100")["list"] or []
-    check(any(row["id"] == device_id and row["typ"] == 127 and row["to_user_id"] == user_id
+    check(any(row["peer_id"] == device_id and isinstance(row["id"], int) and row["id"] > 0 and row["typ"] == 127 and row["to_user_id"] == user_id
               for row in alarms), "Device owner could not view the alarm")
     others = stranger.success("GET", "/my/audit_alarm/list?page=1&page_size=100")["list"] or []
-    check(not any(row["id"] == device_id and row["typ"] == 127 for row in others),
+    check(not any(row["peer_id"] == device_id and row["typ"] == 127 for row in others),
           "Unrelated account could read a private alarm")
     for invalid in ({**alarm, "typ": -1}, {**alarm, "typ": "invalid"},
                     {**alarm, "info": "invalid json"}):
@@ -717,6 +717,13 @@ def check_real_changes(admin):
     changed = next(row for row in collections if row["id"] == collection_id)
     check(changed["name"] == "Renamed collection" and changed["user_id"] == user_id,
           "A personal collection changed its owner or failed to update")
+    _, denied = admin.send("POST", "/address_book_collection/update", {
+        "id": collection_id, "name": "Invalid ownership change", "user_id": 999999,
+    })
+    check(denied.get("code") != 0, "Administrator collection edit changed its owner")
+    admin.success("POST", "/address_book_collection/update", {
+        "id": collection_id, "name": "Renamed collection",
+    })
 
     entry_id = "book-" + secrets.token_hex(4)
     user.success("POST", "/my/address_book/create", {

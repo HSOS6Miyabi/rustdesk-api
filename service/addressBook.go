@@ -441,7 +441,17 @@ func (s *AddressBookService) CreateCollection(t *model.AddressBookCollection) er
 }
 
 func (s *AddressBookService) UpdateCollection(t *model.AddressBookCollection) error {
-	return DB.Model(t).Updates(t).Error
+	if t == nil || t.Id == 0 { return errors.New("address book collection ID is required") }
+	name := strings.TrimSpace(t.Name)
+	if name == "" { return errors.New("address book collection name is required") }
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var current model.AddressBookCollection
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?",t.Id).Take(&current).Error; err != nil { return err }
+		if t.UserId != 0 && t.UserId != current.UserId {
+			return errors.New("address book collection owner cannot be changed")
+		}
+		return tx.Model(&current).Update("name",name).Error
+	})
 }
 
 func (s *AddressBookService) DeleteCollection(t *model.AddressBookCollection) error {

@@ -9,7 +9,7 @@ type AuditEventNonce struct {
 // AuditAlarm represents a security event emitted by a RustDesk client.
 type AuditAlarm struct {
 	IdModel
-	PeerId string `json:"id" gorm:"not null;index"`
+	PeerId string `json:"peer_id" gorm:"not null;index"`
 	Uuid string `json:"uuid" gorm:"default:'';not null"`
 	Typ int `json:"typ" gorm:"not null;index"`
 	Info string `json:"info" gorm:"type:text;not null"`
