@@ -1909,3 +1909,49 @@ test("group membership saves are serialized and do not close a newer drawer",asy
   await first;
   assert.equal(app.hooks.state.modal,next);
 });
+
+
+test("device group search invalidates pending results and prevents mutations until a successful response",async()=>{
+  const timers=new Map(),pending=[],state={page:"devicegroups",rows:[{id:3,name:"Group"}],modal:null};
+  let timerID=0;
+  const document={activeElement:null,querySelector:()=>null};
+  const window={confirm:()=>true};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"device-group-manager.js"),"utf8"),{
+    window,document,URLSearchParams,
+    setTimeout(fn){timers.set(++timerID,fn);return timerID;},
+    clearTimeout(id){timers.delete(id);}
+  });
+  const manager=window.RustDeskDeviceGroupManager({
+    state,request:(url,method,body)=>new Promise((resolve,reject)=>pending.push({url,method,body,resolve,reject})),
+    render(){},modal:(_title,_name,body,footer)=>body+footer,toast(){},esc:String,dateTime:String,
+    deviceStatusDot:()=>"",referenceText:()=>"",canPageAction:()=>true,reloadDirectory:async()=>{}
+  });
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const open=manager.open(3);
+  assert.equal(pending.length,1);
+  manager.handleInput({id:"device-group-query",value:"new"});
+  pending[0].resolve({list:[{row_id:11,id:"old",group_id:3}],total:21});
+  await open;
+  assert.equal(state.modal.loading,true);
+  assert.equal(state.modal.rows.length,0);
+  for(const callback of [...timers.values()])callback();
+  timers.clear();
+  assert.equal(pending.length,2);
+  assert.match(pending[1].url,/keyword=new/);
+  pending[1].resolve({list:[{row_id:12,id:"new",group_id:3}],total:21});
+  await settle();
+  assert.equal(state.modal.rows[0].id,"new");
+  manager.handleChange({classList:{contains:()=>true},value:"12",checked:true});
+  const pageRequest=manager.handleAction("device-group-page",{dataset:{page:"next"}});
+  pending[2].resolve({list:[],total:1});
+  await settle();
+  assert.match(pending[3].url,/page=1(?:&|$)/);
+  pending[3].reject(Error("Unavailable"));
+  await pageRequest;
+  assert.equal(state.modal.loading,false);
+  assert.equal(state.modal.page,1);
+  assert.equal(state.modal.error,"Unavailable");
+  await manager.handleAction("device-group-submit",{});
+  assert.equal(pending.length,4);
+  assert.match(manager.renderModal(state.modal),/data-action="device-group-submit" disabled/);
+});

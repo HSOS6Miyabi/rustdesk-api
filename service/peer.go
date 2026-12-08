@@ -109,8 +109,11 @@ func (ps *PeerService) ListFilterByUserId(page, pageSize uint, where func(tx *go
 
 // Create 创建
 func (ps *PeerService) Create(u *model.Peer) error {
-	res := DB.Create(u).Error
-	return res
+	if u == nil { return gorm.ErrInvalidData }
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockDeviceGroup(tx, u.GroupId); err != nil { return err }
+		return tx.Create(u).Error
+	})
 }
 
 // Delete 删除, 同时也应该删除token
@@ -145,7 +148,19 @@ func (ps *PeerService) BatchDelete(ids []uint) error {
 // Update 更新
 func (ps *PeerService) Update(u *model.Peer, fields ...string) error {
 	if u == nil || u.RowId == 0 { return gorm.ErrRecordNotFound }
-	query := DB.Model(&model.Peer{}).Where("row_id = ?", u.RowId)
-	if len(fields) > 0 { query = query.Select(fields) }
-	return query.Updates(u).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if u.GroupId != 0 {
+			if err := lockDeviceGroup(tx, u.GroupId); err != nil { return err }
+		}
+		query := tx.Model(&model.Peer{}).Where("row_id = ?", u.RowId)
+		if len(fields) > 0 { query = query.Select(fields) }
+		result := query.Updates(u)
+		if result.Error != nil { return result.Error }
+		if result.RowsAffected == 0 {
+			var count int64
+			if err := tx.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Count(&count).Error; err != nil { return err }
+			if count == 0 { return gorm.ErrRecordNotFound }
+		}
+		return nil
+	})
 }

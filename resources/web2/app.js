@@ -726,23 +726,26 @@
     }
     if(!initialDeviceId&&!config.host.value.trim())serverSettings.open=true;
   }
-  let deviceLoadSequence=0,sharedPage=1,sharedTotal=0;
+  let deviceLoadSequence=0,sharedPage=1,sharedTotal=0,sharedLoading=false;
   function syncSharedPager(){
     const pager=el("v2-shared-pager"),prev=el("v2-shared-prev"),next=el("v2-shared-next"),label=el("v2-shared-page");
     if(pager)pager.hidden=!state.token||sharedTotal<=100;
-    if(prev)prev.disabled=sharedPage<=1;if(next)next.disabled=sharedPage*100>=sharedTotal;
+    if(prev)prev.disabled=sharedLoading||sharedPage<=1;if(next)next.disabled=sharedLoading||sharedPage*100>=sharedTotal;
     if(label)label.textContent=sharedPage+" / "+Math.max(1,Math.ceil(sharedTotal/100));
   }
-  el("v2-shared-prev")?.addEventListener("click",()=>{if(sharedPage>1){sharedPage--;loadDevices();}});
-  el("v2-shared-next")?.addEventListener("click",()=>{if(sharedPage*100<sharedTotal){sharedPage++;loadDevices();}});
+  el("v2-shared-prev")?.addEventListener("click",()=>{if(!sharedLoading&&sharedPage>1){sharedPage--;loadDevices();}});
+  el("v2-shared-next")?.addEventListener("click",()=>{if(!sharedLoading&&sharedPage*100<sharedTotal){sharedPage++;loadDevices();}});
   async function loadDevices(){
     const sequence=++deviceLoadSequence,token=state.token;
     const current=()=>sequence===deviceLoadSequence&&token===state.token;
     const info=el("shared-info"),list=el("shared-items"),login=el("shared-login");
     info.textContent="正在读取共享设备…";
+    list.replaceChildren();
     if(!state.token){
-      sharedPage=1;sharedTotal=0;syncSharedPager();list.replaceChildren();login.hidden=false; info.textContent="登录后可查看联系人和群组公开的设备。";return;
+      sharedPage=1;sharedTotal=0;sharedLoading=false;syncSharedPager();login.hidden=false; info.textContent="登录后可查看联系人和群组公开的设备。";return;
     }
+    sharedLoading=true;
+    syncSharedPager();
     try {
       const result=await request("/shared_devices/list?page="+sharedPage+"&page_size=100");
       if(!current())return;
@@ -804,7 +807,9 @@
         info.textContent="登录已失效，请重新登录。";
         await Promise.allSettled([setupLoginOptions(),showCaptcha()]);return;
       }
-      if(sequence===deviceLoadSequence)info.textContent="读取共享设备失败："+e.message;
+      if(current())info.textContent="读取共享设备失败："+e.message;
+    }finally{
+      if(current()){sharedLoading=false;syncSharedPager();}
     }
   }
   async function setupLoginOptions(){
@@ -994,7 +999,7 @@
     if(token===state.token)return false;
     const previous=state.token;
     state.token=token;accountEpoch++;setMfa(null);captchaSequence++;lookupSequence++;deviceLoadSequence++;
-    sharedPage=1;sharedTotal=0;syncSharedPager();state.captchaId="";
+    sharedPage=1;sharedTotal=0;sharedLoading=false;syncSharedPager();state.captchaId="";
     el("shared-items").replaceChildren();el("v2-device-results").replaceChildren();el("shared-login").hidden=!!token;
     if(el("v2-pass"))el("v2-pass").value="";
     if(previous){
