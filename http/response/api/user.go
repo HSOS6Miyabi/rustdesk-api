@@ -20,6 +20,8 @@ bool isAdmin = false;
 */
 type UserPayload struct {
 	Name    string                 `json:"name"`
+	DisplayName string `json:"display_name"`
+	Avatar string `json:"avatar"`
 	Email   string                 `json:"email"`
 	Note    string                 `json:"note"`
 	IsAdmin *bool                  `json:"is_admin"`
@@ -29,6 +31,8 @@ type UserPayload struct {
 
 func (up *UserPayload) FromUser(user *model.User) *UserPayload {
 	up.Name = user.Username
+	up.DisplayName = user.Nickname
+	up.Avatar = user.AvatarURL()
 	up.Email = user.Email
 	up.IsAdmin = user.IsAdmin
 	up.Status = int(user.Status)

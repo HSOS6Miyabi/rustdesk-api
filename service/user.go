@@ -13,6 +13,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type UserService struct {
@@ -249,7 +250,11 @@ func (us *UserService) Delete(u *model.User) error {
 	if us.IsAdmin(current) && us.getAdminUserCount() <= 1 {
 		return errors.New("The last admin user cannot be deleted")
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
+	var deletedAvatar string
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var locked model.User
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Select("id","avatar").Where("id = ?", u.Id).Take(&locked).Error; err != nil { return err }
+		deletedAvatar = locked.Avatar
 		var ownedGroups []uint
 		if err := tx.Model(&model.Group{}).Where("owner_user_id = ?", u.Id).
 			Pluck("id", &ownedGroups).Error; err != nil { return err }
@@ -341,6 +346,8 @@ func (us *UserService) Delete(u *model.User) error {
 			Update("user_id",0).Error; err != nil { return err }
 		return tx.Delete(current).Error
 	})
+	if err == nil { discardAvatar(u.Id, deletedAvatar) }
+	return err
 }
 
 // Update 更新
@@ -355,7 +362,7 @@ func (us *UserService) Update(u *model.User) error {
 		}
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(u).Updates(u).Error; err != nil { return err }
+		if err := tx.Model(u).Omit("avatar").Updates(u).Error; err != nil { return err }
 		if u.GroupId == 0 { return nil }
 		return tx.Where("user_id = ? AND NOT EXISTS (?)", u.Id, anchorMemberQuery(tx)).Delete(&model.GroupAnchor{}).Error
 	})

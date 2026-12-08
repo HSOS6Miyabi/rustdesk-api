@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the HTTP contracts used by the browser clients against a fresh API database."""
 
+import base64
 import contextlib
 import json
 from pathlib import Path
@@ -791,6 +792,68 @@ def check_real_changes(admin):
     return user.count + stranger.count + additional_requests
 
 
+def check_avatar_lifecycle(client, directory):
+    image = base64.b64decode("UklGRsAAAABXRUJQVlA4ILQAAAAwEQCdASoAAQABPnk8nEskoyKhoCgAkA8JaW7hdrEe3AAAFZu14uTkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ycfwAD+/z5Vf//iHOhzoczGf//Ys5bAtKd1tdwIAAAAAAAAAAA=")
+    def fetch(method, path, body=None, headers=None):
+        request = urllib.request.Request(client.url + path, data=body,
+                                         method=method, headers=headers or {})
+        client.count += 1
+        try:
+            with urllib.request.urlopen(request, timeout=7) as reply:
+                return reply.status, reply.read(), reply.headers
+        except urllib.error.HTTPError as error:
+            return error.code, error.read(), error.headers
+
+    user = client.success("GET", "/user/current")
+    auth = {"api-token": client.token, "Content-Type": "image/webp"}
+    endpoint = "/api/admin/user/avatar"
+    status, result, _ = fetch("POST", endpoint, image, {"Content-Type": "image/webp"})
+    check(status in (401, 403) or (status == 200 and json.loads(result).get("code") != 0),
+          "Anonymous avatar upload was accepted")
+    for data, content_type, expected in ((b"invalid","image/webp",400),
+                                        (image,"image/png",415),
+                                        (b"x"*(256*1024+1),"image/webp",413)):
+        status, _, _ = fetch("POST", endpoint, data, {**auth,"Content-Type":content_type})
+        check(status == expected, f"Avatar validation returned HTTP {status}, expected {expected}")
+    def upload():
+        status, result, _ = fetch("POST", endpoint, image, auth)
+        check(status == 200 and json.loads(result).get("code") == 0,
+              "Avatar upload did not succeed")
+        path = json.loads(result)["data"]["avatar"]
+        check(re.fullmatch(r"/avatar/[1-9][0-9]*/[a-f0-9]{48}\.webp", path),
+              "Invalid managed avatar address")
+        return path
+
+    first = upload()
+    status, content, headers = fetch("GET", first)
+    check(status == 200 and headers.get_content_type() == "image/webp" and content == image,
+          "Native client image request failed")
+    status, content, head = fetch("HEAD", first)
+    check(status == 200 and not content and int(head["Content-Length"]) == len(image),
+          "Avatar HEAD response is invalid")
+    status, _, _ = fetch("GET", first, headers={"If-None-Match":headers["ETag"]})
+    check(status == 304, "Avatar conditional GET did not return 304")
+    status, _, _ = fetch("GET", first.replace(f"/avatar/{user['id']}/","/avatar/999999999/"))
+    check(status == 404, "An unrelated user ID could access an avatar")
+    stored = directory / "data/files/avatars" / str(user["id"]) / first.rsplit("/",1)[1]
+    check(stored.read_bytes() == image, "Avatar was not written to configured local storage")
+    profiles = client.success("POST","/my/directory/avatars",{"ids":[user["id"]],"usernames":[user["username"]]})
+    check(any(row["id"] == user["id"] and row["avatar"] == first for row in profiles["list"]),
+          "Account directory did not return the current avatar")
+    native = {"Authorization":"Bearer "+client.token,"Content-Type":"application/json"}
+    status, content, _ = fetch("POST","/api/currentUser",b"{}",native)
+    payload = json.loads(content)
+    check(status == 200 and payload.get("avatar") == first and "display_name" in payload,
+          "RustDesk currentUser did not return the native avatar fields")
+    second = upload()
+    check(second != first and not stored.exists(), "Replacement did not retire the previous file")
+    check(fetch("GET", first)[0] == 404, "Previous avatar address is still accessible")
+    client.success("DELETE","/user/avatar")
+    check(fetch("GET", second)[0] == 404, "Removed avatar is still accessible")
+    check(not (stored.parent / second.rsplit("/",1)[1]).exists(), "Removed avatar remains in storage")
+    check(not client.success("GET","/user/current").get("avatar"), "Account retained a removed avatar")
+
+
 def main():
     browser, pages = browser_routes()
     backend = backend_routes()
@@ -844,6 +907,7 @@ def main():
             tested = all_route_requests(client, browser)
             verify_browser_response_shapes(client)
             personal_requests = check_real_changes(client)
+            check_avatar_lifecycle(client, directory)
             logout_client = Client(client.url)
             logout_client.token=logout_client.success("POST","/login",{
                 "username":"admin","password":password,"platform":"web"

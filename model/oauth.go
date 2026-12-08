@@ -107,7 +107,7 @@ func (ou *OauthUser) ToUser(user *User, overideUsername bool) {
 	}
 	user.Email = ou.Email
 	user.Nickname = ou.Name
-	user.Avatar = ou.Picture
+	user.Avatar = ExternalAvatarURL(ou.Picture)
 }
 
 type OauthUserBase struct {

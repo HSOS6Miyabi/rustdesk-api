@@ -110,6 +110,10 @@ definitions:
     type: object
   api.UserPayload:
     properties:
+      avatar:
+        type: string
+      display_name:
+        type: string
       email:
         type: string
       info:

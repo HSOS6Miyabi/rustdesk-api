@@ -46,7 +46,7 @@ func RecordOperations() gin.HandlerFunc {
 		if c.Request.Method == http.MethodPost {
 			switch c.FullPath() {
 			case "/api/admin/geoip/lookup", "/api/admin/peer/simpleData",
-				"/api/admin/user/groupUsers", "/api/admin/user/myOauth":
+				"/api/admin/user/groupUsers", "/api/admin/user/myOauth", "/api/admin/my/directory/avatars":
 				c.Next()
 				return
 			}

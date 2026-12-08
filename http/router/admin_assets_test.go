@@ -16,10 +16,11 @@ func TestConsoleAssetsChangeURLsAndRemainCacheable(t *testing.T) {
  gin.SetMode(gin.TestMode)
  root := t.TempDir()
  files := map[string]string{
-  "index.html": `<html><head><link rel="stylesheet" href="/_admin/style.css"><script src="/_admin/client-local.js" defer></script><script src="/_admin/passkey.js" defer></script><script src="/_admin/device-group-manager.js" defer></script><script src="/_admin/app.js" defer></script></head><body></body></html>`,
+  "index.html": `<html><head><link rel="stylesheet" href="/_admin/style.css"><script src="/_admin/client-local.js" defer></script><script src="/_admin/passkey.js" defer></script><script src="/_admin/device-group-manager.js" defer></script><script src="/_admin/avatar.js" defer></script><script src="/_admin/app.js" defer></script></head><body></body></html>`,
   "style.css": ".base{color:red}", "app.js": "console.log('first');",
   "passkey.js": "console.log('passkey');", "client-local.js": "console.log('builder');",
   "device-group-manager.js": "console.log('group manager');",
+  "avatar.js": "console.log('avatar editor');",
   "favicon.svg": `<svg xmlns="http://www.w3.org/2000/svg"></svg>`,
  }
  for name, body := range files {

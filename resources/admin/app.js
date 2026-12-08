@@ -329,12 +329,46 @@
   }
   const userReferenceFields=new Set(["user_id","owner_user_id","from_user_id","to_user_id","requested_by"]);
   const accountReferenceFields=new Set(["owner_username","from_account","to_account","account"]);
-  function entityLink(kind,id,text,showStatus=false,secondary=""){
+  let avatarDirectory=null,avatarEditor=null,avatarMutation=false,avatarRevision=0;
+  function safeAvatarURL(raw){
+    if(window.RustDeskAvatar)return window.RustDeskAvatar.safeURL(raw);
+    const value=String(raw||"").trim();
+    return /^\/avatar\/[1-9][0-9]{0,19}\/[0-9a-f]{48}\.webp$/.test(value)||/^https:\/\/[^\s\\]+$/.test(value)?value:"";
+  }
+  function userAvatar(id,label,variant="",options={}){
+    const identity=String(id??"").trim();
+    const byName=options.byName||!/^[1-9][0-9]{0,15}$/.test(identity);
+    const ref=identity&&identity!=="0"?(byName?"name:":"id:")+identity:"";
+    const self=state.user&&identity&&(byName?identity===String(state.user.username):identity===String(state.user.id));
+    const raw=self?state.user.avatar:options.url;
+    const known=self||raw!==undefined||!ref;
+    const url=safeAvatarURL(raw);
+    const letter=Array.from(String(label||"").trim())[0]?.toUpperCase()||"U";
+    return '<span class="user-avatar '+esc(variant)+'" aria-hidden="true"'+
+      (ref?' data-avatar-ref="'+esc(ref)+'"':"")+(known?' data-avatar-known="1"':"")+'>'+
+      '<span class="user-avatar-initial">'+esc(letter)+'</span>'+
+      (url?'<img data-user-avatar src="'+esc(url)+'" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">':"")+'</span>';
+  }
+  function hydrateAvatars(scope=root){
+    if(!window.RustDeskAvatar)return;
+    avatarDirectory ||= window.RustDeskAvatar.directory(data=>request("/my/directory/avatars","POST",data));
+    avatarDirectory.hydrate(scope,state.token);
+  }
+  function identityOptions(row,key){
+    if(["username","nickname"].includes(key)&&state.page==="users")return {url:row?.avatar};
+    if(key==="username"&&loginSessionPages.has(state.page))return {url:row?.avatar,byName:!row?.user_id};
+    if(key==="owner_username")return {url:row?.owner_avatar,byName:!(row?.owner_user_id||row?.user_id)};
+    if(key==="from_account")return {url:row?.from_avatar,byName:!row?.from_user_id};
+    if(key==="to_account")return {url:row?.to_avatar,byName:!row?.to_user_id};
+    if(key==="account")return {byName:!row?.user_id};
+    return {};
+  }
+  function entityLink(kind,id,text,showStatus=false,secondary="",avatarOptions={}){
     if(id===undefined||id===null||String(id).trim()==="")return esc(txt(text));
     const label=String(text??id);
     return '<button type="button" class="entity-link" data-action="entity-detail" data-entity-type="'+esc(kind)+
       '" data-entity-id="'+esc(id)+'" data-entity-label="'+esc(label)+'" title="查看'+({device:"设备",user:"用户",group:"用户分组",device_group:"设备分组"}[kind]||"对象")+'信息">'+
-      (showStatus?deviceStatusDot(id):"")+(secondary?
+      (showStatus?deviceStatusDot(id):"")+(kind==="user"&&!avatarOptions.hide?userAvatar(id,label,"",avatarOptions):"")+(secondary?
         '<span class="entity-link-text"><span class="entity-link-name">'+esc(label)+'</span><span class="entity-link-id">'+esc(secondary)+'</span></span>':
         '<span>'+esc(label)+'</span>')+'</button>';
   }
@@ -351,10 +385,11 @@
     if(userReferenceFields.has(k))return String(v??"");
     if(k==="id"&&state.page==="users")return String(v??"");
     if(["username","nickname"].includes(k)&&state.page==="users")return String(row?.id||v||"");
+    if(k==="username"&&loginSessionPages.has(state.page))return String(row?.user_id||v||"");
     if(k==="owner_username")return String(row?.owner_user_id||row?.user_id||v||"");
     if(k==="from_account")return String(row?.from_user_id||v||"");
     if(k==="to_account")return String(row?.to_user_id||v||"");
-    if(k==="account")return String(v||"");
+    if(k==="account")return String(row?.user_id||v||"");
     if(["source_id","target_id"].includes(k)&&
       (k==="source_id"?row?.source_type==="user":row?.target_type==="user"))return String(v??"");
     if(k==="to_id"&&Number(row?.type)===1)return String(v??"");
@@ -438,10 +473,10 @@
       return registeredDevice(device,row,"id")?entityLink("device",device,v,true):esc(txt(v));
     }
     const account=linkedAccountID(row,k,v);
-    if(account&&v!==undefined&&v!==null&&String(v)!=="")return entityLink("user",account,v,false);
+    if(account&&v!==undefined&&v!==null&&String(v)!=="")return entityLink("user",account,v,false,"",k==="id"?{hide:true}:identityOptions(row,k));
     if(geoIPFields.has(k))return showIP(v);
     if(k==="ip_whitelist")return showIPList(v);
-    if(k==="sources"&&Array.isArray(v))return v.map(x=>'<span class="pill '+(x.type==="contact"?"good":"")+'" style="margin:2px">'+esc(x.type==="contact"?"联系人："+x.name:"群组："+x.name)+'</span>').join("");
+    if(k==="sources"&&Array.isArray(v))return v.map(x=>'<span class="pill '+(x.type==="contact"?"good":"")+'" style="margin:2px">'+(x.type==="contact"?userAvatar(x.id||x.name,x.name,"",{url:x.avatar,byName:!x.id}):"")+esc(x.type==="contact"?"联系人："+x.name:"群组："+x.name)+'</span>').join("");
     if(k==="type"&&(v===1||v===2||v===3))return ["","普通组","共享组","公共锚点组"][v];
     if(permissionFieldNames.has(k))return ["沿用设备设置","禁止","允许"][Number(v)]||"—";
     if(k==="target_type")return ({device:"单台设备",user:"设备所有者",device_group:"设备组"}[v]||v);
@@ -528,9 +563,10 @@
     const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),18000);
     const headers={"Accept":"application/json","Accept-Language":"zh-CN"};
     if(state.token)headers["api-token"]=state.token;
-    if(body!==undefined)headers["Content-Type"]="application/json";
+    const binary=typeof Blob!=="undefined"&&body instanceof Blob;
+    if(body!==undefined)headers["Content-Type"]=binary?body.type:"application/json";
     try{
-      const res=await fetch(API+route,{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:ctl.signal,credentials:"same-origin"});
+      const res=await fetch(API+route,{method,headers,body:body===undefined?undefined:binary?body:JSON.stringify(body),signal:ctl.signal,credentials:"same-origin"});
       let data={};try{data=await res.json();}catch{throw Error("服务器返回的数据无法读取");}
       if(!res.ok){
         const error=Error(data.error||data.message||"HTTP "+res.status);
@@ -606,7 +642,7 @@
         '<small>'+tip+'</small></div></form>';
       return modal("双重认证","账户："+current.username,body,
         '<button type="button" class="btn" data-action="close-modal">取消</button>'+
-        '<button type="submit" class="btn btn-primary" form="mfa-login-form">完成登录</button>');
+        '<button type="submit" class="btn btn-primary" form="mfa-login-form">完成登录</button>',current);
     }
     if(current.kind==="forgot-password"){
       const body='<form id="forgot-password-form"><div class="field"><label for="recovery-email">账户邮箱</label>'+
@@ -662,7 +698,7 @@
       }
       nav+="</div>";
     }
-    return '<div class="workspace"><div class="sidebar-backdrop '+(state.mobile?"show":"")+'" data-action="mobile-close"></div><aside class="sidebar '+(state.mobile?"open":"")+'"><div class="side-head">'+brand()+'</div><nav class="side-scroll" aria-label="导航">'+nav+'</nav><div class="side-bottom"><div class="side-avatar"><span class="avatar">'+esc(username[0]||"R").toUpperCase()+'</span><div class="side-account"><strong>'+esc(username)+'</strong><small>'+(state.isAdmin?"系统管理员":"普通用户")+'</small></div></div></div></aside><div class="main"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-only" data-action="mobile-open" aria-label="打开导航">'+icon("menu")+'</button><span>'+esc(pages[state.page].section)+'</span><span>/</span><span class="crumb-current">'+esc(pages[state.page].name)+'</span></div><div class="top-actions"><button class="icon-btn" data-action="refresh" title="刷新">'+icon("refresh")+'</button><button class="icon-btn" data-action="theme" title="切换主题">'+icon(state.theme==="dark"?"sun":"moon")+'</button><button class="top-user" data-view="profile"><span class="mini-avatar">'+esc(username[0]||"R").toUpperCase()+'</span>'+esc(username)+'</button><button class="icon-btn" data-action="logout" title="退出登录">'+icon("logout")+'</button></div></header><main class="content">'+renderPage()+'<footer class="data-attribution">IP 地理位置数据：<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a><span class="console-revision"> · 控制台资源版本：'+esc(document.querySelector('meta[name="rustdesk-console-revision"]')?.content?.slice(0,12)||"当前版本")+'</span></footer></main></div></div>'+renderModal();
+    return '<div class="workspace"><div class="sidebar-backdrop '+(state.mobile?"show":"")+'" data-action="mobile-close"></div><aside class="sidebar '+(state.mobile?"open":"")+'"><div class="side-head">'+brand()+'</div><nav class="side-scroll" aria-label="导航">'+nav+'</nav><div class="side-bottom"><div class="side-avatar">'+userAvatar(state.user.id||state.user.username,username,"avatar",{url:state.user.avatar,byName:!state.user.id})+'<div class="side-account"><strong>'+esc(username)+'</strong><small>'+(state.isAdmin?"系统管理员":"普通用户")+'</small></div></div></div></aside><div class="main"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-only" data-action="mobile-open" aria-label="打开导航">'+icon("menu")+'</button><span>'+esc(pages[state.page].section)+'</span><span>/</span><span class="crumb-current">'+esc(pages[state.page].name)+'</span></div><div class="top-actions"><button class="icon-btn" data-action="refresh" title="刷新">'+icon("refresh")+'</button><button class="icon-btn" data-action="theme" title="切换主题">'+icon(state.theme==="dark"?"sun":"moon")+'</button><button class="top-user" data-view="profile">'+userAvatar(state.user.id||state.user.username,username,"mini-avatar",{url:state.user.avatar,byName:!state.user.id})+''+esc(username)+'</button><button class="icon-btn" data-action="logout" title="退出登录">'+icon("logout")+'</button></div></header><main class="content">'+renderPage()+'<footer class="data-attribution">IP 地理位置数据：<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a><span class="console-revision"> · 控制台资源版本：'+esc(document.querySelector('meta[name="rustdesk-console-revision"]')?.content?.slice(0,12)||"当前版本")+'</span></footer></main></div></div>'+renderModal();
   }
   let clientInstallerFile = null;
   function syncInstallerSource(){
@@ -677,7 +713,7 @@
   function render(){
     if(state.page!=="clientBuilder"||!state.token||!state.user)clientInstallerFile=null;
     const fileInput=clientInstallerFile&&document.getElementById('client-local-file');
-    if(!state.token||!state.user){login();return;}
+    if(!state.token||!state.user){avatarEditor?.close();avatarDirectory?.clear();login();return;}
     const oldScroll=root.querySelector(".side-scroll");
     if(oldScroll)state.navScroll=oldScroll.scrollTop;
     root.innerHTML=shell();
@@ -687,6 +723,7 @@
     }
     const newScroll=root.querySelector(".side-scroll");
     if(newScroll)newScroll.scrollTop=state.navScroll;
+    hydrateAvatars();
   }
   function view(k,query=""){
     if(k==="devices"&&!available("devices"))k="mydevices";
@@ -834,7 +871,7 @@
       const result=await request("/login","POST",data);
       if(result?.type==="tfa_check"||result?.type==="email_check"){
         if(!result.secret||!result.user?.name)throw Error("双重认证请求不完整");
-        state.modal={kind:"mfa-login",username:result.user.name,secret:result.secret,
+        state.modal={kind:"mfa-login",username:result.user.name,avatar:result.user.avatar,secret:result.secret,
           method:result.tfa_type||result.type};
         render();
         return;
@@ -899,7 +936,7 @@
   async function load(){
     const n=++seq,k=state.page,p=pages[activeKey()];
     state.loading=true;state.error="";render();
-    const next={},token=state.token;
+    const next={},token=state.token,revision=avatarRevision;
     try{
       if(k==="overview"){
         const reqs=[request(endpoint(state.isAdmin?"devices":"mydevices")+"/list?page=1&page_size=5")];
@@ -931,7 +968,8 @@
         next.pushHistory=history.list||[];
         next.pushTotal=history.total||0;next.total=next.pushTotal;
       }else if(k==="profile"){
-        const results=await Promise.all([request("/mfa/status"),request("/mfa/email/status")]);
+        const results=await Promise.all([request("/mfa/status"),request("/mfa/email/status"),request("/user/current").catch(()=>state.user)]);
+        next.user=results[2];
         next.mfa=results[0];
         next.emailVerification=results[1];
         try{
@@ -984,14 +1022,15 @@
       }
     }catch(e){next.error=e.message;next.rows=[];next.total=0;}
     if(n!==seq||token!==state.token)return;
+    if(next.user&&avatarRevision!==revision)next.user={...next.user,avatar:state.user.avatar};
     Object.assign(state,next);
     if(p?.columns||p?.fields)await loadPageReferences(p);
     if(n!==seq)return;
     await loadGeoIPLocations();
     if(n!==seq)return;state.loading=false;render();
   }
-  function metric(name,value,ic){
-    return '<div class="metric"><span class="metric-icon">'+icon(ic)+'</span><div class="metric-value">'+esc(value===undefined?"—":value)+'</div><div class="metric-label">'+esc(name)+'</div></div>';
+  function metric(name,value,ic,identity=""){
+    return '<div class="metric"><span class="metric-icon">'+icon(ic)+'</span><div class="metric-value">'+identity+esc(value===undefined?"—":value)+'</div><div class="metric-label">'+esc(name)+'</div></div>';
   }
   function overview(){
     const m=state.metrics||{};
@@ -999,7 +1038,7 @@
     const quick=shortcuts.map(k=>'<button type="button" data-view="'+k+'" class="quick-card"><span class="quick-icon">'+icon(pages[k].icon,21)+'</span><strong class="quick-label">'+esc(pages[k].name)+'</strong><span class="quick-arrow">'+icon("arrow",17)+'</span></button>').join("");
     const recent=(m.recent||[]).map(x=>'<div class="status-row recent-device-row"><div class="recent-device-identity">'+entityLink("device",x.id,[x.alias,x.hostname].map(v=>String(v||"").trim()).find(v=>v&&v!==x.id)||"未设置设备名称",true,x.id)+'</div><span class="pill muted recent-device-time">'+date(x.last_online_time)+'</span></div>').join("")||'<div class="empty">暂无设备</div>';
     return pageHeading("控制台概览","一个统一的空间，用于管理远程设备与共享关系。")+
-      '<div class="metric-grid">'+metric("设备数量",state.loading?"…":m.devices,"monitor")+metric(state.isAdmin?"用户数量":"地址簿条目",state.loading?"…":m.users,"users")+metric(state.isAdmin?"用户分组":"联系人数量",state.loading?"…":m.groups,"layers")+metric("当前账户",state.user.username,"shield")+'</div>'+
+      '<div class="metric-grid">'+metric("设备数量",state.loading?"…":m.devices,"monitor")+metric(state.isAdmin?"用户数量":"地址簿条目",state.loading?"…":m.users,"users")+metric(state.isAdmin?"用户分组":"联系人数量",state.loading?"…":m.groups,"layers")+metric("当前账户",state.user.username,"shield",userAvatar(state.user.id||state.user.username,state.user.username,"",{url:state.user.avatar,byName:!state.user.id}))+'</div>'+
       '<div class="two-cols"><section class="panel"><div class="panel-header"><div><h2 class="panel-title">快速访问</h2><p class="panel-sub">常用管理功能</p></div></div><div class="quick-grid">'+quick+'</div></section><section class="panel"><div class="panel-header"><div><h2 class="panel-title">最近出现的设备</h2><p class="panel-sub">按最后活动时间显示</p></div><button data-view="'+(state.isAdmin?"devices":"mydevices")+'" class="btn btn-sm">查看全部</button></div><div class="tips">'+recent+'</div></section></div>';
   }
   function rowIdentifier(row){return String(row.row_id===undefined?row.id:row.row_id);}
@@ -1473,7 +1512,7 @@
     function accountRows(rows,canDelete){
       if(state.loading)return '<div class="loading-table"><span class="spinner"></span>加载中…</div>';
       if(!rows.length)return '<div class="empty"><h3>暂无联系人</h3><p>'+(canDelete?"您还没有主动向其他用户公开设备。":"目前没有用户向您公开设备。")+'</p></div>';
-      return rows.map(x=>'<div class="status-row"><span><strong>'+entityLink("user",x.user_id||x.id||x.username,x.nickname||x.username)+'</strong><span class="cell-sub">@'+entityLink("user",x.user_id||x.id||x.username,x.username)+' · 用户 ID '+esc(x.user_id)+'</span></span>'+(canDelete?'<button class="btn btn-sm btn-danger" data-action="contact-delete" data-id="'+esc(x.user_id)+'">撤销共享</button>':'<button class="btn btn-sm" data-action="contact-devices" data-id="'+esc(x.user_id)+'">查看设备</button>')+'</div>').join("");
+      return rows.map(x=>'<div class="status-row"><span><strong>'+entityLink("user",x.user_id||x.id||x.username,x.nickname||x.username,false,"",{url:x.avatar,byName:!(x.user_id||x.id)})+'</strong><span class="cell-sub">@'+entityLink("user",x.user_id||x.id||x.username,x.username,false,"",{hide:true,byName:!(x.user_id||x.id)})+' · 用户 ID '+esc(x.user_id)+'</span></span>'+(canDelete?'<button class="btn btn-sm btn-danger" data-action="contact-delete" data-id="'+esc(x.user_id)+'">撤销共享</button>':'<button class="btn btn-sm" data-action="contact-devices" data-id="'+esc(x.user_id)+'">查看设备</button>')+'</div>').join("");
     }
     return pageHeading("联系人","添加联系人即表示向对方开放您名下的所有设备，对方无须确认。",
       '<button class="btn" data-action="contact-batch-add">批量添加联系人</button>'+
@@ -2066,8 +2105,10 @@
       '<div class="tips profile-card-body"><p>启用后通过邮件接收登录验证码。已启用 TOTP 时优先使用身份验证器。</p>'+
       emailButton+(!email.mail_configured?'<p>管理员尚未启用 SMTP 邮件服务。</p>':'')+'</div></section>';
     return pageHeading("个人设置","查看个人资料并管理账户登录与身份认证方式。")+
-      '<section class="panel profile-summary"><div class="profile-summary-id"><span class="profile-avatar">'+esc((account.nickname||account.username||"U").slice(0,1)).toUpperCase()+'</span>'+
-      '<div><h2>'+esc(account.nickname||account.username||"当前账户")+'</h2><p>@'+esc(account.username||"")+'</p></div></div>'+
+      '<section class="panel profile-summary"><div class="profile-summary-id">'+userAvatar(account.id||account.username,account.nickname||account.username,"profile-avatar",{url:account.avatar,byName:!account.id})+''+
+      '<div><h2>'+esc(account.nickname||account.username||"当前账户")+'</h2><p>@'+esc(account.username||"")+'</p>'+
+      '<div class="profile-avatar-actions"><button type="button" class="btn btn-sm" data-action="avatar-edit">修改头像</button>'+
+      (account.avatar?'<button type="button" class="btn btn-sm" data-action="avatar-remove">移除头像</button>':"")+'</div></div></div>'+
       '<div class="profile-summary-meta"><span>电子邮箱 <strong>'+esc(account.email||"未设置")+'</strong></span><span>身份 <strong>'+(state.isAdmin?"系统管理员":"普通用户")+'</strong></span></div></section>'+
       '<div class="profile-grid">'+securityCards+'</div>';
   }
@@ -2283,7 +2324,7 @@
     return '<div class="entity-picker" data-picker="'+esc(kind)+'" data-picker-dep="'+esc(dep)+'" data-picker-field="'+esc(name)+'">'+
       '<div class="picker-control"><button type="button" class="picker-trigger" data-action="picker-open" '+
       (all?"disabled":"")+' aria-label="选择'+esc(lookupLabels[kind]||"对象")+'">'+
-      '<span class="picker-trigger-label">'+esc(all?"适用于全部对象":display||"点击选择"+(lookupLabels[kind]||"对象"))+'</span>'+icon("search",17)+'</button>'+
+      '<span class="picker-trigger-label">'+(kind==="user"&&display?userAvatar(selected,display):"")+esc(all?"适用于全部对象":display||"点击选择"+(lookupLabels[kind]||"对象"))+'</span>'+icon("search",17)+'</button>'+
       '<input type="hidden" class="picker-id" name="'+esc(name)+'" id="'+esc(inputID)+'" value="'+esc(empty)+'">'+
       '<button type="button" class="btn btn-sm" data-action="picker-clear" '+(all?"disabled":"")+'>清除</button></div>'+
       '<div class="picker-results" hidden></div>'+
@@ -2304,7 +2345,7 @@
       '<button type="button" class="btn btn-sm" data-action="picker-manual-add">添加设备 ID</button></div>':"")+
       '<div class="picker-selected" aria-live="polite">'+
       ids.map(value=>'<button type="button" class="picker-chip" data-action="picker-remove" data-id="'+esc(value)+'" aria-label="移除'+object+' '+esc(value)+'">'+
-        (kind==="device"&&Object.prototype.hasOwnProperty.call(state.deviceNames,value)?deviceStatusDot(value):"")+esc(["user_group","deployment_record","trash_record"].includes(kind)?referenceText(kind,value):object+" "+value)+' ×</button>').join("")+'</div>'+
+        (kind==="device"&&Object.prototype.hasOwnProperty.call(state.deviceNames,value)?deviceStatusDot(value):kind==="user"?userAvatar(value,referenceText("user",value)):"")+esc(["user","user_group","deployment_record","trash_record"].includes(kind)?referenceText(kind,value):object+" "+value)+' ×</button>').join("")+'</div>'+
       '<small class="picker-selection">'+(ids.length?"已选择 "+ids.length+" 个"+object:
         kind==="device"?"选择设备或填写外部设备 ID，留空表示适用于所有设备":"请选择"+object)+'</small></div>';
   }
@@ -2391,9 +2432,10 @@
         if(!state.referenceNames[kind])state.referenceNames[kind]={};
         state.referenceNames[kind][String(id)]=name||String(id);
         return '<div role="option" class="picker-result-row"><button type="button" class="picker-result" data-action="picker-select" data-id="'+esc(id)+'" data-username="'+esc(item.username||"")+'" data-title="'+esc(name)+'">'+
-          '<strong>'+(kind==="device"?deviceStatusDot(id):"")+esc(name||id)+'</strong><span>编号：'+esc(id)+(name?" · "+esc(item.email||item.hostname||item.os||""):"")+'</span></button>'+
+          '<strong>'+(kind==="device"?deviceStatusDot(id):kind==="user"?userAvatar(id,item.nickname||item.username||name,"",{url:item.avatar}):"")+esc(name||id)+'</strong><span>编号：'+esc(id)+(name?" · "+esc(item.email||item.hostname||item.os||""):"")+'</span></button>'+
           (["user","device"].includes(kind)?'<button type="button" class="picker-result-detail" data-action="entity-detail" data-entity-type="'+kind+'" data-entity-id="'+esc(id)+'" data-entity-label="'+esc(name||id)+'">查看信息</button>':"")+'</div>';
       }).join(""):'<p class="picker-empty">没有找到匹配项，请尝试其他关键词。</p>';
+      hydrateAvatars(results);
     }catch(err){
       if(!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
       results.textContent=err.message;
@@ -2500,7 +2542,7 @@
     const memberCards=m.entityType==="group"&&Array.isArray(m.members)?
       '<section class="entity-related-section"><h3>分组成员 <span>'+m.members.length+' 人</span></h3>'+
       (m.members.length?'<div class="entity-related-list">'+m.members.map(item=>
-        '<div class="entity-related-item">'+entityLink("user",item.id,item.nickname||item.username||item.id)+
+        '<div class="entity-related-item">'+entityLink("user",item.id,item.nickname||item.username||item.id,false,"",{url:item.avatar})+
         '<small>'+esc(item.username||"")+'</small></div>').join("")+'</div>':
         '<p class="entity-related-empty">没有关联成员。</p>')+'</section>':"";
     const owned=Boolean(info.owned||state.page==="mydevices"&&state.rows.some(row=>String(row.id)===id)||info.user_id&&Number(info.user_id)===Number(state.user?.id));
@@ -2510,7 +2552,7 @@
       available("users")?"users":(String(state.user?.id)===id||String(state.user?.username)===id)?"profile":"";
     m.destination=editable;
     const summary='<div class="entity-summary">'+(device?'<div class="entity-presence">'+deviceStatusDot(id)+'<strong>'+esc(m.label||id)+'</strong></div>':
-      '<strong>'+esc(group?groupName:m.label||id)+'</strong>')+
+      '<strong>'+(!group?userAvatar(info.id||id,info.nickname||info.username||m.label||id,"entity-avatar",{url:info.avatar,byName:!info.id&&!/^[1-9][0-9]*$/.test(id)}):"")+esc(group?groupName:m.label||id)+'</strong>')+
       (m.loading?'<p class="subtitle">正在读取可查看的详情…</p>':"")+
       '<dl class="entity-data">'+rows+'</dl>'+groupCards+deviceCards+memberCards+
       (m.loading?"":!m.found?'<p class="subtitle">当前账户可查看的信息已显示。其他详情需要相应管理权限。</p>':"")+'</div>';
@@ -2595,8 +2637,8 @@
     }
     m.loading=false;render();
   }
-  function modal(title,desc,body,footer){
-    return '<div class="overlay" id="modal-overlay"><section class="drawer" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div class="drawer-head"><div><h2>'+esc(title)+'</h2><p>'+esc(desc||"")+'</p></div><button type="button" class="icon-btn" aria-label="关闭" data-action="close-modal">'+icon("close")+'</button></div><div class="drawer-body">'+body+'</div><div class="drawer-footer">'+footer+'</div></section></div>';
+  function modal(title,desc,body,footer,actor=null){
+    return '<div class="overlay" id="modal-overlay"><section class="drawer" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div class="drawer-head"><div><h2>'+esc(title)+'</h2><p>'+(actor?userAvatar(actor.id||actor.username,actor.username,"",{url:actor.avatar,byName:!actor.id})+" ":"")+esc(desc||"")+'</p></div><button type="button" class="icon-btn" aria-label="关闭" data-action="close-modal">'+icon("close")+'</button></div><div class="drawer-body">'+body+'</div><div class="drawer-footer">'+footer+'</div></section></div>';
   }
   function renderModal(){
     const m=state.modal;if(!m)return "";
@@ -2764,20 +2806,20 @@
         '<div class="field full"><label>设备 ID</label><div class="device-status-inline">'+deviceStatusDot(m.device.id)+'<input readonly value="'+esc(m.device.id)+'"></div></div>'+
         '<div class="field full"><label>新所有者的用户编号 <span class="required">*</span></label>'+
         pickerField("user_id","",true,m.device,"transfer-user-id")+
-        '<small>当前所有者：'+esc(state.referenceNames.user?.[String(m.device.user_id)]||m.device.owner_username||"用户 "+m.device.user_id)+'。请选择另一位有权管理的用户。</small></div></div></form>';
+        '<small>当前所有者：'+userAvatar(m.device.user_id||m.device.owner_username,m.device.owner_username||referenceText("user",m.device.user_id),"",{byName:!m.device.user_id})+esc(state.referenceNames.user?.[String(m.device.user_id)]||m.device.owner_username||"用户 "+m.device.user_id)+'。请选择另一位有权管理的用户。</small></div></div></form>';
       return modal("转移设备所有者","设备登记记录将同步更新。",body,
         '<button class="btn" data-action="close-modal">取消</button>'+
         '<button class="btn btn-primary" type="submit" form="device-transfer-form">确认转移</button>');
     }
     if(m.kind==="reset-password"){
       const body='<form id="reset-password-form"><input type="hidden" name="id" value="'+esc(m.user.id)+'"><div class="form-grid"><div class="field full"><label for="new-user-password">新密码 <span class="required">*</span></label><input id="new-user-password" name="password" type="password" required minlength="8" maxlength="72" autocomplete="new-password"></div></div></form>';
-      return modal("重设用户密码","账户："+m.user.username,body,'<button class="btn" type="button" data-action="close-modal">取消</button><button class="btn btn-primary" type="submit" form="reset-password-form">保存新密码</button>');
+      return modal("重设用户密码","账户："+m.user.username,body,'<button class="btn" type="button" data-action="close-modal">取消</button><button class="btn btn-primary" type="submit" form="reset-password-form">保存新密码</button>',m.user);
     }
     if(m.kind==="members"||m.kind==="anchors"){
       const anchor=m.kind==="anchors";
-      const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username)+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username)+' · ID '+esc(u.id)+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+'></div>').join("");
+      const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username,false,"",{hide:true})+' · ID '+esc(u.id)+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+'></div>').join("");
       if(m.readOnly){
-        const list=m.users.map(u=>'<div class="status-row"><span>'+entityLink("user",u.id,u.nickname||u.username)+'<small class="cell-sub">@'+esc(u.username)+' · ID '+esc(u.id)+'</small></span></div>').join("");
+        const list=m.users.map(u=>'<div class="status-row"><span>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'<small class="cell-sub">@'+esc(u.username)+' · ID '+esc(u.id)+'</small></span></div>').join("");
         return modal(anchor?"公共成员":"群组成员",m.group.name,list||'<p class="empty">暂无成员</p>','<button class="btn" data-action="close-modal">关闭</button>');
       }
       const personalHint="";
@@ -3003,9 +3045,10 @@
     target.value=values.join(",");
     const kind=picker.dataset.picker,label=lookupLabels[kind]||"用户";
     const selected=picker.querySelector(".picker-selected");
-    selected.innerHTML=values.map(value=>'<button type="button" class="picker-chip" data-action="picker-remove" data-id="'+esc(value)+'" aria-label="移除'+label+' '+esc(value)+'">'+(kind==="device"&&Object.prototype.hasOwnProperty.call(state.deviceNames,value)?deviceStatusDot(value):"")+( ["user_group","deployment_record","trash_record"].includes(kind)?esc(referenceText(kind,value)):esc(label+" "+value))+' ×</button>').join("");
+    selected.innerHTML=values.map(value=>'<button type="button" class="picker-chip" data-action="picker-remove" data-id="'+esc(value)+'" aria-label="移除'+label+' '+esc(value)+'">'+(kind==="device"&&Object.prototype.hasOwnProperty.call(state.deviceNames,value)?deviceStatusDot(value):kind==="user"?userAvatar(value,referenceText("user",value)):"")+( ["user","user_group","deployment_record","trash_record"].includes(kind)?esc(referenceText(kind,value)):esc(label+" "+value))+' ×</button>').join("");
     picker.querySelector(".picker-results").hidden=true;
     picker.querySelector(".picker-selection").textContent="已选择 "+values.length+" 个"+label;
+    hydrateAvatars(picker);
   }
   function openWebClientDevice(id,name){
     const deviceId=String(id||"").trim();
@@ -3029,6 +3072,34 @@
     if(!el)return;
     if(el.dataset.view){view(el.dataset.view);return;}
     const a=el.dataset.action;
+    if(a==="avatar-edit"){
+      if(!state.user||!state.token||avatarEditor||avatarMutation)return;
+      if(!window.RustDeskAvatar){toast("头像编辑器暂不可用，请刷新页面",true);return;}
+      const token=state.token;
+      avatarEditor=window.RustDeskAvatar.openEditor({
+        closed:()=>{avatarEditor=null;},
+        save:async blob=>{
+          if(token!==state.token||!state.user)throw Error("登录状态已变更，请重新登录");
+          const result=await request("/user/avatar","POST",blob);
+          if(token!==state.token||!state.user)throw Error("登录状态已变更，请重新登录");
+          if(!/^\/avatar\/[1-9][0-9]{0,19}\/[a-f0-9]{48}\.webp$/.test(result?.avatar||""))throw Error("服务器未返回有效头像地址");
+          avatarRevision++;state.user={...state.user,avatar:result.avatar};
+          avatarDirectory?.clear();render();toast("头像已保存");
+        }
+      });
+      return;
+    }
+    if(a==="avatar-remove"){
+      if(!state.user||!state.token||avatarMutation||avatarEditor||!state.user.avatar)return;
+      if(!window.confirm("确定移除当前头像？"))return;
+      const token=state.token;avatarMutation=true;el.disabled=true;
+      try{
+        await request("/user/avatar","DELETE");
+        if(token===state.token&&state.user){avatarRevision++;state.user={...state.user,avatar:""};avatarDirectory?.clear();render();toast("头像已移除");}
+      }catch(err){toast(err.message,true);}
+      finally{avatarMutation=false;el.disabled=false;}
+      return;
+    }
     if(a==="device-group-devices"){if(deviceGroupManager)await deviceGroupManager.open(el.dataset.id);return;}
     if(deviceGroupManager&&await deviceGroupManager.handleAction(a,el))return;
     if(a==="device-connect"){
@@ -3168,7 +3239,10 @@
         picker.querySelector(".picker-id").value=id;
         picker.dataset.username=el.dataset.username||"";
         const label=(title||referenceText(picker.dataset.picker,id));
-        picker.querySelector(".picker-trigger-label").textContent=label+"（编号 "+id+"）";
+        if(picker.dataset.picker==="user"){
+          picker.querySelector(".picker-trigger-label").innerHTML=userAvatar(id,label)+esc(label+"（编号 "+id+"）");
+          hydrateAvatars(picker);
+        }else picker.querySelector(".picker-trigger-label").textContent=label+"（编号 "+id+"）";
         picker.querySelector(".picker-selection").textContent="已选择："+label+"（"+id+"）";
       }
       picker.querySelector(".picker-results").hidden=true;

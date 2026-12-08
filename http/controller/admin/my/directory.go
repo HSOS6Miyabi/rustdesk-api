@@ -18,6 +18,7 @@ type publicUser struct {
  Id uint `json:"id"`
  Username string `json:"username"`
  Nickname string `json:"nickname"`
+ Avatar string `json:"avatar"`
 }
 
 type publicDevice struct {
@@ -56,10 +57,11 @@ func (h *Directory) Users(c *gin.Context) {
  query=query.Where("(LOWER(username) LIKE ? ESCAPE '!' OR LOWER(nickname) LIKE ? ESCAPE '!' OR LOWER(email) LIKE ? ESCAPE '!' OR id = ?)",like,like,like,id)
  var users []publicUser
  // The results expose public names only, including when the search matched an email.
- if err:=query.Select("id, username, nickname").Order("username ASC, id ASC").Limit(30).Scan(&users).Error;err!=nil{
+ if err:=query.Select("id, username, nickname, avatar").Order("username ASC, id ASC").Limit(30).Scan(&users).Error;err!=nil{
   response.Fail(c,101,"用户搜索失败");return
  }
  if users==nil{users=[]publicUser{}}
+ for i:=range users {users[i].Avatar=(&model.User{IdModel:model.IdModel{Id:users[i].Id},Avatar:users[i].Avatar}).AvatarURL()}
  response.Success(c,gin.H{"list":users,"total":len(users)})
 }
 
@@ -72,9 +74,10 @@ func (h *Directory) User(c *gin.Context) {
  id,err:=strconv.ParseUint(value,10,64)
  if err==nil && id>0{query=query.Where("id = ?",id)}else{query=query.Where("username = ?",value)}
  var result publicUser
- if err:=query.Select("id,username,nickname").Take(&result).Error;err!=nil||result.Id==0{
+ if err:=query.Select("id,username,nickname,avatar").Take(&result).Error;err!=nil||result.Id==0{
   response.Fail(c,404,"没有找到可以查看的用户");return
  }
+ result.Avatar=(&model.User{IdModel:model.IdModel{Id:result.Id},Avatar:result.Avatar}).AvatarURL()
  response.Success(c,result)
 }
 

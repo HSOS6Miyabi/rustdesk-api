@@ -10,6 +10,8 @@ const { chromium } = require("playwright");
 let browser, server, baseUrl;
 const assetRoot = __dirname;
 let deviceGroupBatchPayload=null;
+let uploadedAvatar=null;
+const avatarVersion="/avatar/3/"+"a".repeat(48)+".webp";
 
 function answer(res, data) {
   res.writeHead(200, {"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"});
@@ -103,8 +105,17 @@ function serve(req, res) {
     if(route==="/settings/overrides"||route==="/settings/overrides/reset")return answer(res,{saved:true});
 
     if(route==="/password/forgot"||route==="/password/reset")return answer(res,{});
+    if(route==="/user/avatar"){
+      if(req.method==="DELETE"){uploadedAvatar=null;return answer(res,{avatar:""});}
+      if(req.method==="POST"){
+        const chunks=[];req.on("data",chunk=>chunks.push(chunk));
+        req.on("end",()=>{uploadedAvatar=Buffer.concat(chunks);answer(res,{avatar:avatarVersion});});
+        return;
+      }
+    }
+    if(route==="/my/directory/avatars")return answer(res,{list:[]});
     if(route==="/user/current")return answer(res, {
-      username:isAdmin?"admin":"owner",nickname:isAdmin?"Administrator":"Owner",
+      id:isAdmin?1:3,username:isAdmin?"admin":"owner",nickname:isAdmin?"Administrator":"Owner",avatar:uploadedAvatar?avatarVersion:"",
       route_names:isAdmin?["*"]:(req.headers["api-token"]==="delegated-token"?["users.view","devices.view"]:[]),token:req.headers["api-token"]
     });
     if(route==="/contact/list")return answer(res, {
@@ -434,13 +445,14 @@ function serve(req, res) {
     res.end(fs.readFileSync(filename));
     return;
   }
+  if(pathname===avatarVersion&&uploadedAvatar){res.writeHead(200,{"Content-Type":"image/webp","Cache-Control":"no-store"});res.end(uploadedAvatar);return;}
   let name = pathname;
   if(name==="/_admin/"||name==="/_admin")name="/_admin/index.html";
   if(!name.startsWith("/_admin/")){
     res.writeHead(404);res.end("Not found");return;
   }
   const filename=name.slice("/_admin/".length);
-  if(!["index.html","style.css","app.js","device-group-manager.js","client-local.js","passkey.js","favicon.svg"].includes(filename)){
+  if(!["index.html","style.css","app.js","device-group-manager.js","client-local.js","passkey.js","avatar.js","favicon.svg"].includes(filename)){
     res.writeHead(404);res.end("Not found");return;
   }
   const file=path.join(assetRoot,filename);
@@ -3147,4 +3159,70 @@ test("device group management remains usable on narrow screens",async()=>{
     fs.mkdirSync(path.dirname(shot),{recursive:true});
     await page.screenshot({path:shot,animations:"disabled"});
   }finally{await context.close();}
+});
+
+
+test("avatar editor crops locally, uploads a WebP and removes it",async()=>{
+  uploadedAvatar=null;
+  const {context,page}=await pageForViewport(1440,900,false);
+  try{
+    await page.locator('button[data-view="profile"]').first().click();
+    await page.locator('[data-action="avatar-edit"]').click();
+    const dialog=page.locator("dialog.avatar-editor");
+    await dialog.waitFor({state:"visible"});
+    const png=await page.evaluate(()=>{
+      const canvas=document.createElement("canvas");canvas.width=1024;canvas.height=512;
+      const ctx=canvas.getContext("2d");ctx.fillStyle="#ff0000";ctx.fillRect(0,0,512,512);ctx.fillStyle="#0000ff";ctx.fillRect(512,0,512,512);
+      return canvas.toDataURL("image/png").split(",")[1];
+    });
+    await dialog.locator('input[type="file"]').setInputFiles({name:"source.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")});
+    await dialog.locator("canvas").waitFor({state:"visible"});
+    await dialog.locator("[data-avatar-zoom]").fill("2");
+    await dialog.locator("[data-avatar-x]").fill("1000");
+    assert.equal(uploadedAvatar,null);
+    await dialog.locator("[data-avatar-save]").click();
+    await dialog.waitFor({state:"detached"});
+    assert.ok(uploadedAvatar);
+    assert.equal(uploadedAvatar.subarray(0,4).toString(),"RIFF");
+    assert.equal(uploadedAvatar.subarray(8,12).toString(),"WEBP");
+    assert.ok(uploadedAvatar.length<256*1024);
+    await page.locator(".profile-avatar img").waitFor({state:"visible"});
+    const result=await page.locator(".profile-avatar img").evaluate(async img=>{
+      await img.decode();
+      const canvas=document.createElement("canvas");canvas.width=256;canvas.height=256;
+      const ctx=canvas.getContext("2d");ctx.drawImage(img,0,0);
+      return {width:img.naturalWidth,height:img.naturalHeight,pixel:[...ctx.getImageData(128,128,1,1).data]};
+    });
+    assert.equal(result.width,256);assert.equal(result.height,256);
+    assert.ok(result.pixel[2]>240&&result.pixel[0]<20,JSON.stringify(result));
+    assert.equal(await page.locator(".mini-avatar img").count(),1);
+    page.once("dialog",d=>d.accept());
+    await page.locator('[data-action="avatar-remove"]').click();
+    await page.waitForFunction(()=>!document.querySelector(".profile-avatar img"));
+    assert.equal(uploadedAvatar,null);
+  }finally{await context.close();uploadedAvatar=null;}
+});
+
+test("user avatars fit the existing table row height",async()=>{
+  for(const width of [1440,1920]){
+    const {context,page}=await pageForViewport(width,900,true);
+    try{
+      await page.locator('nav.side-scroll button[data-view="users"]').click();
+      await page.locator('.data-table tbody .user-avatar').first().waitFor();
+      const geometry=await page.evaluate(()=>{
+        const rows=[...document.querySelectorAll('.data-table tbody tr:not(.table-detail-row)')];
+        const heights=()=>rows.map(row=>row.getBoundingClientRect().height);
+        const withAvatars=heights();
+        const style=document.createElement("style");
+        style.textContent=".data-table .user-avatar{display:none!important}";
+        document.head.append(style);
+        const withoutAvatars=heights();
+        style.remove();
+        return {withAvatars,withoutAvatars};
+      });
+      assert.ok(geometry.withAvatars.length>0);
+      for(let i=0;i<geometry.withAvatars.length;i++)
+        assert.ok(geometry.withAvatars[i]<=geometry.withoutAvatars[i]+0.5,JSON.stringify({width,...geometry}));
+    }finally{await context.close();}
+  }
 });
