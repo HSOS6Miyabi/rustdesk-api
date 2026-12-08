@@ -162,6 +162,7 @@ func TestEmailLoginChallengesRequireCurrentAccountCredentials(t *testing.T) {
 		t.Fatal("stale password authentication could issue a challenge")
 	}
 	current := (&UserService{}).InfoById(user.Id)
+	received = setUpEmailSMTP(t)
 	fresh, err := BeginEmailLogin(current)
 	if err != nil { t.Fatal(err) }
 	code = oneTimeEmailCode(t,received)
