@@ -1,6 +1,8 @@
 package service
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -17,6 +19,15 @@ func claimAuditNonce(tx *gorm.DB, kind, nonce string) (bool,error) {
 	if len(nonce)>128 { return false,errors.New("audit nonce exceeds 128 characters") }
 	now:=time.Now().Unix()
 	key:=kind+":"+nonce
+	if len(key)>128 {
+		// Keep the full protocol limit on databases with a 128-character key.
+		// Check previously stored keys before using a bounded representation.
+		var prior int64
+		if err:=tx.Model(&model.AuditEventNonce{}).Where("nonce = ?",key).Count(&prior).Error;err!=nil{return false,err}
+		if prior!=0{return false,nil}
+		sum:=sha256.Sum256([]byte(key))
+		key=kind+"#"+hex.EncodeToString(sum[:])
+	}
 	row:=model.AuditEventNonce{Nonce:key,CreatedAt:now}
 	result:=tx.Clauses(clause.OnConflict{DoNothing:true}).Create(&row)
 	if result.Error!=nil { return false,result.Error }
@@ -51,10 +62,14 @@ func (as *AuditService) SaveAuditAlarm(event *model.AuditAlarm,nonce,sourceIP st
 		event.ToUserId=target.UserId
 		if event.ConnId!=0 {
 			var conn model.AuditConn
-			err=tx.Where("peer_id = ? AND conn_id = ?",event.PeerId,event.ConnId).
-				Order("id DESC").First(&conn).Error
+			query:=tx.Where("peer_id = ? AND conn_id = ?",event.PeerId,event.ConnId)
+			if event.ConnAuditRef!="" {query=query.Where("conn_audit_ref = ?",event.ConnAuditRef)}
+			err=query.Order("id DESC").First(&conn).Error
 			if err!=nil && !errors.Is(err,gorm.ErrRecordNotFound){return err}
-			if conn.Id!=0 {event.FromUserId=conn.FromUserId}
+			if conn.Id!=0 {
+				event.FromUserId=conn.FromUserId
+				if conn.ToUserId!=0 {event.ToUserId=conn.ToUserId}
+			}
 		}
 		return tx.Create(event).Error
 	})

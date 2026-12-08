@@ -782,6 +782,37 @@ def check_real_changes(admin):
         "username": other_name, "password": other_password, "platform": "web",
     })["token"]
     verify_rustdesk_console_contract(admin, stranger)
+    # Directory search must run before pagination and retain the caller's scope.
+    query = "?page=1&page_size=1&keyword=" + urllib.parse.quote("Updated alias")
+    result = user.success("GET", "/my/address_book/list" + query)
+    check(result["total"] == 1 and result["list"][0]["id"] == entry_id,
+          "Address book keyword search missed a matching device")
+    check(stranger.success("GET", "/my/address_book/list" + query)["total"] == 0,
+          "Address book search leaked another account's device")
+    check(admin.success("GET", "/address_book/list" + query)["total"] == 1,
+          "Administrator address book search returned an incorrect page")
+    result = user.success("GET", "/my/address_book_collection/list?page=1&page_size=1&keyword=Renamed")
+    check(result["total"] == 1 and result["list"][0]["id"] == collection_id,
+          "Address book collection search missed a matching collection")
+    _, denied = stranger.send("POST", "/my/address_book/batchCreateFromPeers", {
+        "collection_id": collection_id, "peer_ids": [row_id],
+    })
+    check(denied.get("code") != 0, "Another account could import devices into a private collection")
+    _, denied = admin.send("POST", "/address_book/batchCreateFromPeers", {
+        "collection_id": collection_id, "peer_ids": [row_id], "user_id": 999999,
+    })
+    check(denied.get("code") != 0, "Batch import accepted an invalid collection owner")
+    _, denied = user.send("POST", "/my/address_book/batchCreateFromPeers", {
+        "collection_id": collection_id, "peer_ids": [row_id, 999999],
+    })
+    check(denied.get("code") != 0, "Batch import accepted a missing device")
+    result = user.success("GET", "/my/address_book/list?keyword="+urllib.parse.quote(device_id))
+    check(result["total"] == 0, "Rejected batch import partially committed")
+    user.success("POST", "/my/address_book/batchCreateFromPeers", {
+        "collection_id": collection_id, "peer_ids": [row_id],
+    })
+    result = user.success("GET", "/my/address_book/list?keyword="+urllib.parse.quote(device_id))
+    check(result["total"] == 1, "Batch import did not save the selected device")
     additional_requests = verify_personal_session_contract(
         admin, user, stranger, username, password, user_id, device_id)
     additional_requests += verify_share_group_alarm_contract(

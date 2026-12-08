@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -114,7 +115,7 @@ func (ps *PeerService) ListFilterByUserId(page, pageSize uint, where func(tx *go
 
 // Create 创建
 func validatePeerIdentifier(tx *gorm.DB, id string, except uint) error {
-	if id == "" || id != strings.TrimSpace(id) || len(id) > 253 {
+	if id != strings.TrimSpace(id) || !utils.ValidDeviceID(id) {
 		return errors.New("请输入有效的设备 ID")
 	}
 	query := tx.Model(&model.Peer{}).Where("id = ?", id)

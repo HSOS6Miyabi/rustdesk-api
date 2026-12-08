@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -36,14 +35,8 @@ type deviceAssignForm struct {
 	AddressBookNote     *string `json:"address_book_note"`
 }
 
-var deviceIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._@:-]*$`)
-
 func nonEmptyDeviceID(value string) bool {
-	value = strings.TrimSpace(value)
-	if len(value) < 6 || len(value) > 253 {
-		return false
-	}
-	return deviceIDPattern.MatchString(value)
+	return utils.ValidDeviceID(value)
 }
 
 // Assign is compatible with the request body sent by RustDesk --assign.
