@@ -2,6 +2,7 @@ package admin
 
 import (
 	"github.com/gin-gonic/gin"
+	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
 )
 
@@ -23,4 +24,12 @@ func hasScopedManagementRole(c *gin.Context) bool {
 	}
 	scope, valid := value.(service.AdminRoleAccess)
 	return !valid || !scope.Global
+}
+
+// Only system administrators may assign administrator privileges or modify
+// a system administrator account.
+func canModifyAccount(c *gin.Context, target *model.User) bool {
+	if target == nil || target.Id == 0 || !scopedManagement(c, target.Id) { return false }
+	userService := service.AllService.UserService
+	return userService.IsAdmin(userService.CurUser(c)) || !userService.IsAdmin(target)
 }

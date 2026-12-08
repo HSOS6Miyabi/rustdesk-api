@@ -69,18 +69,21 @@ func (s *TagService) InfoById(id uint) *model.Tag {
 	return u
 }
 
-func (s *TagService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (res *model.TagList) {
-	res = &model.TagList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+func (s *TagService) List(page, pageSize uint, where func(tx *gorm.DB),sort ...string) *model.TagList {
+	res, _ := s.ListWithError(page, pageSize, where, sort...)
+	return res
+}
+
+func (s *TagService) ListWithError(page, pageSize uint, where func(tx *gorm.DB),sort ...string) (*model.TagList, error) {
+	page, pageSize = NormalizePagination(page, pageSize)
+	res := &model.TagList{}
+	res.Page, res.PageSize = int64(page), int64(pageSize)
+	res.Tags = make([]*model.Tag, 0)
 	tx := DB.Model(&model.Tag{})
-	if where != nil {
-		where(tx)
-	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,pageSize),SortScope(sort...))
-	tx.Find(&res.Tags)
-	return
+	if where != nil { where(tx) }
+	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
+	if err := tx.Order("id ASC").Scopes(Paginate(page, pageSize), SortScope(sort...)).Find(&res.Tags).Error; err != nil { return res, err }
+	return res, nil
 }
 
 // Create 创建

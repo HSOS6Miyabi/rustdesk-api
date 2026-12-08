@@ -12,6 +12,7 @@ type AddressBookForm struct {
 	Password         string   `json:"password" `
 	Hostname         string   `json:"hostname" `
 	Alias            string   `json:"alias" `
+	Note             string   `json:"note"`
 	Platform         string   `json:"platform" `
 	Tags             []string `json:"tags"`
 	Hash             string   `json:"hash"`
@@ -37,6 +38,7 @@ func (a AddressBookForm) ToAddressBook() *model.AddressBook {
 		Password:         a.Password,
 		Hostname:         a.Hostname,
 		Alias:            a.Alias,
+		Note:             a.Note,
 		Platform:         a.Platform,
 		Tags:             tags,
 		Hash:             a.Hash,
@@ -51,6 +53,30 @@ func (a AddressBookForm) ToAddressBook() *model.AddressBook {
 	}
 
 }
+// UpdateFields returns only fields included in the request. Owner changes are
+// supported by the administration endpoint and ignored by the personal endpoint.
+func (a AddressBookForm) UpdateFields(provided map[string]json.RawMessage, current *model.AddressBook, allowOwnerChange bool) (*model.AddressBook, []string) {
+	updated := a.ToAddressBook()
+	fields := make([]string, 0, 17)
+	for _, field := range []struct{ jsonKey, modelField string }{
+		{"id", "Id"}, {"username", "Username"}, {"password", "Password"},
+		{"hostname", "Hostname"}, {"alias", "Alias"}, {"note", "Note"},
+		{"platform", "Platform"}, {"tags", "Tags"}, {"hash", "Hash"},
+		{"forceAlwaysRelay", "ForceAlwaysRelay"}, {"rdpPort", "RdpPort"},
+		{"rdpUsername", "RdpUsername"}, {"online", "Online"}, {"loginName", "LoginName"},
+		{"sameServer", "SameServer"}, {"collection_id", "CollectionId"},
+	} {
+		if _, ok := provided[field.jsonKey]; ok { fields = append(fields, field.modelField) }
+	}
+	if _, ok := provided["collection_id"]; !ok { updated.CollectionId = current.CollectionId }
+	if _, ok := provided["user_id"]; allowOwnerChange && ok {
+		fields = append(fields, "UserId")
+	} else {
+		updated.UserId = current.UserId
+	}
+	return updated, fields
+}
+
 func (a AddressBookForm) ToAddressBooks() []*model.AddressBook {
 	//tags转换
 	tags, _ := json.Marshal(a.Tags)

@@ -143,6 +143,9 @@ func (ps *PeerService) BatchDelete(ids []uint) error {
 }
 
 // Update 更新
-func (ps *PeerService) Update(u *model.Peer) error {
-	return DB.Model(u).Updates(u).Error
+func (ps *PeerService) Update(u *model.Peer, fields ...string) error {
+	if u == nil || u.RowId == 0 { return gorm.ErrRecordNotFound }
+	query := DB.Model(&model.Peer{}).Where("row_id = ?", u.RowId)
+	if len(fields) > 0 { query = query.Select(fields) }
+	return query.Updates(u).Error
 }

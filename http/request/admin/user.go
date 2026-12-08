@@ -43,6 +43,39 @@ func (uf *UserForm) ToUser() *model.User {
 	return user
 }
 
+type UserUpdateForm struct {
+	Id       uint             `json:"id"`
+	Username string           `json:"username" validate:"required,gte=2,lte=32"`
+	Nickname *string          `json:"nickname"`
+	Email    *string          `json:"email"`
+	GroupId  uint             `json:"group_id" validate:"required"`
+	IsAdmin  *bool            `json:"is_admin"`
+	Status   model.StatusCode `json:"status" validate:"required,oneof=1 2"`
+	Remark   *string          `json:"remark"`
+}
+
+func (f *UserUpdateForm) ToUpdate() (*model.User, []string) {
+	user := &model.User{IdModel: model.IdModel{Id: f.Id}, Username: f.Username,
+		GroupId: f.GroupId, IsAdmin: f.IsAdmin, Status: f.Status}
+	fields := []string{"username", "group_id", "status"}
+	if f.IsAdmin != nil { fields = append(fields, "is_admin") }
+	for _, entry := range []struct {
+		column string
+		value *string
+		destination *string
+	}{
+		{"nickname", f.Nickname, &user.Nickname},
+		{"email", f.Email, &user.Email},
+		{"remark", f.Remark, &user.Remark},
+	} {
+		if entry.value != nil {
+			*entry.destination = *entry.value
+			fields = append(fields, entry.column)
+		}
+	}
+	return user, fields
+}
+
 type PageQuery struct {
 	Page     uint `form:"page"`
 	PageSize uint `form:"page_size" binding:"omitempty,max=1000"`

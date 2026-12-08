@@ -31,7 +31,8 @@ func (m *MyGroup) List(c *gin.Context) {
 	querySize, _ := strconv.ParseUint(c.DefaultQuery("page_size", "20"), 10, 32)
 	if querySize > 100 { querySize = 100 }
 	user := service.AllService.UserService.CurUser(c)
-	result := service.AllService.GroupService.OwnedGroups(user.Id, uint(queryPage), uint(querySize),c.Query("sort_by"),c.Query("sort_dir"))
+	result, err := service.AllService.GroupService.OwnedGroupsWithError(user.Id, uint(queryPage), uint(querySize),c.Query("sort_by"),c.Query("sort_dir"))
+	if err != nil { response.Error(c, "数据库查询失败"); return }
 	if err := service.EnrichGroupDirectory(result.Groups); err != nil {
 		response.Error(c, err.Error())
 		return

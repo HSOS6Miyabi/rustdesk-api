@@ -787,12 +787,15 @@
     if(newScroll)newScroll.scrollTop=state.navScroll;
     hydrateAvatars();restoreFocus();
   }
+  function pushViewHash(hash){
+    if(location.hash!==hash)window.history.pushState(null,"",hash);
+  }
   function view(k,query=""){
     if(k==="devices"&&!available("devices"))k="mydevices";
     if(!available(k))return;
     clearTimeout(debounce);
     state.page=k;if(k==="addressbooks")state.bookTab="entries";state.pageNo=1;state.query=query;state.sourceType="all";state.sourceId="0";state.mobile=false;state.modal=null;state.error="";
-    location.hash="#/"+k+(query?"?search="+encodeURIComponent(query):"");render();load();
+    pushViewHash("#/"+k+(query?"?search="+encodeURIComponent(query):""));render();load();
   }
   const authorizationStorageKey="rustdesk.console.authorization";
   function authorizationRoute(value){
@@ -1116,6 +1119,7 @@
     const signedOutEpoch=accountEpoch;render();await getOptions();if(signedOutEpoch===accountEpoch)render();
   }
   async function load(){
+    clearTimeout(debounce);
     const n=++seq,k=state.page,p=pages[activeKey()];
     state.loading=true;state.error="";render(true);
     const next={},token=state.token,revision=avatarRevision;
@@ -1135,9 +1139,11 @@
       }else if(k==="shared"){
         const q=new URLSearchParams({page:state.pageNo,page_size:state.pageSize,search:state.query,source_type:state.sourceType,source_id:state.sourceId});
         const order=state.sort[k];if(order?.key){q.set("sort_by",order.key);q.set("sort_dir",order.dir===-1?"desc":"asc");}
-        const result=await request("/shared_devices/list?"+q.toString());
-        next.rows=result.list||[];next.total=result.total||0;
-        try{next.groups=(await request("/shared_devices/sources")).sources||[];}catch{next.groups=[];}
+        const [result,sources]=await Promise.all([
+          request("/shared_devices/list?"+q.toString()),
+          request("/shared_devices/sources").catch(()=>({sources:[]}))
+        ]);
+        next.rows=result.list||[];next.total=result.total||0;next.groups=sources?.sources||[];
       }else if(k==="push"){
         const [destinations,catalog,history,keys]=await Promise.all([
           request("/push/channels"), request("/push/events"),
@@ -1256,12 +1262,14 @@
     }
     if(state.page==="activeSessions"&&!canPageAction("activeSessions","edit"))return "";
     if(["activeSessions","myactiveSessions"].includes(state.page))return '<button type="button" class="btn btn-sm btn-danger" data-action="session-disconnect" data-id="'+esc(row.conn_id)+'" data-device="'+esc(row.device_id)+'">结束连接</button>';
+    if(state.page==="sessions"&&row.owner_is_admin&&!state.isAdmin)return "";
     if(["sessions","mysessions"].includes(state.page))return '<button type="button" class="btn btn-sm btn-danger" data-action="session-revoke" data-id="'+esc(row.id)+'">结束登录</button>';
     if(state.page==="deployed"&&!canPageAction("deployed","edit"))return "";
     if(state.page==="deployed")return '<button type="button" class="btn btn-sm" data-action="deployment-toggle" data-id="'+esc(row.id)+'">'+(row.status==="approved"?"撤销部署":"恢复部署")+"</button>";
     if(p.readonly)return "";
     const id=esc(rowIdentifier(row));
     let out=["mydevices","shared"].includes(state.page)?'<button type="button" class="btn btn-sm btn-primary" data-action="device-connect" data-device-id="'+esc(row.id)+'" data-device-name="'+esc(row.alias||row.hostname||"")+'">连接设备</button>':"";
+    if(state.page==="users"&&row.is_admin&&!state.isAdmin)return "";
     const editable=pages[state.page]?.admin?canPageAction(state.page,"edit"):true;
     if(state.page==="shared")return out;
     if(editable)out+='<button class="btn btn-sm" data-action="edit" data-id="'+id+'">编辑</button>';
@@ -2775,7 +2783,7 @@
       esc(editable==="devices"?"在设备管理中查看":editable==="mydevices"?"查看设备":editable==="shared"?"在共享设备中查看":
       editable==="groups"?"在用户分组中查看":editable==="devicegroups"?"在设备分组中查看":"打开个人设置")+'</button>':"";
     const adminUser=!device&&!group&&Number(info.id)>0&&available("users");
-    const userActions=adminUser&&canPageAction("users","edit")?
+    const userActions=adminUser&&canPageAction("users","edit")&&(state.isAdmin||!info.is_admin)?
       '<button type="button" class="btn btn-primary" data-action="entity-admin-edit" data-id="'+esc(info.id)+'">编辑用户信息</button>':"";
     return modal(device?"设备信息":group?m.entityType==="device_group"?"设备组信息":"用户组信息":"用户信息",
       device?"设备 ID："+id:group?(m.entityType==="device_group"?"设备组：":"用户组：")+groupName:"用户："+(m.label||id),summary,
@@ -2868,7 +2876,7 @@
     if(m.kind==="entity")return entityPanel(m);
     if(m.kind==="edit"){
       const p=pages[activeKey()],fields=(p.fields||[]).filter(f=>{
-        if(state.page==="users"&&m.action==="edit"&&f[0]==="password")return false;
+        if(state.page==="users"&&((m.action==="edit"&&f[0]==="password")||(!state.isAdmin&&f[0]==="is_admin")))return false;
         if(!state.isAdmin&&state.page==="addressbooks"&&(f[0]==="user_id"))return false;
         return true;
       }).map(f=>state.page==="oauth"&&m.action==="edit"&&f[0]==="client_secret"?[f[0],"Client Secret（留空表示保持当前密钥）",f[2],false]:f);
@@ -3039,6 +3047,9 @@
     }
     if(m.kind==="members"||m.kind==="anchors"){
       const anchor=m.kind==="anchors";
+      if(m.loading||m.error)return modal(anchor?"公共成员":"群组成员",m.group.name,
+        m.loading?'<div class="loading-table"><span class="spinner"></span>正在读取成员…</div>':'<div class="empty"><h3>读取成员失败</h3><p>'+esc(m.error)+'</p></div>',
+        '<button type="button" class="btn" data-action="close-modal">关闭</button>');
       const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username,false,"",{hide:true})+' · ID '+esc(u.id)+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+'></div>').join("");
       if(m.readOnly){
         const list=m.users.map(u=>'<div class="status-row"><span>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'<small class="cell-sub">@'+esc(u.username)+' · ID '+esc(u.id)+'</small></span></div>').join("");
@@ -3056,6 +3067,7 @@
     if(action==="edit"){
       row=state.rows.find(r=>rowIdentifier(r)===rowId)||{};
       if(!Object.keys(row).length){toast("未找到记录",true);return;}
+      if(state.page==="users"&&row.is_admin&&!state.isAdmin)return;
     }
     state.modal={kind:"edit",action,data:row};render();
   }
@@ -3064,7 +3076,7 @@
     const p=pages[activeKey()],data={};
     const oldData=m.data;
     for(const f of p.fields.filter(f=>{
-      if(state.page==="users"&&state.modal.action==="edit"&&f[0]==="password")return false;
+      if(state.page==="users"&&((state.modal.action==="edit"&&f[0]==="password")||(!state.isAdmin&&f[0]==="is_admin")))return false;
       if(!state.isAdmin&&state.page==="addressbooks"&&f[0]==="user_id")return false;
       return true;
     })){
@@ -3124,19 +3136,28 @@
   async function groupMembers(id,anchor){
     const group=state.rows.find(r=>String(r.id)===String(id));
     if(!group)return;
-    const personal=state.page==="mygroups";
+    const personal=state.page==="mygroups",epoch=accountEpoch;
+    const readOnly=!personal&&!canPageAction("groups","edit");
+    const m={kind:anchor?"anchors":"members",group,personal,readOnly,loading:true,error:"",selected:new Set(),users:[]};
+    const current=()=>state.modal===m&&epoch===accountEpoch;
+    state.modal=m;render();
     try{
       const rootPath=personal?"/my/group":"/group";
       const selected=await request(rootPath+"/"+(anchor?"anchors":"members")+"?group_id="+encodeURIComponent(id));
-      const readOnly=!personal&&!canPageAction("groups","edit");
-      const rows=readOnly?(selected.users||[]):anchor?((await request(rootPath+"/members?group_id="+encodeURIComponent(id))).users||[]):(personal||!canPageAction("users","view"))?(selected.users||[]):((await request("/user/list?page=1&page_size=500")).list||[]);
+      if(!current())return;
+      const candidates=readOnly?selected.users:anchor?
+        (await request(rootPath+"/members?group_id="+encodeURIComponent(id))).users:
+        (personal||!canPageAction("users","view"))?selected.users:
+        (await request("/user/list?page=1&page_size=500")).list;
+      if(!current())return;
+      const rows=[...(candidates||[])];
       const displayed=new Set(rows.map(x=>Number(x.id)));
       for(const member of anchor?[]:(selected.users||[])){
         if(!displayed.has(Number(member.id))){rows.push(member);displayed.add(Number(member.id));}
       }
-      state.modal={kind:anchor?"anchors":"members",group,personal,readOnly,selected:new Set((selected.user_ids||[]).map(Number)),users:rows};
-      render();
-    }catch(e){toast(e.message,true);}
+      m.selected=new Set((selected.user_ids||[]).map(Number));m.users=rows;
+    }catch(e){if(!current())return;m.error=e.message;}
+    if(current()){m.loading=false;render();}
   }
   function parseIds(value){
     if(!value.trim())return [];
@@ -3145,20 +3166,25 @@
     return list.map(Number);
   }
   async function submitMembers(action){
-    const m=state.modal,form=document.getElementById("member-form");if(!m||!form)return;
+    const m=state.modal,form=document.getElementById("member-form");if(!m||!form||m.loading||m.saving||m.error)return;
     let ids;try{
       ids=[...new Set([...Array.from(form.querySelectorAll('input[name="selected"]:checked')).map(x=>Number(x.value)),...(m.kind==="anchors"?[]:parseIds(form.elements.manual_ids.value))])];
     }catch(e){toast(e.message,true);return;}
     if(m.readOnly)return;
     if(action==="remove"&&!window.confirm("确定从群组移除这 "+ids.length+" 名选中成员吗？"))return;
     if(action==="replace"&&!window.confirm("确定将"+(m.kind==="anchors"?"公共成员":"群组成员")+"设为选中的 "+ids.length+" 人吗？"))return;
+    const epoch=accountEpoch;
+    const buttons=[...(root.querySelector(".drawer-footer")?.querySelectorAll("button")||[])];
+    m.saving=true;for(const button of buttons)button.disabled=true;
     try{
       const base=m.personal?"/my/group":"/group";
       const url=m.kind==="anchors"?base+"/anchors":base+"/members/batch";
       const payload=m.kind==="anchors"?{group_id:m.group.id,user_ids:ids}:{group_id:m.group.id,user_ids:ids,action};
       await request(url,"POST",payload);
+      if(epoch!==accountEpoch||state.modal!==m)return;
       state.modal=null;toast("群组成员已更新");await load();
-    }catch(e){toast(e.message,true);}
+    }catch(e){if(epoch===accountEpoch&&state.modal===m)toast(e.message,true);}
+    finally{m.saving=false;for(const button of buttons)button.disabled=false;}
   }
   async function transferAddressBookCSV(){
     const operation=state.modal?.operation;
@@ -3343,9 +3369,9 @@
     }
     if(a==="entity-admin-edit"){
       const m=state.modal,record=m?.kind==="entity"&&m.entityType==="user"?m.info:null;
-      if(!record?.id||!canPageAction("users","edit"))return;
+      if(!record?.id||!canPageAction("users","edit")||(!state.isAdmin&&record.is_admin))return;
       state.page="users";state.query=record.username||"";state.pageNo=1;
-      location.hash="#/users?search="+encodeURIComponent(state.query);
+      clearTimeout(debounce);pushViewHash("#/users?search="+encodeURIComponent(state.query));
       state.modal=null;render();await load();
       const row=state.rows.find(item=>String(item.id)===String(record.id));
       if(row)await openEditor(String(row.id),"edit");
@@ -4092,7 +4118,11 @@
       if(!window.confirm("撤销对该联系人的设备共享吗？"))return;
       try{await request("/contact/delete","POST",{user_id:Number(el.dataset.id)});toast("已撤销共享");await load();}catch(e){toast(e.message,true);}return;
     }
-    if(a==="contact-devices"){state.page="shared";state.sourceType="contact";state.sourceId=el.dataset.id;location.hash="#/shared";render();await load();return;}
+    if(a==="contact-devices"){
+      clearTimeout(debounce);state.page="shared";state.query="";state.pageNo=1;
+      state.sourceType="contact";state.sourceId=el.dataset.id;state.mobile=false;state.modal=null;
+      pushViewHash("#/shared");render();await load();return;
+    }
     if(a==="page-index") {
       const next=Number(el.dataset.page),scope=el.dataset.scope;
       const total=scope==="profiles"?state.clientProfilesTotal:scope==="tasks"?state.clientTasksTotal:scope==="server"?(state.serverResults[state.commandSelected]?.rows?.length||0):state.total;
@@ -4355,7 +4385,8 @@
       const p=pages[activeKey()];
       if(state.page==="shared"||p.search){
         const page=activeKey(),epoch=accountEpoch;
-        debounce=setTimeout(()=>{if(page===activeKey()&&epoch===accountEpoch){state.pageNo=1;load();}},350);
+        seq++;state.pageNo=1;
+        debounce=setTimeout(()=>{if(page===activeKey()&&epoch===accountEpoch)load();},350);
       }else{
         const pos=el.selectionStart;const value=el.value;render();
         const restored=document.getElementById("table-search");if(restored){restored.focus();restored.value=value;restored.setSelectionRange(pos,pos);}

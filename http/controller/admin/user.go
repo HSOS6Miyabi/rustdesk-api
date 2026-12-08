@@ -72,6 +72,10 @@ func (ct *User) Create(c *gin.Context) {
 		response.Fail(c, 101, "初始密码必须包含 8 至 72 个字符")
 		return
 	}
+	if f.IsAdmin != nil && *f.IsAdmin && !service.AllService.UserService.IsAdmin(service.AllService.UserService.CurUser(c)) {
+		response.Fail(c, 403, "只有系统管理员可以授予管理员权限")
+		return
+	}
 	u := f.ToUser()
 	u.Password = f.Password
 	err := service.AllService.UserService.Create(u)
@@ -147,7 +151,7 @@ func (ct *User) List(c *gin.Context) {
 // @Router /admin/user/update [post]
 // @Security token
 func (ct *User) Update(c *gin.Context) {
-	f := &admin.UserForm{}
+	f := &admin.UserUpdateForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
@@ -156,23 +160,20 @@ func (ct *User) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	if hasScopedManagementRole(c) {
-		current := service.AllService.UserService.InfoById(f.Id)
-		if current.Id == 0 || !scopedManagement(c, current.Id) ||
-			service.AllService.UserService.IsAdmin(current) ||
-			current.GroupId != f.GroupId ||
-			(f.IsAdmin != nil && *f.IsAdmin != service.AllService.UserService.IsAdmin(current)) {
-			response.Fail(c, 403, "当前账户无权修改此用户或变更其管理范围")
-			return
-		}
+	current := service.AllService.UserService.InfoById(f.Id)
+	if !canModifyAccount(c, current) ||
+		(f.IsAdmin != nil && *f.IsAdmin && !service.AllService.UserService.IsAdmin(service.AllService.UserService.CurUser(c))) ||
+		(hasScopedManagementRole(c) && current.GroupId != f.GroupId) {
+		response.Fail(c, 403, "当前账户无权修改此用户或变更其管理范围")
+		return
 	}
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := f.ToUser()
-	err := service.AllService.UserService.Update(u)
+	u, fields := f.ToUpdate()
+	err := service.AllService.UserService.Update(u, fields...)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -204,8 +205,7 @@ func (ct *User) Delete(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.InfoById(f.Id)
-	if hasScopedManagementRole(c) && (u.Id == 0 || !scopedManagement(c, u.Id) ||
-		service.AllService.UserService.IsAdmin(u)) {
+	if u.Id != 0 && !canModifyAccount(c, u) {
 		response.Fail(c, 403, "当前账户无权删除此用户")
 		return
 	}
@@ -246,6 +246,10 @@ func (ct *User) UpdatePassword(c *gin.Context) {
 	u := service.AllService.UserService.InfoById(f.Id)
 	if u.Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if !canModifyAccount(c, u) {
+		response.Fail(c, 403, "当前账户无权重设此用户的密码")
 		return
 	}
 	if f.Id == service.AllService.UserService.CurUser(c).Id {

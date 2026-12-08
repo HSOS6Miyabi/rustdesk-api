@@ -165,7 +165,7 @@ func (ct *Peer) List(c *gin.Context) {
 // @Router /admin/peer/update [post]
 // @Security token
 func (ct *Peer) Update(c *gin.Context) {
-	f := &admin.PeerForm{}
+	f := &admin.PeerUpdateForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
@@ -174,22 +174,25 @@ func (ct *Peer) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	if hasScopedManagementRole(c) {
-		current := service.AllService.PeerService.InfoByRowId(f.RowId)
-		if current.RowId == 0 || !scopedManagement(c, current.UserId) ||
-			(f.Id != "" && f.Id != current.Id) ||
-			(f.Uuid != "" && f.Uuid != current.Uuid) {
-			response.Fail(c, 403, "当前账户无权修改此设备或其身份信息")
-			return
-		}
+	current := service.AllService.PeerService.InfoByRowId(f.RowId)
+	if hasScopedManagementRole(c) && (current.RowId == 0 || !scopedManagement(c, current.UserId) ||
+		(f.Id != nil && *f.Id != "" && *f.Id != current.Id) ||
+		(f.Uuid != nil && *f.Uuid != "" && *f.Uuid != current.Uuid)) {
+		response.Fail(c, 403, "当前账户无权修改此设备或其身份信息")
+		return
+	}
+	if current.RowId == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
 	}
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := f.ToPeer()
-	err := service.AllService.PeerService.Update(u)
+	u, fields := f.ToUpdate()
+	if len(fields) == 0 { response.Success(c, nil); return }
+	err := service.AllService.PeerService.Update(u, fields...)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
