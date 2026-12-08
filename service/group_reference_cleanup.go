@@ -3,6 +3,7 @@ package service
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
@@ -13,6 +14,11 @@ import (
 func removeGroupReferences(tx *gorm.DB, groupIDs []uint) error {
 	if len(groupIDs) == 0 {
 		return nil
+	}
+	if tx.Migrator().HasTable(&model.UserInvitation{}) {
+		if err := tx.Model(&model.UserInvitation{}).
+			Where("group_id IN ? AND accepted_at = 0 AND revoked_at = 0", groupIDs).
+			Update("revoked_at", time.Now().Unix()).Error; err != nil { return err }
 	}
 	if tx.Migrator().HasTable(&model.AddressBookCollectionRule{}) {
 		if err := tx.Where("type = ? AND to_id IN ?", model.ShareAddressBookRuleTypeGroup, groupIDs).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {

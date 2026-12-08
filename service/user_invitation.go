@@ -47,7 +47,18 @@ func InviteUser(email string,groupID,inviterID uint,days int)error{
 		Email:email,GroupId:groupID,CreatedBy:inviterID,
 		TokenHash:passwordResetHash(raw),ExpiresAt:time.Now().AddDate(0,0,days).Unix(),
 	}
-	if err:=DB.Create(invitation).Error;err!=nil{return err}
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockMembershipGroup(tx, groupID); err != nil { return err }
+		// Recheck the pending invitation and account after acquiring the group lock.
+		var count int64
+		if err := tx.Model(&model.User{}).Where("email = ?", email).Count(&count).Error; err != nil { return err }
+		if count != 0 { return errors.New("email already belongs to an account") }
+		if err := tx.Model(&model.UserInvitation{}).Where(
+			"email = ? AND accepted_at = 0 AND revoked_at = 0 AND expires_at > ?", email, time.Now().Unix()).
+			Count(&count).Error; err != nil { return err }
+		if count != 0 { return errors.New("an active invitation already exists for this email") }
+		return tx.Create(invitation).Error
+	}); err != nil { return err }
 	link:=strings.TrimRight(settings.BaseURL,"/")+"/_admin/#/invite?token="+url.QueryEscape(raw)
 	body:=fmt.Sprintf("你收到了 RustDesk 自托管团队的账户邀请。\n\n请在 %d 天内打开以下地址创建账户：\n%s\n\n如果不需要加入该团队，可以忽略这封邮件。\n",days,link)
 	if err:=sendSMTP(settings,email,"RustDesk 团队账户邀请",body);err!=nil{
@@ -73,6 +84,9 @@ func AcceptUserInvitation(raw,username,nickname,password string) error{
 		if err:=tx.Where("token_hash = ? AND accepted_at = 0 AND revoked_at = 0 AND expires_at > ?",
 			passwordResetHash(raw),now).First(&invitation).Error;err!=nil{
 			return errors.New("invitation is expired or already used")
+		}
+		if _, err := lockMembershipGroup(tx, invitation.GroupId); err != nil {
+			return errors.New("invited user group is no longer available")
 		}
 		var existing int64
 		if err:=tx.Model(&model.User{}).

@@ -1960,3 +1960,18 @@ test("device group search invalidates pending results and prevents mutations unt
   assert.equal(pending.length,4);
   assert.match(manager.renderModal(state.modal),/data-action="device-group-submit" disabled/);
 });
+
+
+test("delegated API token editors cannot revoke administrator-owned tokens", async()=>{
+  const app=createConsole();
+  Object.assign(app.fixtures["/user/current"],{route_names:["api_tokens.view","api_tokens.edit"]});
+  app.fixtures["/api_token/list"]={total:2,list:[
+    {id:101,name:"Administrator token",owner_is_admin:true,revoked_at:0},
+    {id:102,name:"Ordinary token",owner_is_admin:false,revoked_at:0}
+  ]};
+  await app.settle();await app.open("apiTokens");
+  assert.doesNotMatch(app.root.innerHTML,/data-action="revoke-api-token" data-id="101"/);
+  assert.match(app.root.innerHTML,/data-action="revoke-api-token" data-id="102"/);
+  await app.action("revoke-api-token",101);
+  assert.ok(!app.calls.some(call=>call.endpoint==="/api_token/delete"));
+});

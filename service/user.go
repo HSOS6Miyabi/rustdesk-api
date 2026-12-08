@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"math/rand"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -384,6 +385,14 @@ func (us *UserService) Update(u *model.User, fields ...string) error {
 		query := tx.Model(&model.User{}).Where("id = ?", u.Id).Omit("avatar")
 		if len(fields) > 0 { query = query.Select(fields) }
 		if err := query.Updates(u).Error; err != nil { return err }
+		// Management keys must not acquire new authority when their owner is promoted,
+		// or regain administrator authority after demotion and re-promotion.
+		if u.IsAdmin != nil && (len(fields) == 0 || slices.Contains(fields, "is_admin") || slices.Contains(fields, "IsAdmin")) &&
+			*u.IsAdmin != us.IsAdmin(&current) && tx.Migrator().HasTable(&model.APIToken{}) {
+			if err := tx.Model(&model.APIToken{}).
+				Where("user_id = ? AND revoked_at = 0 AND permissions <> ?", u.Id, "events.read").
+				Update("revoked_at", time.Now().Unix()).Error; err != nil { return err }
+		}
 		if u.GroupId == 0 || u.GroupId == current.GroupId { return nil }
 		return tx.Where("user_id = ? AND NOT EXISTS (?)", u.Id, anchorMemberQuery(tx)).Delete(&model.GroupAnchor{}).Error
 	})
