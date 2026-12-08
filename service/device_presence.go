@@ -110,7 +110,6 @@ func DevicePresenceDetailsForUser(user *model.User, ids []string, administrator 
 	names := make(map[string]string, len(peers))
 	rowIDs := make([]uint, 0, len(peers))
 	byRowID := make(map[uint]string, len(peers))
-	notifyPresence := hasPushSubscription("device.online") || hasPushSubscription("device.offline")
 	cutoff := time.Now().Add(-120*time.Second).Unix()
 	for _, peer := range peers {
 		if !allowed[peer.Id] { continue }
@@ -118,17 +117,18 @@ func DevicePresenceDetailsForUser(user *model.User, ids []string, administrator 
 		if name == "" { name = strings.TrimSpace(peer.Hostname) }
 		if name == "" { name = peer.Id }
 		names[peer.Id] = name
-		if !notifyPresence {
-			results[peer.Id] = peer.LastOnlineTime >= cutoff
+		// A recent authenticated heartbeat remains valid regardless of push subscriptions.
+		if peer.LastOnlineTime >= cutoff {
+			results[peer.Id] = true
 			continue
 		}
 		rowIDs = append(rowIDs, peer.RowId)
 		byRowID[peer.RowId] = peer.Id
 	}
-	if !notifyPresence || len(rowIDs) == 0 { return results, names, nil }
+	if len(rowIDs) == 0 { return results, names, nil }
 	var rows []model.PushPresence
 	if err := DB.Select("peer_row_id").Where("peer_row_id IN ? AND online = ? AND last_seen_at >= ?",
-		rowIDs, true, time.Now().Add(-120*time.Second).Unix()).
+		rowIDs, true, cutoff).
 		Find(&rows).Error; err != nil { return nil, nil, err }
 	for _, presence := range rows {
 		results[byRowID[presence.PeerRowId]] = true

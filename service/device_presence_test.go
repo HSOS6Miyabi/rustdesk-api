@@ -126,3 +126,42 @@ func TestPresenceWithoutSubscriptionsReadsExistingPeerTimestamp(t *testing.T) {
 		t.Fatalf("unsubscribed heartbeat wrote push presence: %d %v", count, err)
 	}
 }
+
+func TestPresenceRemainsAvailableWhenPushSubscriptionsChange(t *testing.T) {
+	defer setupPushTestDB(t)()
+	now := time.Now().Unix()
+	user := &model.User{Username: "presence-subscription-change", Status: 1}
+	if err := DB.Create(user).Error; err != nil {
+		t.Fatal(err)
+	}
+	recent := &model.Peer{Id: "recent-peer", UserId: user.Id, LastOnlineTime: now - 5}
+	precise := &model.Peer{Id: "precise-peer", UserId: user.Id, LastOnlineTime: now - 125}
+	expired := &model.Peer{Id: "expired-peer", UserId: user.Id, LastOnlineTime: now - 150}
+	for _, peer := range []*model.Peer{recent, precise, expired} {
+		if err := DB.Create(peer).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, presence := range []model.PushPresence{
+		{PeerRowId: precise.RowId, DeviceId: precise.Id, Online: true, LastSeenAt: now - 100},
+		{PeerRowId: expired.RowId, DeviceId: expired.Id, Online: true, LastSeenAt: now - 150},
+	} {
+		if err := DB.Create(&presence).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	channel := &model.PushChannel{UserId: user.Id, Events: "device.online"}
+	if err := DB.Create(channel).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{false, true, false} {
+		if err := DB.Model(channel).Update("enabled", enabled).Error; err != nil {
+			t.Fatal(err)
+		}
+		invalidatePushActivity()
+		status, err := DevicePresenceForUser(user, []string{recent.Id, precise.Id, expired.Id}, true)
+		if err != nil || !status[recent.Id] || !status[precise.Id] || status[expired.Id] {
+			t.Fatalf("subscription enabled=%t: unexpected presence %v, %v", enabled, status, err)
+		}
+	}
+}

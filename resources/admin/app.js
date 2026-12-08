@@ -304,7 +304,7 @@
     }
   }
   async function loadGeoIPLocations(){
-    const epoch=accountEpoch,candidates=new Set(),devices=new Set();
+    const epoch=accountEpoch,generation=seq,candidates=new Set(),devices=new Set();
     const hasRows=state.page==="shared"||Boolean(pages[activeKey()]?.endpoint);
     if(hasRows){
       collectGeoIP(state.rows,candidates);
@@ -321,14 +321,15 @@
     for(const id of deviceIDs)state.devicePresence[id]=null;
     try{
       const result=await request("/geoip/lookup","POST",{ips:ipList,device_ids:deviceIDs});
-      if(epoch!==accountEpoch)return;
+      if(epoch!==accountEpoch||generation!==seq)return;
       Object.assign(state.geoLocations,result.locations||{});
-      const statuses=result.device_status||{};
-      for(const id of deviceIDs)state.devicePresence[id]=Object.prototype.hasOwnProperty.call(statuses,id)?statuses[id]===true:null;
-      Object.assign(state.deviceNames,result.device_names||{});
-    }catch{
-      if(epoch===accountEpoch)for(const ip of ipList)state.geoLocations[ip]="位置未知";
-    }
+      const statuses=result.device_status||{},names=result.device_names||{};
+      for(const id of deviceIDs){
+        state.devicePresence[id]=Object.prototype.hasOwnProperty.call(statuses,id)?statuses[id]===true:null;
+        if(Object.prototype.hasOwnProperty.call(names,id))state.deviceNames[id]=names[id];
+        else delete state.deviceNames[id];
+      }
+    }catch{/* A subsequent load retries unresolved IP addresses. */}
   }
   const userReferenceFields=new Set(["user_id","owner_user_id","from_user_id","to_user_id","requested_by"]);
   const accountReferenceFields=new Set(["owner_username","from_account","to_account","account"]);
@@ -559,7 +560,7 @@
       Number(localStorage.getItem("rustdesk.console.page-size")):100,rows:[],total:0,loading:false,error:"",
     sort:{},navScroll:0,navCollapsed:storedPreferences("rustdesk.console.nav-collapsed"),
     query:"",sourceType:"all",sourceId:"0",contacts:{outgoing:[],incoming:[]},
-    groups:[],referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeysError:"",
+    groups:[],referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverPendingCommand:"",serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeysError:"",
     options:{ops:[],need_captcha:false},captcha:null,config:{},
     theme:localStorage.getItem("rustdesk.console.theme")==="dark"?"dark":"light"
   };}
@@ -794,6 +795,7 @@
     if(k==="devices"&&!available("devices"))k="mydevices";
     if(!available(k))return;
     clearTimeout(debounce);
+    if(state.page==="server"&&k!=="server")resetServerQuery();
     state.page=k;if(k==="addressbooks")state.bookTab="entries";state.pageNo=1;state.query=query;state.sourceType="all";state.sourceId="0";state.mobile=false;state.modal=null;state.error="";
     pushViewHash("#/"+k+(query?"?search="+encodeURIComponent(query):""));render();load();
   }
@@ -1800,36 +1802,55 @@
     const commands=serverCommandCatalog.filter(cmd=>cmd.section===section&&!serverHiddenCommands.has(cmd.id));
     return commands.find(cmd=>cmd.id===state.commandSelected)||commands[0];
   }
+  function resetServerQuery(){
+    state.serverQuerySequence=(state.serverQuerySequence||0)+1;
+    state.serverBusy=false;state.serverError="";state.serverResultPage=1;
+  }
+  function isServerCommandSelected(resultKey){
+    return state.page==="server"&&state.serverTab!=="overview"&&resultKey===state.commandSelected;
+  }
+  function isCurrentServerQuery(sequence,epoch,resultKey){
+    return epoch===accountEpoch&&sequence===state.serverQuerySequence&&isServerCommandSelected(resultKey);
+  }
+  function serverActionsDisabled(){return state.serverBusy||Boolean(state.serverPendingCommand);}
+  function updateServerActionButtons(){
+    const form=document.getElementById("command-form");
+    form?.querySelectorAll('button[type="submit"],button[data-action="server-modify"],button[data-action="server-policy-save"]').forEach(button=>{button.disabled=serverActionsDisabled();});
+  }
+  function updateServerResult(cmd,updatePolicy=false){
+    const resultNode=document.getElementById("server-result");
+    if(!resultNode){render();return;}
+    const current=state.serverResults[cmd.id];
+    resultNode.innerHTML=state.serverError?
+      '<div class="warning">'+esc(state.serverError)+'</div>':renderServerResult(current,cmd);
+    const policy=document.getElementById("server-policy-value");
+    if(policy&&!state.serverError&&current?.kind==="boolean"&&(updatePolicy||policy.value==="")){
+      policy.value=current.active?"yes":"no";
+    }
+    updateServerActionButtons();
+  }
   async function querySelectedServerCommand(cmd){
-    if(!cmd||cmd.mode!=="none"||cmd.cmd==="reload-geo")return;
-    const sequence=(state.serverQuerySequence||0)+1;
-    state.serverQuerySequence=sequence;
-    state.serverBusy=true;state.serverError="";render();
+    resetServerQuery();
+    if(cmd&&state.serverPendingCommand===cmd.id){state.serverBusy=true;render();return;}
+    if(!cmd||cmd.mode!=="none"||cmd.cmd==="reload-geo"){render();return;}
+    const sequence=state.serverQuerySequence,epoch=accountEpoch;
+    state.serverBusy=true;render();
+    const initialPolicy=document.getElementById("server-policy-value")?.value;
     try{
       const response=await request("/rustdesk/execute","POST",{target:cmd.target,cmd:cmd.cmd,option:""});
       if(!response||typeof response!=="object"||!response.kind)throw Error("服务器返回的数据格式无效");
-      if(sequence===state.serverQuerySequence&&cmd.id===state.commandSelected){
+      if(isCurrentServerQuery(sequence,epoch,cmd.id)){
         state.serverResults[cmd.id]=response;
       }
     }catch(error){
-      if(sequence===state.serverQuerySequence&&cmd.id===state.commandSelected){
+      if(isCurrentServerQuery(sequence,epoch,cmd.id)){
         state.serverError=error.message;
       }
     }finally{
-      if(sequence!==state.serverQuerySequence||cmd.id!==state.commandSelected)return;
+      if(!isCurrentServerQuery(sequence,epoch,cmd.id))return;
       state.serverBusy=false;
-      const resultNode=document.getElementById("server-result");
-      if(!resultNode){render();return;}
-      resultNode.innerHTML=state.serverError?
-        '<div class="warning">'+esc(state.serverError)+'</div>':
-        renderServerResult(state.serverResults[cmd.id],cmd);
-      const policy=document.getElementById("server-policy-value");
-      const current=state.serverResults[cmd.id];
-      if(policy&&policy.value===""&&current?.kind==="boolean"){
-        policy.value=current.active?"yes":"no";
-      }
-      const save=document.querySelector('[data-action="server-policy-save"]');
-      if(save)save.disabled=false;
+      const currentPolicy=document.getElementById("server-policy-value")?.value;
+      updateServerResult(cmd,currentPolicy===initialPolicy);
     }
   }
   function commandInputs(command){
@@ -1861,6 +1882,7 @@
     if(result.kind==="value")return summary+'<div class="server-value">'+esc(result.value||"—")+'</div>';
     if(["list","table","usage"].includes(result.kind)){
       const rows=Array.isArray(result.rows)?result.rows:[];
+      state.serverResultPage=Math.min(Math.max(1,state.serverResultPage),Math.max(1,Math.ceil(rows.length/state.pageSize)));
       const visibleRows=rows.slice((state.serverResultPage-1)*state.pageSize,state.serverResultPage*state.pageSize);
       if(!rows.length)return summary+'<p class="server-result-empty">没有符合条件的记录。</p>';
       const candidates=result.kind==="usage"?[["address","连接 IP"],["seconds","连接时长（秒）"],["megabytes","流量（MB）"],
@@ -1909,6 +1931,7 @@
     const result=state.serverResults[selected.id]||null;
     const combined=serverCombinedFeatures[selected.id];
     let editor="";
+    const disabled=serverActionsDisabled()?" disabled":"";
     if(combined?.enable&&combined?.disable){
       const selectedValue=result?.kind==="boolean"?(result.active?"yes":"no"):"";
       editor='<div class="field"><label for="server-policy-value">'+esc(combined.title)+'</label>'+
@@ -1917,22 +1940,22 @@
         '<option value="yes"'+(selectedValue==="yes"?" selected":"")+'>启用</option>'+
         '<option value="no"'+(selectedValue==="no"?" selected":"")+'>关闭</option></select>'+
         '</div><div class="server-submit-row"><button type="button" class="btn btn-primary" data-action="server-policy-save"'+
-        (state.serverBusy?" disabled":"")+'>保存设置</button></div>';
+        disabled+'>保存设置</button></div>';
     }else if(combined?.write){
       const action=serverCommandByID(combined.write);
-      editor=commandInputs(action)+'<div class="server-submit-row"><button type="button" class="btn btn-primary" data-action="server-modify" data-id="'+esc(action.id)+'">保存设置</button></div>';
+      editor=commandInputs(action)+'<div class="server-submit-row"><button type="button" class="btn btn-primary" data-action="server-modify" data-id="'+esc(action.id)+'"'+disabled+'>保存设置</button></div>';
     }else if(combined?.actions){
       const all=combined.actions.map(serverCommandByID);
       const first=all[0];
       editor=commandInputs(first)+'<div class="server-submit-row">'+
         all.map(cmd=>'<button type="button" class="btn '+(cmd.mode.endsWith("-remove")?"btn-danger":"")+
-        '" data-action="server-modify" data-id="'+esc(cmd.id)+'">'+esc(cmd.title)+'</button>').join("")+'</div>';
+        '" data-action="server-modify" data-id="'+esc(cmd.id)+'"'+disabled+'>'+esc(cmd.title)+'</button>').join("")+'</div>';
     }else if(selected.mode==="none"){
       editor=selected.cmd==="reload-geo"?
-        '<div class="server-submit-row"><button type="submit" class="btn btn-primary">更新数据库</button></div>':
+        '<div class="server-submit-row"><button type="submit" class="btn btn-primary"'+disabled+'>更新数据库</button></div>':
         '<p class="server-command-help">选择此项后自动查询。如需重新查询，请使用页面右上角的刷新按钮。</p>';
     }else{
-      editor=commandInputs(selected)+'<div class="server-submit-row"><button type="submit" class="btn btn-primary">查询</button></div>';
+      editor=commandInputs(selected)+'<div class="server-submit-row"><button type="submit" class="btn btn-primary"'+disabled+'>查询</button></div>';
     }
     return heading+nav+categoryNav+'<div class="server-management-layout">'+
       '<aside class="panel server-command-menu"><div class="panel-header"><div><h2 class="panel-title">管理功能</h2>'+
@@ -3240,9 +3263,20 @@
     if(/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip))return ip.split(".").every(part=>Number(part)<=255);
     return /^[0-9a-fA-F:]+$/.test(ip)&&ip.includes(":")&&ip.length<=45&&!ip.includes(":::")&&ip.split(":").filter(Boolean).every(part=>part.length<=4);
   }
+  async function submitServerForm(form){
+    const feature=serverCombinedFeatures[state.commandSelected];
+    if(feature?.write)return sendCommand(form,feature.write);
+    if(feature?.actions)return sendCommand(form,feature.actions[0]);
+    if(feature?.enable&&feature?.disable){
+      const selected=form.elements.policy?.value;
+      if(!["yes","no"].includes(selected)){toast("请选择启用或关闭",true);return;}
+      return sendCommand(form,selected==="yes"?feature.enable:feature.disable);
+    }
+    return sendCommand(form);
+  }
   async function sendCommand(form,commandID=state.commandSelected,resultKey=state.commandSelected){
     const cmd=serverCommandByID(commandID);
-    if(!cmd)return;
+    if(!cmd||serverActionsDisabled())return;
     let option="",value=String(form.elements.option?.value||form.elements.device_id?.value||"").trim();
     if(cmd.mode.startsWith("fixed-"))option=cmd.mode.slice(6);
     else if(cmd.mode==="ip-pair"){
@@ -3270,6 +3304,13 @@
     const isRead=cmd.mode==="none"&&cmd.cmd!=="reload-geo"||cmd.mode==="identifier"||
       cmd.mode==="ip"&&["blacklist","blocklist","ip-blocker"].includes(cmd.cmd);
     if(!isRead&&!window.confirm("确认执行“"+cmd.title+"”吗？"))return;
+    resetServerQuery();
+    const epoch=accountEpoch;
+    state.serverBusy=true;state.serverPendingCommand=resultKey;
+    // Keep the editor values and focus while the request is in progress.
+    updateServerActionButtons();
+    const resultNode=document.getElementById("server-result");
+    if(resultNode)resultNode.innerHTML='<div class="loading-table"><span class="spinner"></span>正在读取服务器状态…</div>';
     try{
       const response=await request("/rustdesk/execute","POST",{target:cmd.target,cmd:cmd.cmd,option});
       if(!response||typeof response!=="object"||!response.kind)throw Error("服务器返回的数据格式无效");
@@ -3282,19 +3323,28 @@
         !isRead&&["relay-servers","always-use-relay","must-login","downgrade-threshold",
           "downgrade-start-check","limit-speed","total-bandwidth","single-bandwidth",
           "ip-blocker","ip-changes"].includes(cmd.cmd)?cmd.cmd:"");
-      if(refresh){
+      if(refresh&&epoch===accountEpoch){
         try{
-          displayed=await request("/rustdesk/execute","POST",{target:cmd.target,cmd:refresh,option:""});
+          const current=await request("/rustdesk/execute","POST",{target:cmd.target,cmd:refresh,option:""});
+          if(!current||typeof current!=="object"||!current.kind)throw Error("服务器返回的数据格式无效");
+          displayed=current;
         }catch{displayed=response;}
       }
+      if(epoch!==accountEpoch)return;
       state.serverResults[resultKey]=displayed;
-      state.serverError="";
-      render();
+      if(isServerCommandSelected(resultKey))state.serverError="";
       toast(isRead?"查询完成":"操作请求已发送至服务器");
     }catch(err){
-      state.serverError=err.message;
-      render();
+      if(epoch!==accountEpoch)return;
+      if(isServerCommandSelected(resultKey))state.serverError=err.message;
       toast(err.message,true);
+    }finally{
+      if(epoch===accountEpoch){
+        state.serverPendingCommand="";
+        if(isServerCommandSelected(resultKey)){
+          state.serverBusy=false;updateServerResult(serverCommandByID(resultKey),!isRead);
+        }else{updateServerActionButtons();}
+      }
     }
   }
 
@@ -3401,8 +3451,8 @@
       state.serverTab=tab;
       state.serverCategory="";
       state.commandSelected=tab==="relay"?"relay-usage":"id-relay-read";
-      state.serverError="";state.serverBusy=false;render();
-      if(tab!=="overview")await querySelectedServerCommand(serverSelectedCommand());
+      if(tab==="overview"){resetServerQuery();render();}
+      else await querySelectedServerCommand(serverSelectedCommand());
       return;
     }
     if(a==="server-category"){
@@ -3411,15 +3461,16 @@
         serverCommandCategory(cmd)===el.dataset.category);
       if(!command)return;
       state.serverCategory=el.dataset.category;
-      state.commandSelected=command.id;state.serverResultPage=1;state.serverError="";
-      render();await querySelectedServerCommand(command);return;
+      state.commandSelected=command.id;
+      await querySelectedServerCommand(command);return;
     }
     if(a==="server-select"){
       const command=serverCommandCatalog.find(item=>item.id===el.dataset.id);
       if(!command)return;
-      state.commandSelected=command.id;state.serverCategory=serverCommandCategory(command);state.serverResultPage=1;state.serverError="";
-      render();document.getElementById("server-command-panel")?.scrollIntoView({block:"nearest"});
-      await querySelectedServerCommand(command);
+      state.commandSelected=command.id;state.serverCategory=serverCommandCategory(command);
+      const pending=querySelectedServerCommand(command);
+      document.getElementById("server-command-panel")?.scrollIntoView({block:"nearest"});
+      await pending;
       return;
     }
     if(a==="settings-tab"){
@@ -4324,7 +4375,7 @@
       if(!username){toast("请先搜索并选择要添加的用户",true);return;}
       try{await request("/contact/add","POST",{username});toast("已向联系人开放您的设备");await load();}catch(e){toast(e.message,true);}
     }
-    if(formID==="command-form")await sendCommand(f);
+    if(formID==="command-form")await submitServerForm(f);
     if(formID==="push-stream-key-form"){
       const data=new FormData(f);
       const name=String(data.get("name")||"").trim();
@@ -4498,6 +4549,7 @@
     const type=params.get("entity"),id=params.get("value");
     if(available(viewName)&&(state.page!==viewName||state.query!==(params.get("search")||""))){
       clearTimeout(debounce);
+      if(state.page==="server"&&viewName!=="server")resetServerQuery();
       state.page=viewName;
       state.pageNo=1;
       state.query=params.get("search")||"";

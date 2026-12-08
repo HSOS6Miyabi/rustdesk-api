@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "app.js"), "utf8")
-  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker}; bootstrap().catch");
+  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker,sendCommand}; bootstrap().catch");
 
 function storage(initial = {}) {
   const entries = new Map(Object.entries(initial));
@@ -2003,4 +2003,124 @@ test("address book search requests matching entries and collections across pages
     assert.match(app.root.innerHTML,/新增地址簿分类/);
     assert.ok(app.calls.some(call=>call.endpoint===prefix+"/address_book_collection/list"&&new URLSearchParams(call.query).get("keyword")==="Remote office"));
   }
+});
+
+test("switching to a manual server command clears a pending automatic query",async()=>{
+  let release;
+  const delayed=new Promise(resolve=>{release=resolve;});
+  const app=createConsole(true,{}, {},{beforeRequest:async(endpoint,options)=>{
+    if(endpoint==="/rustdesk/execute"&&JSON.parse(options.body).cmd==="relay-servers"){
+      await delayed;
+      return {ok:true,status:200,async json(){return {code:0,data:{kind:"list",rows:[{address:"old-result"}]}};}};
+    }
+  }});
+  await app.settle();await app.open("server");
+  const pending=app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  await app.settle();
+  assert.equal(app.hooks.state.serverBusy,true);
+  await app.action("server-select","id-reload-geo");
+  assert.equal(app.hooks.state.serverBusy,false);
+  assert.doesNotMatch(app.root.innerHTML,/正在读取服务器状态/);
+  release();await pending;
+  assert.equal(app.hooks.state.serverBusy,false);
+  assert.equal(app.hooks.state.serverResults["id-relay-read"],undefined);
+  assert.equal(app.hooks.state.commandSelected,"id-reload-geo");
+});
+
+test("manual server commands are serialized across navigation and update only their own result",async()=>{
+  let release;
+  const delayed=new Promise(resolve=>{release=resolve;});
+  const app=createConsole(true,{}, {},{beforeRequest:async(endpoint,options)=>{
+    if(endpoint!=="/rustdesk/execute")return;
+    const body=JSON.parse(options.body);
+    if(body.cmd==="reload-geo"){
+      await delayed;
+      return {ok:true,status:200,async json(){return {code:0,data:{kind:"notice",summary:"Geo database updated"}};}};
+    }
+  }});
+  await app.settle();await app.open("server");
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  await app.action("server-select","id-reload-geo");
+  const form={elements:{}};
+  const pending=app.hooks.sendCommand(form);
+  await app.settle();
+  await app.hooks.sendCommand(form);
+  await app.action("server-select","id-geo");
+  await app.action("server-select","id-reload-geo");
+  await app.hooks.sendCommand(form);
+  assert.equal(app.calls.filter(call=>call.endpoint==="/rustdesk/execute"&&call.body.cmd==="reload-geo").length,1);
+  await app.action("server-select","id-geo");
+  release();await pending;
+  assert.equal(app.hooks.state.serverBusy,false);
+  assert.equal(app.hooks.state.serverPendingCommand,"");
+  assert.equal(app.hooks.state.serverResults["id-reload-geo"].summary,"Geo database updated");
+  assert.doesNotMatch(app.root.innerHTML,/Geo database updated/);
+});
+
+test("server result pagination resets when switching servers and refreshing data",async()=>{
+  const rows=Array.from({length:201},(_,i)=>({address:"relay-"+i}));
+  const app=createConsole(true,{}, {},{fixtures:{"/rustdesk/execute":{kind:"list",rows}}});
+  await app.settle();await app.open("server");
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  app.hooks.state.serverResultPage=3;
+  app.fixtures["/rustdesk/execute"]={kind:"list",rows:[{address:"new-relay"}]};
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"relay"}})}});
+  assert.equal(app.hooks.state.serverResultPage,1);
+  assert.match(app.root.innerHTML,/new-relay/);
+});
+
+test("an older device presence lookup cannot overwrite a newer refresh",async()=>{
+  let release,started;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  const delayed=new Promise(resolve=>{release=resolve;});
+  let lookups=0;
+  const app=createConsole(true,{}, {},{beforeRequest:async(endpoint,options)=>{
+    if(endpoint!=="/geoip/lookup"||!JSON.parse(options.body).device_ids.includes("race-device"))return;
+    const first=++lookups===1;
+    if(first){started();await delayed;}
+    return {ok:true,status:200,async json(){return {code:0,data:{device_status:{"race-device":!first},device_names:{"race-device":first?"Old name":"New name"}}};}};
+  }});
+  await app.settle();await app.settle();
+  app.fixtures["/peer/list"]={list:[{row_id:1,id:"race-device"}],total:1};
+  await app.events.click({target:{closest:()=>({dataset:{view:"devices"}})}});
+  await waiting;
+  await app.hooks.load();
+  release();await app.settle();await app.settle();
+  assert.equal(app.hooks.state.devicePresence["race-device"],true);
+  assert.equal(app.hooks.state.deviceNames["race-device"],"New name");
+});
+
+test("server editor form submission executes its combined save operation",async()=>{
+  const app=createConsole(true);
+  await app.settle();await app.open("server");
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  const form={getAttribute:()=>"command-form",elements:{option:{value:"relay.example.test:21117"}}};
+  await app.events.submit({target:form,preventDefault(){}});
+  const requests=app.calls.filter(call=>call.endpoint==="/rustdesk/execute");
+  assert.equal(requests.at(-2).body.cmd,"relay-servers");
+  assert.equal(requests.at(-2).body.option,"relay.example.test:21117");
+  assert.equal(requests.at(-1).body.option,"");
+});
+
+test("automatic policy refresh updates a cached selection but preserves an edited selection",async()=>{
+  let release,started;
+  let delayed=new Promise(resolve=>{release=resolve;});
+  let waiting=new Promise(resolve=>{started=resolve;});
+  let active=false;
+  const app=createConsole(true,{}, {},{beforeRequest:async(endpoint,options)=>{
+    if(endpoint!=="/rustdesk/execute"||JSON.parse(options.body).cmd!=="must-login")return;
+    started();await delayed;
+    return {ok:true,status:200,async json(){return {code:0,data:{kind:"boolean",active}};}};
+  }});
+  await app.settle();await app.open("server");
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  const policy={value:"yes"},result={innerHTML:""},original=app.document.getElementById.bind(app.document);
+  app.document.getElementById=id=>id==="server-policy-value"?policy:id==="server-result"?result:original(id);
+  const query=()=>app.events.click({target:{closest:()=>({dataset:{action:"server-select",id:"id-must-login-read"}})}});
+  let pending=query();await waiting;release();await pending;
+  assert.equal(policy.value,"no");
+  delayed=new Promise(resolve=>{release=resolve;});waiting=new Promise(resolve=>{started=resolve;});
+  active=false;policy.value="no";
+  pending=query();await waiting;policy.value="yes";release();await pending;
+  assert.equal(policy.value,"yes");
 });

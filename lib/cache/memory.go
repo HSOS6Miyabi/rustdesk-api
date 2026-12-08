@@ -87,13 +87,14 @@ func (m *MemoryCache) Get(key string, value interface{}) error {
 }
 
 func (m *MemoryCache) Set(key string, value interface{}, exp int) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	v, err := EncodeValue(value)
 	if err != nil {
 		return err
 	}
+	// Serialization can be expensive and must not block unrelated cache keys.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	//key 所占用的内存
 	keyBytes := int64(len(key))
 	//value所占用的内存空间大小
