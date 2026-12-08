@@ -28,6 +28,7 @@ import (
 )
 
 const pushMaxAttempts = 5
+const pushDeliveryLeaseSeconds int64 = 45
 
 var pushDeliveryWake = make(chan struct{}, 2)
 
@@ -297,7 +298,7 @@ func loadPushChannelsForDelivery(ids []uint) (map[uint]model.PushChannel, error)
 		}
 		if len(disabled) == 0 { return nil }
 		return tx.Model(&model.PushDelivery{}).Where("channel_id IN ?", disabled).
-			Where("status IN ? OR (status = ? AND locked_at < ?)", []string{"pending", "retry"}, "sending", time.Now().Unix()-45).
+			Where("status IN ? OR (status = ? AND locked_at < ?)", []string{"pending", "retry"}, "sending", time.Now().Unix()-pushDeliveryLeaseSeconds).
 			Updates(map[string]interface{}{"status": "paused", "locked_at": int64(0)}).Error
 	})
 	return channels, err
@@ -311,7 +312,7 @@ func ProcessPushQueue(limit int) (int, error) {
 	now := time.Now().Unix()
 	var rows []model.PushDelivery
 	if err := DB.Where("(status IN ? AND attempts < ? AND next_attempt_at <= ?) OR (status = ? AND locked_at < ?)",
-		[]string{"pending", "retry"}, pushMaxAttempts, now, "sending", now-45).
+		[]string{"pending", "retry"}, pushMaxAttempts, now, "sending", now-pushDeliveryLeaseSeconds).
 		Order("id ASC").Limit(limit).Find(&rows).Error; err != nil { return 0, err }
 	// One channel lookup per distinct destination in this batch.
     ids:=make([]uint,0,len(rows))

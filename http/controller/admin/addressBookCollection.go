@@ -93,6 +93,7 @@ func (abc *AddressBookCollection) List(c *gin.Context) {
 		return
 	}
 	res, err := service.AllService.AddressBookService.ListCollectionWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
+		service.DirectoryAddressBookCollectionKeyword(tx, query.Keyword)
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}

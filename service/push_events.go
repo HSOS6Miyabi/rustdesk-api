@@ -12,6 +12,7 @@ import (
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type PushEvent struct {
@@ -194,8 +195,15 @@ func processPushHeartbeat(event PushEvent) error {
 	notifyOnline := hasPushSubscription("device.online")
 	var persistedEvent *model.PushEventOutbox
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		// An asynchronous heartbeat may arrive after the device was removed.
+		// Coordinate with the registration row before recreating presence.
+		var peer model.Peer
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("row_id").Where("row_id = ? AND id = ?", event.PeerRowID, event.DeviceID).Take(&peer).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) { return nil }
+		if err != nil { return err }
 		var old model.PushPresence
-		err := tx.Where("peer_row_id = ?", event.PeerRowID).Take(&old).Error
+		err = tx.Where("peer_row_id = ?", event.PeerRowID).Take(&old).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			online = true
 			if err := tx.Create(&model.PushPresence{
@@ -263,6 +271,7 @@ func runPushPresenceScheduler(ctx context.Context) {
 			}
 			continue
 		}
+		delay, hasDeadline = sharedDatabaseDeadline(delay, hasDeadline)
 		if !waitForWorkContext(ctx, pushPresenceWake, delay, hasDeadline) { return }
 	}
 }

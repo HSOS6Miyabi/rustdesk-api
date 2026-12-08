@@ -73,6 +73,37 @@ func applyAuditFileParticipants(row *model.AuditFile, from, to auditParticipant)
 	if row.ToDeviceName == "" { row.ToDeviceName = to.DeviceName }
 }
 
+// findAuditConnection matches an explicit connection reference first. Reports
+// without a reference remain compatible with clients that identify connections
+// only by device and connection number.
+func findAuditConnection(tx *gorm.DB, event *model.AuditConn) (*model.AuditConn, error) {
+	base := func() *gorm.DB {
+		return tx.Where("peer_id = ? AND conn_id = ?",event.PeerId,event.ConnId).Order("id DESC")
+	}
+	previous := &model.AuditConn{}
+	if event.ConnAuditRef != "" {
+		err := base().Where("conn_audit_ref = ?",event.ConnAuditRef).First(previous).Error
+		if err == nil { return previous,nil }
+		if !errors.Is(err,gorm.ErrRecordNotFound){return nil,err}
+		// A legacy opening report may not yet have supplied the reference.
+		err = base().Where("conn_audit_ref = ? AND close_time = 0","").First(previous).Error
+		if errors.Is(err,gorm.ErrRecordNotFound){return &model.AuditConn{},nil}
+		if err != nil{return nil,err}
+		if event.SessionId!=""&&event.SessionId!="0"&&previous.SessionId!=""&&previous.SessionId!="0"&&event.SessionId!=previous.SessionId {
+			return &model.AuditConn{},nil
+		}
+		return previous,nil
+	}
+	err := base().First(previous).Error
+	if errors.Is(err,gorm.ErrRecordNotFound){return &model.AuditConn{},nil}
+	if err!=nil{return nil,err}
+	if event.Action==model.AuditActionNew && (previous.CloseTime!=0 ||
+		(event.SessionId!=""&&event.SessionId!="0"&&previous.SessionId!=""&&previous.SessionId!="0"&&event.SessionId!=previous.SessionId)) {
+		return &model.AuditConn{},nil
+	}
+	return previous,nil
+}
+
 // SaveAuditConnection combines start, detail and close events in one record.
 // Empty fields in a later event never erase previously received participant information.
 func (as *AuditService) SaveAuditConnection(event *model.AuditConn) error {
@@ -80,6 +111,9 @@ func (as *AuditService) SaveAuditConnection(event *model.AuditConn) error {
 		return errors.New("connection ID and target device ID are required")
 	}
     event.AuthenticatedNew = false
+	event.Id = 0
+	event.ConnAuditRef = strings.TrimSpace(event.ConnAuditRef)
+	if len(event.ConnAuditRef)>256 { return errors.New("connection audit reference exceeds its length limit") }
 	if event.Action != "" && event.Action != model.AuditActionNew && event.Action != model.AuditActionClose {
 		return errors.New("unsupported connection event")
 	}
@@ -87,9 +121,8 @@ func (as *AuditService) SaveAuditConnection(event *model.AuditConn) error {
 		fresh, err := claimAuditNonce(tx, "conn", event.EventNonce)
 		if err != nil { return err }
 		if !fresh { return nil }
-		previous := &model.AuditConn{}
-		err = tx.Where("peer_id = ? AND conn_id = ?", event.PeerId, event.ConnId).Order("id DESC").First(previous).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) { return err }
+		previous, err := findAuditConnection(tx,event)
+		if err != nil { return err }
 
 		// Resolve both participants only after the source device becomes known.
 		lookupSource := event.FromPeer

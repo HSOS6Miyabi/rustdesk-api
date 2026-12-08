@@ -127,11 +127,26 @@ func TestRepeatedSystemInformationDoesNotWriteDatabase(t *testing.T) {
 	send("cpu-b")
 	if updates != 1 { t.Fatalf("repeated change caused %d updates", updates) }
 	request := httptest.NewRequest(http.MethodPost, "/api/sysinfo",
-		bytes.NewReader([]byte(`{"id":"sysinfo-perf-device","hostname":"host-b"}`)))
+		bytes.NewReader([]byte(`{"id":"sysinfo-perf-device","hostname":"unverified"}`)))
 	request.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, request)
-	if w.Code != http.StatusOK { t.Fatalf("partial update failed: %d", w.Code) }
+	if w.Code != http.StatusForbidden || updates != 1 {
+		t.Fatalf("unverified update: status=%d, database updates=%d", w.Code, updates)
+	}
+	payload, err := json.Marshal(map[string]string{
+		"id": peer.Id, "uuid": peer.Uuid, "hostname": "host-b",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/sysinfo", bytes.NewReader(payload))
+	request.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, request)
+	if w.Code != http.StatusOK || updates != 2 {
+		t.Fatalf("partial update: status=%d, database updates=%d", w.Code, updates)
+	}
 	var saved model.Peer
 	if err := db.Where("id = ?", peer.Id).Take(&saved).Error; err != nil { t.Fatal(err) }
 	if saved.Hostname != "host-b" || saved.Uuid != peer.Uuid ||

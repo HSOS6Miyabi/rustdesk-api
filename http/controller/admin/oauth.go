@@ -67,7 +67,8 @@ func (o *Oauth) ToBind(c *gin.Context) {
 		return
 	}
 
-	err, state, verifier, nonce, url := service.AllService.OauthService.BeginAuth(f.Op)
+	var providerFingerprint string
+	err, state, verifier, nonce, url := service.AllService.OauthService.BeginAuth(f.Op, &providerFingerprint)
 	if err != nil {
 		response.Error(c, response.TranslateMsg(c, err.Error()))
 		return
@@ -79,6 +80,7 @@ func (o *Oauth) ToBind(c *gin.Context) {
 		UserId:   u.Id,
 		Verifier: verifier,
 		Nonce:    nonce,
+		ProviderFingerprint: providerFingerprint,
 	}, 5*60); err != nil {
 		response.Error(c, "无法保存授权状态，请重试")
 		return
@@ -146,6 +148,10 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	if err := oauthService.ValidateProviderState(oauthCache); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+		return
+	}
 	oauthUser := oauthCache.ToOauthUser()
 	user := service.AllService.UserService.CurUser(c)
 	if user == nil || user.Id == 0 || !service.AllService.UserService.CheckUserEnable(user) {
@@ -157,7 +163,7 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
-	err = oauthService.BindOauthUser(user.Id, oauthUser, oauthCache.Op)
+	err = oauthService.BindOauthUser(user.Id, oauthUser, oauthCache.Op, oauthCache.ProviderFingerprint)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "BindFail"))
 		return
@@ -312,7 +318,8 @@ func (o *Oauth) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.OauthService.List(query.Page, query.PageSize, nil, query.SortBy, query.SortDir)
+	res, err := service.AllService.OauthService.ListWithError(query.Page, query.PageSize, nil, query.SortBy, query.SortDir)
+	if err != nil { response.Fail(c, 101, "无法读取 OAuth 提供者"); return }
 	for _, provider := range res.Oauths {
 		provider.ClientSecret = ""
 	}

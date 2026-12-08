@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 
@@ -56,6 +58,7 @@ type OauthCacheItem struct {
 	Picture string `json:"picture,omitempty"`
 	Verifier   string `json:"verifier"` // used for oauth pkce
 	Nonce      string `json:"nonce"`
+	ProviderFingerprint string `json:"provider_fingerprint,omitempty"`
     expiresAt time.Time
     original string
 }
@@ -211,7 +214,7 @@ func (os *OauthService) DeleteOauthCache(key string) error {
     return os.ConsumeOauthCache(key, item)
 }
 
-func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonce, url string) {
+func (os *OauthService) BeginAuth(op string, fingerprint ...*string) (error error, state, verifier, nonce, url string) {
 	state = utils.RandomString(48)
 	if state == "" { return errors.New("cannot generate OAuth state"), "", "", "", "" }
 	verifier = ""
@@ -224,6 +227,7 @@ func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonc
 	}
 	err, oauthInfo, oauthConfig, _ := os.GetOauthConfig(op)
 	if err == nil {
+		if len(fingerprint) > 0 && fingerprint[0] != nil { *fingerprint[0] = oauthProviderFingerprint(oauthInfo) }
 		extras := make([]oauth2.AuthCodeOption, 0, 3)
 
 		nonce = utils.RandomString(48)
@@ -290,14 +294,15 @@ func (os *OauthService) LinuxdoProvider() *oidc.Provider {
 // GetOauthConfig retrieves the OAuth2 configuration based on the provider name
 func (os *OauthService) GetOauthConfig(op string) (err error, oauthInfo *model.Oauth, oauthConfig *oauth2.Config, provider *oidc.Provider) {
 	//err, oauthInfo, oauthConfig = os.getOauthConfigGeneral(op)
-	oauthInfo = os.InfoByOp(op)
-	if oauthInfo.Id == 0 || oauthInfo.ClientId == "" || oauthInfo.ClientSecret == "" {
+	oauthInfo, err = findOAuthProvider(DB, op, false)
+	if err != nil { return err, nil, nil, nil }
+	if oauthInfo.ClientId == "" || oauthInfo.ClientSecret == "" {
 		return errors.New("ConfigNotFound"), nil, nil, nil
 	}
 	oauthConfig = &oauth2.Config{
 		ClientID:     oauthInfo.ClientId,
 		ClientSecret: oauthInfo.ClientSecret,
-		RedirectURL:  Config.Rustdesk.ApiServer + "/api/oidc/callback",
+		RedirectURL:  strings.TrimRight(Config.Rustdesk.ApiServer, "/") + "/api/oidc/callback",
 	}
 
 	// Maybe should validate the oauthConfig here
@@ -460,12 +465,13 @@ func (os *OauthService) oidcCallback(oauthConfig *oauth2.Config, provider *oidc.
 }
 
 // Callback: Get user information by code and op(Oauth provider)
-func (os *OauthService) Callback(code, verifier, op, nonce string) (err error, oauthUser *model.OauthUser) {
+func (os *OauthService) Callback(code, verifier, op, nonce string, fingerprint ...string) (err error, oauthUser *model.OauthUser) {
 	err, oauthInfo, oauthConfig, provider := os.GetOauthConfig(op)
 	// oauthType is already validated in GetOauthConfig
 	if err != nil {
 		return err, nil
 	}
+	if err := checkOAuthFingerprint(oauthInfo, fingerprint); err != nil { return err, nil }
 	oauthType := oauthInfo.OauthType
 	switch oauthType {
 	case model.OauthTypeGithub:
@@ -487,11 +493,46 @@ func (os *OauthService) UserThirdInfo(op string, openId string) *model.UserThird
 }
 
 // BindOauthUser: Bind third party account
-func lockOAuthProvider(tx *gorm.DB, op string) (*model.Oauth, error) {
-	var provider model.Oauth
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("op = ?", op).Take(&provider).Error
-	if err != nil { return nil, err }
-	return &provider, nil
+func findOAuthProvider(tx *gorm.DB, op string, lock bool) (*model.Oauth, error) {
+	query := tx.Where("op = ?", op).Order("id ASC").Limit(2)
+	if lock { query = query.Clauses(clause.Locking{Strength: "UPDATE"}) }
+	var providers []model.Oauth
+	if err := query.Find(&providers).Error; err != nil { return nil, err }
+	if len(providers) == 0 { return nil, errors.New("ConfigNotFound") }
+	if len(providers) != 1 { return nil, errors.New("ambiguous OAuth provider identifier") }
+	return &providers[0], nil
+}
+
+// Bind pending authorization to the provider that issued the request,
+// including its identity namespace and credentials.
+func oauthProviderFingerprint(p *model.Oauth) string {
+	fields := []interface{}{p.Id,time.Time(p.CreatedAt).UTC().Format(time.RFC3339Nano),
+		p.Op,p.OauthType,p.Issuer,p.ClientId,p.ClientSecret}
+	raw,_:=json.Marshal(fields)
+	sum:=sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func checkOAuthFingerprint(p *model.Oauth, expected []string) error {
+	if len(expected)>0 && (expected[0]=="" || expected[0]!=oauthProviderFingerprint(p)) {
+		return errors.New("OAuth provider configuration has changed")
+	}
+	return nil
+}
+
+func (os *OauthService) ValidateProviderState(item *OauthCacheItem) error {
+	if item==nil{return errors.New("invalid OAuth authorization state")}
+	if item.Op==model.OauthTypeWebauth{return nil}
+	provider,err:=findOAuthProvider(DB,item.Op,false)
+	if err!=nil{return err}
+	return checkOAuthFingerprint(provider,[]string{item.ProviderFingerprint})
+}
+
+func lockOAuthProvider(tx *gorm.DB, op string, fingerprint ...string) (*model.Oauth, error) {
+	provider,err:=findOAuthProvider(tx, op, true)
+	if err!=nil{return nil,err}
+	if err:=checkOAuthFingerprint(provider,fingerprint);err!=nil{return nil,err}
+	return provider,nil
 }
 
 func bindOAuthUserTx(tx *gorm.DB, userId uint, oauthUser *model.OauthUser, provider *model.Oauth) error {
@@ -512,9 +553,9 @@ func bindOAuthUserTx(tx *gorm.DB, userId uint, oauthUser *model.OauthUser, provi
 	return tx.Create(&binding).Error
 }
 
-func (os *OauthService) BindOauthUser(userId uint, oauthUser *model.OauthUser, op string) error {
+func (os *OauthService) BindOauthUser(userId uint, oauthUser *model.OauthUser, op string, fingerprint ...string) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
-		provider, err := lockOAuthProvider(tx, op)
+		provider, err := lockOAuthProvider(tx, op, fingerprint...)
 		if err != nil { return err }
 		return bindOAuthUserTx(tx, userId, oauthUser, provider)
 	})
@@ -544,9 +585,9 @@ func (os *OauthService) InfoById(id uint) *model.Oauth {
 
 // InfoByOp 根据op获取Oauth信息
 func (os *OauthService) InfoByOp(op string) *model.Oauth {
-	oauthInfo := &model.Oauth{}
-	DB.Where("op = ?", op).First(oauthInfo)
-	return oauthInfo
+	provider, err := findOAuthProvider(DB, op, false)
+	if err != nil { return &model.Oauth{} }
+	return provider
 }
 
 // Helper function to get scopes by operation
@@ -561,21 +602,30 @@ func (os *OauthService) constructScopes(scopes string) []string {
 	if scopes == "" {
 		scopes = model.OIDC_DEFAULT_SCOPES
 	}
-	return strings.Split(scopes, ",")
+	result := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, scope := range strings.Split(scopes, ",") {
+		scope = strings.TrimSpace(scope)
+		if scope != "" && !seen[scope] { result = append(result, scope); seen[scope] = true }
+	}
+	if len(result) == 0 { return strings.Split(model.OIDC_DEFAULT_SCOPES, ",") }
+	return result
 }
 
-func (os *OauthService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (res *model.OauthList) {
-	res = &model.OauthList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+func (os *OauthService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) *model.OauthList {
+	res, _ := os.ListWithError(page, pageSize, where, sort...)
+	return res
+}
+
+func (os *OauthService) ListWithError(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (*model.OauthList, error) {
+	page, pageSize = NormalizePagination(page, pageSize)
+	res := &model.OauthList{Oauths: make([]*model.Oauth, 0)}
+	res.Page, res.PageSize = int64(page), int64(pageSize)
 	tx := DB.Model(&model.Oauth{})
-	if where != nil {
-		where(tx)
-	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,pageSize),SortScope(sort...))
-	tx.Find(&res.Oauths)
-	return
+	if where != nil { where(tx) }
+	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
+	if err := tx.Order("id ASC").Scopes(Paginate(page,pageSize), SortScope(sort...)).Find(&res.Oauths).Error; err != nil { return res, err }
+	return res, nil
 }
 
 // GetOauthProviderDisplayNames returns user-configured labels keyed by stable authentication identifiers.
@@ -595,11 +645,9 @@ func (os *OauthService) GetOauthProviderDisplayNames() map[string]string {
 
 // GetTypeByOp 根据op获取OauthType
 func (os *OauthService) GetTypeByOp(op string) (error, string) {
-	oauthInfo := &model.Oauth{}
-	if DB.Where("op = ?", op).First(oauthInfo).Error != nil {
-		return fmt.Errorf("OAuth provider with op '%s' not found", op), ""
-	}
-	return nil, oauthInfo.OauthType
+	provider, err := findOAuthProvider(DB, op, false)
+	if err != nil { return err, "" }
+	return nil, provider.OauthType
 }
 
 // ValidateOauthProvider 验证Oauth提供者是否正确
@@ -612,41 +660,73 @@ func (os *OauthService) ValidateOauthProvider(op string) error {
 
 // IsOauthProviderExist 验证Oauth提供者是否存在
 func (os *OauthService) IsOauthProviderExist(op string) bool {
-	oauthInfo := &model.Oauth{}
-	// 使用 Gorm 的 Take 方法查找符合条件的记录
-	if err := DB.Where("op = ?", op).Take(oauthInfo).Error; err != nil {
-		return false
-	}
-	return true
+	_, err := findOAuthProvider(DB, op, false)
+	return err == nil
 }
 
-// Create 创建
+// Serialize provider configuration changes within the API process. Provider
+// lookup also rejects ambiguous identifiers before authenticating identities.
+var oauthProviderMu sync.Mutex
+
+func checkOAuthIdentifier(tx *gorm.DB, op string, id uint) error {
+	var count int64
+	query := tx.Model(&model.Oauth{}).Where("op = ?", op)
+	if id != 0 { query = query.Where("id <> ?", id) }
+	if err := query.Count(&count).Error; err != nil { return err }
+	if count != 0 { return errors.New("OAuth provider identifier already exists") }
+	return nil
+}
+
 func (os *OauthService) Create(oauthInfo *model.Oauth) error {
-	err := oauthInfo.FormatOauthInfo()
-	if err != nil {
-		return err
-	}
-	res := DB.Create(oauthInfo).Error
-	return res
-}
-func (os *OauthService) Delete(oauthInfo *model.Oauth) error {
-	return DB.Delete(oauthInfo).Error
+	if oauthInfo == nil { return errors.New("invalid OAuth provider") }
+	if err := oauthInfo.FormatOauthInfo(); err != nil { return err }
+	oauthProviderMu.Lock()
+	defer oauthProviderMu.Unlock()
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := checkOAuthIdentifier(tx, oauthInfo.Op, 0); err != nil { return err }
+		return tx.Create(oauthInfo).Error
+	})
 }
 
-// Update 更新
+func (os *OauthService) Delete(oauthInfo *model.Oauth) error {
+	if oauthInfo == nil || oauthInfo.Id == 0 { return gorm.ErrRecordNotFound }
+	oauthProviderMu.Lock()
+	defer oauthProviderMu.Unlock()
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var current model.Oauth
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, oauthInfo.Id).Error; err != nil { return err }
+		// Existing ambiguous configurations must be resolved explicitly before
+		// deleting bindings that cannot be attributed to a particular provider.
+		if err := checkOAuthIdentifier(tx, current.Op, current.Id); err != nil { return err }
+		if err := tx.Where("op = ?", current.Op).Delete(&model.UserThird{}).Error; err != nil { return err }
+		return tx.Delete(&current).Error
+	})
+}
+
 func (os *OauthService) Update(oauthInfo *model.Oauth) error {
-	err := oauthInfo.FormatOauthInfo()
-	if err != nil {
-		return err
-	}
-	return DB.Model(oauthInfo).Updates(map[string]interface{}{
-		"op": oauthInfo.Op, "oauth_type": oauthInfo.OauthType,
-		"display_name": oauthInfo.DisplayName, "client_id": oauthInfo.ClientId,
-		"client_secret": oauthInfo.ClientSecret, "auto_register": oauthInfo.AutoRegister,
-		"auto_group_ids": oauthInfo.AutoGroupIds, "issuer": oauthInfo.Issuer,
-		"scopes": oauthInfo.Scopes, "pkce_enable": oauthInfo.PkceEnable,
-		"pkce_method": oauthInfo.PkceMethod,
-	}).Error
+	if oauthInfo == nil || oauthInfo.Id == 0 { return gorm.ErrRecordNotFound }
+	if err := oauthInfo.FormatOauthInfo(); err != nil { return err }
+	oauthProviderMu.Lock()
+	defer oauthProviderMu.Unlock()
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var current model.Oauth
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, oauthInfo.Id).Error; err != nil { return err }
+		if err := checkOAuthIdentifier(tx, oauthInfo.Op, oauthInfo.Id); err != nil { return err }
+		if current.Op != oauthInfo.Op || current.OauthType != oauthInfo.OauthType ||
+			current.Issuer != oauthInfo.Issuer || current.ClientId != oauthInfo.ClientId {
+			var count int64
+			if err := tx.Model(&model.UserThird{}).Where("op = ?", current.Op).Count(&count).Error; err != nil { return err }
+			if count != 0 { return errors.New("OAuth identity settings cannot change while accounts are bound") }
+		}
+		return tx.Model(&current).Updates(map[string]interface{}{
+			"op": oauthInfo.Op, "oauth_type": oauthInfo.OauthType,
+			"display_name": oauthInfo.DisplayName, "client_id": oauthInfo.ClientId,
+			"client_secret": oauthInfo.ClientSecret, "auto_register": oauthInfo.AutoRegister,
+			"auto_group_ids": oauthInfo.AutoGroupIds, "issuer": oauthInfo.Issuer,
+			"scopes": oauthInfo.Scopes, "pkce_enable": oauthInfo.PkceEnable,
+			"pkce_method": oauthInfo.PkceMethod,
+		}).Error
+	})
 }
 
 // GetOauthProviders 获取所有的provider

@@ -43,7 +43,8 @@ func (o *Oauth) OidcAuth(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	oauthService := service.AllService.OauthService
 
-	err, state, verifier, nonce, url := oauthService.BeginAuth(f.Op)
+	var providerFingerprint string
+	err, state, verifier, nonce, url := oauthService.BeginAuth(f.Op, &providerFingerprint)
 	if err != nil {
 		response.Error(c, response.TranslateMsg(c, err.Error()))
 		return
@@ -59,6 +60,7 @@ func (o *Oauth) OidcAuth(c *gin.Context) {
 		DeviceType: f.DeviceInfo.Type,
 		Verifier:   verifier,
 		Nonce:      nonce,
+		ProviderFingerprint: providerFingerprint,
 	}, 5*60); err != nil {
 		response.Error(c, "无法保存授权状态，请重试")
 		return
@@ -97,6 +99,11 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context, browser ...bool) (*model.User, 
 		return nil, nil
 	}
 
+	if err := service.AllService.OauthService.ValidateProviderState(v); err != nil {
+		response.Error(c, response.TranslateMsg(c, "OauthExpired"))
+		return nil, nil
+	}
+
 	// 如果 UserId 为 0，说明还在授权中
 	if v.UserId == 0 {
 		//fix: 1.4.2 webclient oidc
@@ -114,6 +121,14 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context, browser ...bool) (*model.User, 
 	if !service.AllService.UserService.CheckUserEnable(u) {
 		response.Error(c, response.TranslateMsg(c, "UserDisabled"))
 		return nil, nil
+	}
+
+	if v.Op != model.OauthTypeWebauth {
+		bound, err := service.AllService.UserService.InfoByOauthIdWithError(v.Op, v.OpenId)
+		if err != nil || bound == nil || bound.Id != u.Id {
+			response.Error(c, response.TranslateMsg(c, "OauthExpired"))
+			return nil, nil
+		}
 	}
 
 	// 删除 OAuth 缓存
@@ -220,6 +235,10 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 		renderOAuthResult(c, false, gin.H{"message": "OauthExpired"})
 		return
 	}
+	if err := oauthService.ValidateProviderState(oauthCache); err != nil {
+		renderOAuthResult(c, false, gin.H{"message": "OauthExpired"})
+		return
+	}
 	nonce := oauthCache.Nonce
 	op := oauthCache.Op
 	action := oauthCache.Action
@@ -232,7 +251,7 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 	var user *model.User
 	// 获取用户信息
 	code := c.Query("code")
-	err, oauthUser := oauthService.Callback(code, verifier, op, nonce)
+	err, oauthUser := oauthService.Callback(code, verifier, op, nonce, oauthCache.ProviderFingerprint)
 	if err != nil {
 		renderOAuthResult(c, false, gin.H{
 			"message":     "OauthFailed",
@@ -244,7 +263,12 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 		renderOAuthResult(c, false, gin.H{"message": "OauthFailed"})
 		return
 	}
+	if err := oauthService.ValidateProviderState(oauthCache); err != nil {
+		renderOAuthResult(c, false, gin.H{"message": "OauthExpired"})
+		return
+	}
 	oauthCache.Action = action
+	oauthCache.UpdateFromOauthUser(oauthUser)
 	userId := oauthCache.UserId
 	openid := oauthUser.OpenId
 	if action == service.OauthActionTypeBind {
@@ -271,7 +295,7 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 			return
 		}
 		//绑定
-		err := oauthService.BindOauthUser(userId, oauthUser, op)
+		err := oauthService.BindOauthUser(userId, oauthUser, op, oauthCache.ProviderFingerprint)
 		if err != nil {
 			renderOAuthResult(c, false, gin.H{
 				"message": "BindFail",
@@ -307,7 +331,7 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 			}
 
 			//自动注册
-			err, user = service.AllService.UserService.RegisterByOauth(oauthUser, op)
+			err, user = service.AllService.UserService.RegisterByOauth(oauthUser, op, oauthCache.ProviderFingerprint)
 			if err != nil {
 				renderOAuthResult(c, false, gin.H{
 					"message": err.Error(),

@@ -66,8 +66,8 @@
     mydevices: {name:"我的设备",icon:"monitor",section:"工作空间",endpoint:"my/peer",noCreate:true,search:"keyword",columns:[["id","设备 ID"],["alias","备注"],["hostname","主机名"],["os","系统"],["last_online_time","最后在线"],["last_online_ip","最近上线 IP"],["note","设备备注"]],fields:[["alias","备注"],["note","设备备注","textarea"]]},
     shared: {name:"共享设备",icon:"share",section:"工作空间",columns:[["id","设备 ID"],["alias","备注"],["hostname","主机名"],["owner_username","设备所有者"],["sources","共享来源"],["last_online_time","最后在线"]]},
     contacts: {name:"联系人",icon:"users",section:"工作空间"},
-    addressbooks: {name:"地址簿",icon:"book",section:"工作空间",endpoint:"address_book",columns:[["id","设备 ID"],["alias","备注"],["hostname","主机名"],["username","登录账户"],["platform","平台"]],fields:[["id","设备 ID","text",true],["alias","备注"],["hostname","主机名"],["username","登录账户"],["password","连接密码","password"],["platform","平台"],["user_id","所有者 ID","number"],["collection_id","地址簿 ID","number"],["forceAlwaysRelay","强制使用中继","checkbox"]]},
-    collections: {name:"地址簿分类",icon:"folder",section:"工作空间",endpoint:"address_book_collection",columns:[["id","编号"],["name","分类名称"],["user_id","所有者 ID"],["created_at","创建时间"]],fields:[["name","名称","text",true],["user_id","所有者 ID","number",true]]},
+    addressbooks: {name:"地址簿",icon:"book",section:"工作空间",endpoint:"address_book",search:"keyword",columns:[["id","设备 ID"],["alias","备注"],["hostname","主机名"],["username","登录账户"],["platform","平台"]],fields:[["id","设备 ID","text",true],["alias","备注"],["hostname","主机名"],["username","登录账户"],["password","连接密码","password"],["platform","平台"],["user_id","所有者 ID","number"],["collection_id","地址簿 ID","number"],["forceAlwaysRelay","强制使用中继","checkbox"]]},
+    collections: {name:"地址簿分类",icon:"folder",section:"工作空间",endpoint:"address_book_collection",search:"keyword",columns:[["id","编号"],["name","分类名称"],["user_id","所有者 ID"],["created_at","创建时间"]],fields:[["name","名称","text",true],["user_id","所有者 ID","number",true]]},
     tags: {name:"设备标签",icon:"tag",section:"工作空间",endpoint:"tag",columns:[["id","编号"],["name","标签名称"],["color","颜色"],["collection_id","地址簿 ID"],["created_at","创建时间"]],fields:[["name","名称","text",true],["color","颜色","color",true],["user_id","所有者 ID","number"],["collection_id","地址簿 ID","number"]]},
     mygroups: {name:"我的群组",icon:"layers",section:"个人管理",endpoint:"my/group",columns:[["id","编号"],["name","群组名称"],["type","分组类型"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
     groups: {name:"用户分组",icon:"layers",section:"成员管理",endpoint:"group",admin:true,columns:[["id","编号"],["name","分组名称"],["type","分组类型"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["owner_user_id","创建者"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
@@ -1684,8 +1684,9 @@
   }
   function genericList(){
     const p=pages[activeKey()];
+    const addLabel=state.page==="devices"?"设备":state.page==="addressbooks"&&state.bookTab==="entries"?"设备条目":p.name;
     const add=p.readonly||p.noCreate||state.page==="devices"&&!canPageAction("devices","create")||
-      (p.admin&&!canPageAction(state.page,"create"))?"":'<button class="btn btn-primary" data-action="create">'+icon("plus",16)+'新增'+esc(p.name)+'</button>';
+      (p.admin&&!canPageAction(state.page,"create"))?"":'<button class="btn btn-primary" data-action="create">'+icon("plus",16)+'新增'+esc(addLabel)+'</button>';
     const search='<div class="table-toolbar"><div class="search">'+icon("search",16)+'<input id="table-search" aria-label="搜索" placeholder="'+(p.search?"按关键词搜索…":"筛选本页内容…")+'" value="'+esc(state.query)+'"></div><span class="toolbar-meta">共 '+state.total+' 项</span></div>';
     const rows=p.search?state.rows:state.rows.filter(row=>!state.query||JSON.stringify(row).toLowerCase().includes(state.query.toLowerCase()));
     const isBook = state.page==="addressbooks";
@@ -2870,25 +2871,31 @@
   function modal(title,desc,body,footer,actor=null){
     return '<div class="overlay" id="modal-overlay"><section class="drawer" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div class="drawer-head"><div><h2>'+esc(title)+'</h2><p>'+(actor?userAvatar(actor.id||actor.username,actor.username,"",{url:actor.avatar,byName:!actor.id})+" ":"")+esc(desc||"")+'</p></div><button type="button" class="icon-btn" aria-label="关闭" data-action="close-modal">'+icon("close")+'</button></div><div class="drawer-body">'+body+'</div><div class="drawer-footer">'+footer+'</div></section></div>';
   }
+  function editorFields(p,m){
+    return (p.fields||[]).filter(f=>{
+      if(state.page==="users"&&((m.action==="edit"&&f[0]==="password")||(!state.isAdmin&&f[0]==="is_admin")))return false;
+      if(state.page==="addressbooks"&&f[0]==="user_id"&&(!state.isAdmin||activeKey()==="collections"&&m.action==="edit"))return false;
+      return true;
+    });
+  }
   function renderModal(){
     const m=state.modal;if(!m)return "";
     if(m.kind==="device-group-devices"&&deviceGroupManager)return deviceGroupManager.renderModal(m);
     if(m.kind==="entity")return entityPanel(m);
     if(m.kind==="edit"){
-      const p=pages[activeKey()],fields=(p.fields||[]).filter(f=>{
-        if(state.page==="users"&&((m.action==="edit"&&f[0]==="password")||(!state.isAdmin&&f[0]==="is_admin")))return false;
-        if(!state.isAdmin&&state.page==="addressbooks"&&(f[0]==="user_id"))return false;
-        return true;
-      }).map(f=>{
+      const p=pages[activeKey()],fields=editorFields(p,m).map(f=>{
         if(state.page==="oauth"&&m.action==="edit"&&f[0]==="client_secret")return [f[0],"Client Secret（留空表示保持当前密钥）",f[2],false];
         if(state.page==="apiTokens"&&!state.isAdmin&&f[0]==="user_id")return [f[0],"所属普通账户 ID（留空为自己）",f[2],f[3]];
         if(state.page==="apiTokens"&&!state.isAdmin&&f[0]==="permissions")return [f[0],"允许的操作（devices.assign、devices.deploy、events.read，以逗号分隔）",f[2],f[3]];
         return f;
       });
       const providerHint=state.page==="oauth"?'<p class="subtitle">登录按钮名称可以修改。认证标识用于现有登录地址及账户绑定，GitHub 等预设类型保持固定。</p>':"";
-      const body='<form id="edit-form"><input type="hidden" name="id" value="'+esc(m.data.id||"")+'"><input type="hidden" name="row_id" value="'+esc(m.data.row_id||"")+'">'+providerHint+'<div class="form-grid">'+fields.map(f=>
+      const identity=fields.some(f=>f[0]==="id")?"":'<input type="hidden" name="id" value="'+esc(m.data.id??"")+'">';
+      const body='<form id="edit-form">'+identity+'<input type="hidden" name="row_id" value="'+esc(m.data.row_id??"")+'">'+providerHint+'<div class="form-grid">'+fields.map(f=>
         state.page==="oauth"&&m.action==="edit"&&f[0]==="op"?
           '<div class="field"><label>认证标识</label><input name="op" type="text" value="'+esc(m.data.op||"")+'" readonly><small>认证标识用于登录及账户绑定，修改上面的登录按钮名称即可。</small></div>':
+          state.page==="devices"&&m.action==="edit"&&!state.isAdmin&&f[0]==="id"?
+          '<div class="field"><label>设备 ID</label><input name="id" type="text" value="'+esc(m.data.id||"")+'" readonly></div>':
           fieldInput(f,m.data)).join("")+'</div></form>';
       const saveButton=state.page==="apiTokens"?
         '<button class="btn btn-primary" type="button" data-action="submit-api-token">创建令牌</button>':
@@ -3080,11 +3087,7 @@
     const m=state.modal;if(m?.kind!=="edit"||m.saving)return;
     const p=pages[activeKey()],data={};
     const oldData=m.data;
-    for(const f of p.fields.filter(f=>{
-      if(state.page==="users"&&((state.modal.action==="edit"&&f[0]==="password")||(!state.isAdmin&&f[0]==="is_admin")))return false;
-      if(!state.isAdmin&&state.page==="addressbooks"&&f[0]==="user_id")return false;
-      return true;
-    })){
+    for(const f of editorFields(p,m)){
       const [name,,type="text",required=false]=f;
       const el=form.elements.namedItem(name);
       if(!el)continue;
@@ -3110,7 +3113,7 @@
       }else data[name]=el.value.trim();
     }
     if(state.modal.action==="edit"){
-      if(oldData.id!==undefined)data.id=oldData.id;
+      if(oldData.id!==undefined&&!Object.prototype.hasOwnProperty.call(data,"id"))data.id=oldData.id;
       if(oldData.row_id!==undefined)data.row_id=oldData.row_id;
     }
     const buttons=[...(root.querySelector(".drawer-footer")?.querySelectorAll("button")||[])];

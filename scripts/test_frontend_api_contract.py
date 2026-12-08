@@ -132,6 +132,8 @@ class Client:
         headers = {"Accept": "application/json", "Accept-Language": "zh-CN"}
         if self.token:
             headers["api-token"] = self.token
+            if uri.startswith("/api/") and not uri.startswith(PREFIX + "/"):
+                headers["Authorization"] = "Bearer " + self.token
         if body is not None:
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(
@@ -475,6 +477,12 @@ def verify_management_crud(admin, account_id, device_id):
         if selected is None and isinstance(result,dict):
             selected=next((item for item in rows(endpoint) if item.get("id")==result.get("id")),None)
         check(selected is not None,f"Created record missing from {endpoint}")
+        if "enabled" in body:
+            check(selected.get("enabled") is body["enabled"],
+                  f"Created record has incorrect enabled state at {endpoint}")
+            if isinstance(result,dict) and "enabled" in result:
+                check(result["enabled"] is body["enabled"],
+                      f"Create response has incorrect enabled state at {endpoint}")
         return selected["id"]
     def update(endpoint,record_id,body):
         admin.success("POST",endpoint+"/update",{"id":record_id,**body})
@@ -501,9 +509,11 @@ def verify_management_crud(admin, account_id, device_id):
         update(endpoint,identifier,identity)
         delete(endpoint,identifier)
     role=create("/admin_role",{"name":"AdminRole "+suffix,"permissions":"users.view",
-                               "scope_type":"global","enabled":True})
-    update("/admin_role",role,{"name":"UpdatedAdminRole "+suffix,"permissions":"users.view",
-                              "scope_type":"global","enabled":True})
+                               "scope_type":"global","enabled":False})
+    changed=update("/admin_role",role,{"name":"UpdatedAdminRole "+suffix,"permissions":"users.view",
+                                      "scope_type":"global","enabled":True})
+    check(any(x["id"]==role and x.get("enabled") is True for x in changed),
+          "Administrator role could not be enabled")
     assignment=create("/admin_role_assignment",{"user_id":account_id,"role_id":role},"role_id")
     delete("/admin_role_assignment",assignment)
     control=create("/control_role",{"name":"ControlRole "+suffix,
@@ -517,10 +527,12 @@ def verify_management_crud(admin, account_id, device_id):
     delete("/control_assignment",assignment)
     access=create("/access_rule",{"name":"AccessRule "+suffix,"source_type":"all",
                                   "source_id":0,"target_type":"device","target_id":device_id,
-                                  "effect":"allow","enabled":True})
-    update("/access_rule",access,{"name":"UpdatedAccessRule "+suffix,"source_type":"all",
-                                 "source_id":0,"target_type":"device","target_id":device_id,
-                                 "effect":"allow","enabled":True})
+                                  "effect":"allow","enabled":False})
+    changed=update("/access_rule",access,{"name":"UpdatedAccessRule "+suffix,"source_type":"all",
+                                         "source_id":0,"target_type":"device","target_id":device_id,
+                                         "effect":"allow","enabled":True})
+    check(any(x["id"]==access and x.get("enabled") is True for x in changed),
+          "Connection access rule could not be enabled")
     relay=create("/relay",{"name":"Relay "+suffix,
                            "address":"relay-"+suffix+".example.test:21117",
                            "priority":10,"enabled":True})
@@ -534,6 +546,111 @@ def verify_management_crud(admin, account_id, device_id):
         ("/admin_role",role),("/device_policy",policy),("/device_group",group),
     ):
         delete(endpoint,record)
+
+
+def verify_share_group_alarm_contract(admin, user, stranger, user_id, device_id, row_id, entry_id):
+    public = Client(admin.url)
+
+    def rejected(client, method, path, body=None):
+        status, result = client.send(method, path, body)
+        check(status != 200 or result.get("code") != 0, f"Unexpected success: {method} {path}")
+
+    def share(client, peer, expire=0):
+        return client.success("POST", "/address_book/shareByWebClient", {
+            "id": peer, "password_type": "fixed",
+            "password": "integration-share-password", "expire": expire,
+        })["share_token"]
+
+    def records(client, endpoint="/my/share_record/list"):
+        return {row["share_token"]: row for row in
+                client.success("GET", endpoint + ("&" if "?" in endpoint else "?") +
+                               "page=1&page_size=100")["list"]}
+
+    default_peer = "default-" + secrets.token_hex(4)
+    user.success("POST", "/my/address_book/create", {
+        "id": default_peer, "hostname": "Shared workstation", "platform": "Linux",
+    })
+    config = user.success("POST", "/api/server-config", {})
+    check(config["peers"][default_peer]["info"]["id"] == default_peer,
+          "WebClient address book entry is missing its device ID")
+    check(entry_id not in config["peers"], "WebClient default book included another collection")
+
+    rejected(user, "POST", "/address_book/shareByWebClient", {
+        "id": default_peer, "password_type": "fixed", "password": "test", "expire": -1,
+    })
+    first = share(user, default_peer)
+    second = share(user, default_peer, 9223372036854775807)
+    third = share(user, default_peer)
+    foreign_peer = "foreign-" + secrets.token_hex(4)
+    stranger.success("POST", "/my/address_book/create", {"id": foreign_peer})
+    foreign = share(stranger, foreign_peer)
+    own, other = records(user), records(stranger)
+    check(set(own) == {first, second, third} and set(other) == {foreign},
+          "Share record lists crossed account boundaries")
+    check(all(row["user_id"] == user_id for row in own.values()),
+          "Share records were assigned to an incorrect owner")
+    check(set(records(admin, f"/share_record/list?user_id={user_id}")) == set(own),
+          "Administrator share-record owner filter is incorrect")
+    for token in (first, second):
+        peer = public.success("POST", "/api/shared-peer", {"share_token": token})["peer"]
+        check(peer["info"]["id"] == default_peer and peer["info"]["platform"] == "Linux"
+              and peer["info"]["hostname"] == "Shared workstation",
+              "Shared WebClient device metadata is incomplete")
+    rejected(stranger, "POST", "/my/share_record/delete", {"id": own[first]["id"]})
+    rejected(user, "POST", "/my/share_record/batchDelete",
+             {"ids": [own[first]["id"], other[foreign]["id"]]})
+    check(set(records(user)) == set(own), "Rejected share deletion was partially committed")
+    user.success("POST", "/my/share_record/delete", {"id": own[first]["id"]})
+    rejected(public, "POST", "/api/shared-peer", {"share_token": first})
+    user.success("POST", "/my/share_record/batchDelete",
+                 {"ids": [own[second]["id"], own[second]["id"], own[third]["id"]]})
+    check(not records(user), "Personal bulk share deletion left records")
+    admin.success("POST", "/share_record/delete", {"id": other[foreign]["id"]})
+    rejected(public, "POST", "/api/shared-peer", {"share_token": foreign})
+    a, b = share(user, default_peer), share(user, default_peer)
+    current = records(user)
+    admin.success("POST", "/share_record/batchDelete",
+                  {"ids": [current[a]["id"], current[b]["id"]]})
+    check(not records(user), "Administrator bulk share deletion left records")
+
+    name = "Contract device group " + secrets.token_hex(3)
+    admin.success("POST", "/device_group/create", {"name": name})
+    group_id = next(row["id"] for row in admin.success(
+        "GET", "/device_group/list?page=1&page_size=100")["list"] if row["name"] == name)
+    path = f"/device_group/devices?group_id={group_id}&page=1&page_size=20"
+    body = {"group_id": group_id, "peer_row_ids": [row_id], "action": "add"}
+    rejected(stranger, "GET", path)
+    rejected(stranger, "POST", "/device_group/devices/batch", body)
+    rejected(admin, "POST", "/device_group/devices/batch",
+             {**body, "peer_row_ids": [row_id, 99999999]})
+    check(admin.success("GET", path)["total"] == 0, "Invalid group assignment partially committed")
+    admin.success("POST", "/device_group/devices/batch", body)
+    members = admin.success("GET", path + "&keyword=" + urllib.parse.quote(device_id))
+    check(members["total"] == 1 and members["list"][0]["row_id"] == row_id,
+          "Device group membership was not saved")
+    admin.success("POST", "/device_group/devices/batch", {**body, "action": "remove"})
+    check(admin.success("GET", path)["total"] == 0, "Device group removal did not persist")
+    rejected(admin, "POST", "/device_group/devices/batch", {**body, "action": "remove"})
+    admin.success("POST", "/device_group/delete", {"id": group_id})
+
+    alarm = {"id": device_id, "typ": 127, "info": {"reason": "integration test"},
+             "nonce": "contract-alarm-" + secrets.token_hex(8)}
+    alarm_path = "/audit_alarm/list?peer_id=" + urllib.parse.quote(device_id) + "&typ=127"
+    before = admin.success("GET", alarm_path)["total"]
+    public.success("POST", "/api/audit/alarm", alarm)
+    public.success("POST", "/api/audit/alarm", alarm)
+    check(admin.success("GET", alarm_path)["total"] == before + 1,
+          "Alarm retry generated duplicate audit records")
+    alarms = user.success("GET", "/my/audit_alarm/list?page=1&page_size=100")["list"] or []
+    check(any(row["peer_id"] == device_id and isinstance(row["id"], int) and row["id"] > 0 and row["typ"] == 127 and row["to_user_id"] == user_id
+              for row in alarms), "Device owner could not view the alarm")
+    others = stranger.success("GET", "/my/audit_alarm/list?page=1&page_size=100")["list"] or []
+    check(not any(row["peer_id"] == device_id and row["typ"] == 127 for row in others),
+          "Unrelated account could read a private alarm")
+    for invalid in ({**alarm, "typ": -1}, {**alarm, "typ": "invalid"},
+                    {**alarm, "info": "invalid json"}):
+        rejected(public, "POST", "/api/audit/alarm", invalid)
+    return public.count
 
 
 def check_real_changes(admin):
@@ -600,6 +717,13 @@ def check_real_changes(admin):
     changed = next(row for row in collections if row["id"] == collection_id)
     check(changed["name"] == "Renamed collection" and changed["user_id"] == user_id,
           "A personal collection changed its owner or failed to update")
+    _, denied = admin.send("POST", "/address_book_collection/update", {
+        "id": collection_id, "name": "Invalid ownership change", "user_id": 999999,
+    })
+    check(denied.get("code") != 0, "Administrator collection edit changed its owner")
+    admin.success("POST", "/address_book_collection/update", {
+        "id": collection_id, "name": "Renamed collection",
+    })
 
     entry_id = "book-" + secrets.token_hex(4)
     user.success("POST", "/my/address_book/create", {
@@ -665,8 +789,41 @@ def check_real_changes(admin):
         "username": other_name, "password": other_password, "platform": "web",
     })["token"]
     verify_rustdesk_console_contract(admin, stranger)
+    # Directory search must run before pagination and retain the caller's scope.
+    query = "?page=1&page_size=1&keyword=" + urllib.parse.quote("Updated alias")
+    result = user.success("GET", "/my/address_book/list" + query)
+    check(result["total"] == 1 and result["list"][0]["id"] == entry_id,
+          "Address book keyword search missed a matching device")
+    check(stranger.success("GET", "/my/address_book/list" + query)["total"] == 0,
+          "Address book search leaked another account's device")
+    check(admin.success("GET", "/address_book/list" + query)["total"] == 1,
+          "Administrator address book search returned an incorrect page")
+    result = user.success("GET", "/my/address_book_collection/list?page=1&page_size=1&keyword=Renamed")
+    check(result["total"] == 1 and result["list"][0]["id"] == collection_id,
+          "Address book collection search missed a matching collection")
+    _, denied = stranger.send("POST", "/my/address_book/batchCreateFromPeers", {
+        "collection_id": collection_id, "peer_ids": [row_id],
+    })
+    check(denied.get("code") != 0, "Another account could import devices into a private collection")
+    _, denied = admin.send("POST", "/address_book/batchCreateFromPeers", {
+        "collection_id": collection_id, "peer_ids": [row_id], "user_id": 999999,
+    })
+    check(denied.get("code") != 0, "Batch import accepted an invalid collection owner")
+    _, denied = user.send("POST", "/my/address_book/batchCreateFromPeers", {
+        "collection_id": collection_id, "peer_ids": [row_id, 999999],
+    })
+    check(denied.get("code") != 0, "Batch import accepted a missing device")
+    result = user.success("GET", "/my/address_book/list?keyword="+urllib.parse.quote(device_id))
+    check(result["total"] == 0, "Rejected batch import partially committed")
+    user.success("POST", "/my/address_book/batchCreateFromPeers", {
+        "collection_id": collection_id, "peer_ids": [row_id],
+    })
+    result = user.success("GET", "/my/address_book/list?keyword="+urllib.parse.quote(device_id))
+    check(result["total"] == 1, "Batch import did not save the selected device")
     additional_requests = verify_personal_session_contract(
         admin, user, stranger, username, password, user_id, device_id)
+    additional_requests += verify_share_group_alarm_contract(
+        admin, user, stranger, user_id, device_id, row_id, entry_id)
     _, denied = stranger.send("POST", "/my/address_book/update", {
         "row_id": entry["row_id"], "id": entry_id, "alias": "Unauthorized edit",
     })

@@ -6,6 +6,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/http/response/api"
 	"github.com/lejianwen/rustdesk-api/v2/service"
+	"github.com/lejianwen/rustdesk-api/v2/model"
 	"time"
 )
 
@@ -26,8 +27,12 @@ func (i *WebClient) ServerConfig(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 
 	peers := map[string]*api.WebClientPeerPayload{}
-	abs := service.AllService.AddressBookService.ListByUserIdAndCollectionId(u.Id, 0, 1, 100)
-	for _, ab := range abs.AddressBooks {
+	books, err := service.ReadNativeDefaultAddressBookPeers(u.Id)
+	if err != nil {
+		response.Fail(c, 101, "address book query failed")
+		return
+	}
+	for _, ab := range books {
 		pp := &api.WebClientPeerPayload{}
 		pp.FromAddressBook(ab)
 		peers[ab.Id] = pp
@@ -69,17 +74,18 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 		response.Fail(c, 101, "share not found")
 		return
 	}
-	if sr.Expire != 0 {
-		//判断是否过期,created_at + expire > now
-		ca := time.Time(sr.CreatedAt)
-		if ca.Add(time.Second * time.Duration(sr.Expire)).Before(time.Now()) {
-			response.Fail(c, 101, "share expired")
-			return
-		}
+	if sr.Expired(time.Now()) {
+		response.Fail(c, 101, "share expired")
+		return
+	}
+	owner := service.AllService.UserService.InfoById(sr.UserId)
+	if owner == nil || owner.Id == 0 || owner.Status != model.COMMON_STATUS_ENABLE {
+		response.Fail(c, 101, "share unavailable")
+		return
 	}
 
 	ab := service.AllService.AddressBookService.InfoByUserIdAndId(sr.UserId, sr.PeerId)
-	if ab.RowId == 0 {
+	if ab == nil || ab.RowId == 0 {
 		response.Fail(c, 101, "peer not found")
 		return
 	}
@@ -87,6 +93,7 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 	pp.FromShareRecord(sr)
 	pp.Info.Username = ab.Username
 	pp.Info.Hostname = ab.Hostname
+	pp.Info.Platform = ab.Platform
 	response.Success(c, gin.H{
 		"id_server": global.Config.Rustdesk.IdServer,
 		"key":       global.Config.Rustdesk.Key,

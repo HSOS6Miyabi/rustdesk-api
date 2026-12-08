@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "app.js"), "utf8")
-  .replace("  localStorage.removeItem(\"access_token\");", "  window.testHooks={state,loadDevices};\n  localStorage.removeItem(\"access_token\");");
+  .replace("  localStorage.removeItem(\"access_token\");", "  window.testHooks={state,loadDevices}; localStorage.removeItem(\"access_token\");");
 
 function storage(initial = {}) {
   const values = new Map(Object.entries(initial));
@@ -145,7 +145,7 @@ function fixture(options = {}) {
     FormData:class {constructor(form){this.form=form;}entries(){return Object.entries(this.form.values||{});}},
     MutationObserver: class {observe(){}disconnect(){}},
     console
-  }, {filename:"resources/web2/app.js"});
+  }, {filename:path.join(__dirname,"app.js")});
   const settle=async()=>{await new Promise(resolve=>setImmediate(resolve));await new Promise(resolve=>setImmediate(resolve));};
   const flushLongTimers=()=>{
     for(const timer of longTimers.splice(0)){
@@ -907,4 +907,27 @@ test("shared device pagination clears stale rows and allows retry after a failed
   await app.hooks.loadDevices();
   assert.equal(el("shared-items").children.length,1);
   assert.equal(el("shared-items").children[0].children[0].children[0].children[1].textContent,"last");
+});
+
+
+test("WebClient search discards results after the query changes and respects input composition",async()=>{
+  let finish;
+  const app=fixture({token:"session-token",beforeRequest(endpoint){
+    if(endpoint==="/my/peer/list")return new Promise(resolve=>{finish=resolve;});
+  }});
+  await app.settle();
+  const query=app.elements.get("v2-device-query"),results=app.elements.get("v2-device-results");
+  query.value="workstation";
+  const before=app.apiCalls.length;
+  query.listeners.keydown({key:"Enter",isComposing:true,preventDefault(){throw Error("IME Enter was intercepted");}});
+  assert.equal(app.apiCalls.length,before);
+  const pending=app.elements.get("v2-search-device").listeners.click();
+  await app.settle();
+  assert.equal(typeof finish,"function");
+  query.value="different";
+  query.listeners.input();
+  finish(responseData({list:[{id:"old-device"}],total:1}));
+  await pending;
+  await app.settle();
+  assert.equal(results.children.length,0);
 });

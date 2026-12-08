@@ -39,6 +39,19 @@ func TestConnectionAccessRulesForSmallTeams(t *testing.T){
 	if result,err:=AuthorizeConnection(owner.Username+"-session","missing");err!=nil||result.Allow{
 		t.Fatalf("unregistered device is accessible: %+v %v",result,err)
 	}
+	disabled := &model.AccessRule{
+		Name: "Disabled permission", SourceType: "all", TargetType: "device",
+		TargetID: device.Id, Effect: "allow", Enabled: false,
+	}
+	if err := SaveAccessRule(disabled); err != nil {
+		t.Fatal(err)
+	}
+	var stored model.AccessRule
+	if err := DB.First(&stored, disabled.Id).Error; err != nil || stored.Enabled || disabled.Enabled {
+		t.Fatalf("disabled rule was enabled on creation: %+v, %v", stored, err)
+	}
+	check(operator.Username+"-session", false)
+	check(outsider.Username+"-session", false)
 	groupRule:=&model.AccessRule{
 		Name:"Share office devices with support",SourceType:"group",SourceID:2,
 		TargetType:"device_group",TargetID:itoaGroup(deskGroup.Id),Effect:"allow",Enabled:true,

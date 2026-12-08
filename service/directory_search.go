@@ -31,6 +31,14 @@ func DirectoryUserKeyword(tx *gorm.DB, value string) *gorm.DB {
 	return directoryKeyword(tx, value, "id", "username", "nickname", "email")
 }
 
+func DirectoryAddressBookKeyword(tx *gorm.DB, value string) *gorm.DB {
+	return directoryKeyword(tx, value, "row_id", "id", "alias", "hostname", "username", "platform", "note")
+}
+
+func DirectoryAddressBookCollectionKeyword(tx *gorm.DB, value string) *gorm.DB {
+	return directoryKeyword(tx, value, "id", "name")
+}
+
 func DirectoryPeerKeyword(tx *gorm.DB, value string) *gorm.DB {
 	return directoryPeerKeyword(tx, value, "")
 }

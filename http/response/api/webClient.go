@@ -29,6 +29,7 @@ func (wcpp *WebClientPeerPayload) FromAddressBook(a *model.AddressBook) {
 		Hostname: a.Hostname,
 		Platform: a.Platform,
 		Hash:     a.Hash,
+		Id:       a.Id,
 	}
 }
 

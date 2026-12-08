@@ -3316,3 +3316,56 @@ test("typing immediately after navigation preserves the search and browser histo
     await page.waitForFunction(()=>document.querySelector('h1')?.textContent==='用户账户');
   }finally{await context.close();}
 });
+
+
+test("device and address book editors submit the selected ID and keep the row identifier",async()=>{
+  const {context,page}=await pageForViewport(1440,900,true);
+  try{
+    await page.locator('nav.side-scroll button[data-view="devices"]').click();
+    await page.waitForFunction(()=>document.querySelector("h1")?.textContent==="设备管理");
+    await page.getByText("office",{exact:true}).first().waitFor();
+    await page.locator('button[data-action="create"]').click();
+    const editor=page.locator('#edit-form');
+    assert.equal(await editor.locator('[name="id"]').count(),1);
+    await editor.locator('input[name="id"]').fill("new-office");
+    const created=page.waitForRequest(req=>req.url().endsWith("/api/admin/peer/create")&&req.method()==="POST");
+    await page.locator('button[form="edit-form"]').click();
+    assert.equal((await created).postDataJSON().id,"new-office");
+    await editor.waitFor({state:"detached"});
+    await page.locator('button[data-action="edit"][data-id="101"]:visible').click();
+    assert.equal(await editor.locator('[name="id"]').count(),1);
+    await editor.locator('input[name="id"]').fill("renamed-office");
+    const updated=page.waitForRequest(req=>req.url().endsWith("/api/admin/peer/update")&&req.method()==="POST");
+    await page.locator('button[form="edit-form"]').click();
+    const payload=(await updated).postDataJSON();
+    assert.equal(payload.id,"renamed-office");
+    assert.equal(payload.row_id,101);
+    await editor.waitFor({state:"detached"});
+  }finally{await context.close();}
+  const personal=await pageForViewport(1440,900,false);
+  try{
+    const page=personal.page;
+    await page.route("**/api/admin/my/address_book/list?*",route=>route.fulfill({json:{code:0,data:{list:[{row_id:71,id:"old-book-id",alias:"Saved device",collection_id:0}],total:1}}}));
+    await page.locator('nav.side-scroll button[data-view="addressbooks"]').click();
+    await page.getByText("Saved device",{exact:true}).first().waitFor();
+    const editor=page.locator('#edit-form');
+    await page.locator('button[data-action="create"]').click();
+    assert.equal(await editor.locator('[name="id"]').count(),1);
+    const picker=editor.locator('.entity-picker[data-picker-field="id"]');
+    await picker.locator('.picker-manual-value').fill("new-book-id");
+    await picker.locator('[data-action="picker-manual-single"]').click();
+    const created=page.waitForRequest(req=>req.url().endsWith("/api/admin/my/address_book/create")&&req.method()==="POST");
+    await page.locator('button[form="edit-form"]').click();
+    assert.equal((await created).postDataJSON().id,"new-book-id");
+    await editor.waitFor({state:"detached"});
+    await page.locator('button[data-action="edit"][data-id="71"]:visible').click();
+    await picker.locator('.picker-manual-value').fill("updated-book-id");
+    await picker.locator('[data-action="picker-manual-single"]').click();
+    const updated=page.waitForRequest(req=>req.url().endsWith("/api/admin/my/address_book/update")&&req.method()==="POST");
+    await page.locator('button[form="edit-form"]').click();
+    const payload=(await updated).postDataJSON();
+    assert.equal(payload.id,"updated-book-id");
+    assert.equal(payload.row_id,71);
+    await editor.waitFor({state:"detached"});
+  }finally{await personal.context.close();}
+});
