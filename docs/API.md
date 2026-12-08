@@ -750,7 +750,7 @@ X-RustDesk-Internal-Key: <内部通信密钥>
 
 `scope_type` 为 `global`、`group` 或 `individual`。全局角色的 `scope_id` 使用 0；用户组角色填写用户组编号，指定账户角色填写用户编号。
 
-限定用户组或指定账户的角色支持 `users.view`、`users.edit`、`users.delete`、`devices.view`、`devices.edit_info`、`devices.delete` 和 `devices.transfer`。列表与详情仅显示允许查看的账户及设备。修改账户时不得变更其所属用户组或管理员身份，删除账户时不得删除系统管理员；编辑和删除设备时检查当前所有者是否属于授权范围。批量删除设备会先检查所有目标的归属，有任何无权限的设备则不执行删除。
+限定用户组或指定账户的角色支持 `users.view`、`users.edit`、`users.delete`、`devices.view`、`devices.edit_info`、`devices.delete` 和 `devices.transfer`。列表与详情仅显示允许查看的账户及设备。修改账户时不得变更其所属用户组或管理员身份，删除账户时不得删除系统管理员；编辑、删除及转移设备时，在执行修改的数据库事务中检查当前所有者是否属于授权范围。批量删除设备会先检查所有目标的归属，有任何无权限的设备则不执行删除。
 
 转移设备所有者时，需要同时有权管理原所有者和目标所有者，客户端登记记录中的所有者也会同步修改。控制台“设备管理”可直接执行转移；还可调用：
 

@@ -158,16 +158,14 @@ func (ct *Peer) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	current := service.AllService.PeerService.InfoByRowId(f.RowId)
-	if hasScopedManagementRole(c) && (current.RowId == 0 || !scopedManagement(c, current.UserId) ||
-		(f.Id != nil && *f.Id != "" && *f.Id != current.Id) ||
-		(f.Uuid != nil && *f.Uuid != "" && *f.Uuid != current.Uuid)) {
-		response.Fail(c, 403, "当前账户无权修改此设备或其身份信息")
-		return
-	}
-	if current.RowId == 0 {
-		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-		return
+	scope := service.AdminRoleAccess{Global: true}
+	if value, exists := c.Get("adminRoleScope"); exists {
+		var valid bool
+		scope, valid = value.(service.AdminRoleAccess)
+		if !valid {
+			response.Fail(c, 403, "当前账户无权修改此设备")
+			return
+		}
 	}
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
@@ -175,8 +173,15 @@ func (ct *Peer) Update(c *gin.Context) {
 		return
 	}
 	u, fields := f.ToUpdate()
-	if len(fields) == 0 { response.Success(c, nil); return }
-	err := service.AllService.PeerService.Update(u, fields...)
+	err := service.AllService.PeerService.UpdateInScope(u, scope, fields...)
+	if errors.Is(err, service.ErrPeerManagementForbidden) {
+		response.Fail(c,403,"当前账户无权修改此设备或其身份信息")
+		return
+	}
+	if errors.Is(err,gorm.ErrRecordNotFound) {
+		response.Fail(c,101,"设备或目标分组不存在")
+		return
+	}
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

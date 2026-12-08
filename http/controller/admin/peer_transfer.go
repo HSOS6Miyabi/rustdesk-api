@@ -8,6 +8,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Transfer updates the owning account and the matching deployment record.
@@ -24,13 +25,14 @@ func (ct *Peer) Transfer(c *gin.Context) {
 	denied := errors.New("当前账户无权转移此设备")
 	sameOwner := errors.New("请选择与当前所有者不同的用户")
 	err := service.DB.Transaction(func(tx *gorm.DB) error {
-		var current model.Peer
-		if err := tx.Where("row_id = ?", form.RowID).First(&current).Error; err != nil {
+		// Lock the destination account before the device, matching account deletion's lock order.
+		var target model.User
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ? AND status = ?", form.UserID, model.COMMON_STATUS_ENABLE).
+			First(&target).Error; err != nil {
 			return err
 		}
-		var target model.User
-		if err := tx.Where("id = ? AND status = ?", form.UserID, model.COMMON_STATUS_ENABLE).
-			First(&target).Error; err != nil {
+		var current model.Peer
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("row_id = ?", form.RowID).First(&current).Error; err != nil {
 			return err
 		}
 		if !scopedManagement(c, current.UserId) || !scopedManagement(c, target.Id) {
@@ -39,10 +41,10 @@ func (ct *Peer) Transfer(c *gin.Context) {
 		if current.UserId == target.Id {
 			return sameOwner
 		}
-		if err := tx.Model(&model.Peer{}).Where("row_id = ?", current.RowId).
-			Update("user_id", target.Id).Error; err != nil {
-			return err
-		}
+		result := tx.Model(&model.Peer{}).Where("row_id = ? AND user_id = ?", current.RowId, current.UserId).
+			Update("user_id", target.Id)
+		if result.Error != nil { return result.Error }
+		if result.RowsAffected != 1 { return errors.New("设备所有者已改变，请刷新后重试") }
 		if tx.Migrator().HasTable(&model.DeviceDeployment{}) {
 			if err := tx.Model(&model.DeviceDeployment{}).Where("device_id = ?", current.Id).
 				Update("owner_user_id", target.Id).Error; err != nil {
