@@ -312,7 +312,8 @@ func (o *Oauth) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.OauthService.List(query.Page, query.PageSize, nil, query.SortBy, query.SortDir)
+	res, err := service.AllService.OauthService.ListWithError(query.Page, query.PageSize, nil, query.SortBy, query.SortDir)
+	if err != nil { response.Fail(c, 101, "无法读取 OAuth 提供者"); return }
 	for _, provider := range res.Oauths {
 		provider.ClientSecret = ""
 	}

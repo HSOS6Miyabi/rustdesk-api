@@ -17,6 +17,7 @@ import (
     "github.com/go-webauthn/webauthn/webauthn"
     "github.com/lejianwen/rustdesk-api/v2/model"
     "gorm.io/gorm"
+    "gorm.io/gorm/clause"
 )
 
 const passkeyChallengeLifetime = 5 * time.Minute
@@ -210,8 +211,29 @@ func FinishPasskeyRegistration(userID uint,origin,host,token,name string,request
         CredentialDigest:passkeyDigest(base64.RawURLEncoding.EncodeToString(cred.ID)),
         CredentialJSON:string(raw),RPID:rpID,Name:label,
     }
-    if err=DB.Create(record).Error;err!=nil{return nil,errors.New("该 Passkey 已被注册")}
+    if err=savePasskeyRegistration(record,account.Handle);err!=nil{return nil,err}
     return record,nil
+}
+
+// Recheck the account and registration limit at the point of persistence.
+// Locking the account serializes concurrent registrations and account deletion.
+func savePasskeyRegistration(record *model.UserPasskey,handle []byte)error{
+    if record==nil||record.UserId==0||len(handle)==0{return errors.New("Passkey 用户信息无效")}
+    return DB.Transaction(func(tx *gorm.DB)error{
+        var user model.User
+        if err:=tx.Clauses(clause.Locking{Strength:"UPDATE"}).First(&user,record.UserId).Error;err!=nil{return err}
+        if user.Status!=model.COMMON_STATUS_ENABLE{return errors.New("账户已停用")}
+        var bound model.UserPasskeyHandle
+        if err:=tx.Where("user_id = ?",record.UserId).First(&bound).Error;err!=nil{return err}
+        if bound.Handle!=base64.RawURLEncoding.EncodeToString(handle){return errors.New("Passkey 用户信息已改变")}
+        var count int64
+        if err:=tx.Model(&model.UserPasskey{}).Where("user_id = ?",record.UserId).Count(&count).Error;err!=nil{return err}
+        if count>=maxPasskeysPerAccount{return errors.New("最多可以注册 25 个 Passkey")}
+        var duplicates int64
+        if err:=tx.Model(&model.UserPasskey{}).Where("credential_digest = ?",record.CredentialDigest).Count(&duplicates).Error;err!=nil{return err}
+        if duplicates!=0{return errors.New("该 Passkey 已被注册")}
+        return tx.Create(record).Error
+    })
 }
 
 func BeginPasskeyLogin(origin,host,ip string)(interface{},string,error){
