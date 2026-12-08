@@ -259,7 +259,7 @@ RustDesk 1.5.x 客户端会向 `POST /api/heartbeat` 发送设备 ID、设备 UU
 }
 ```
 
-还支持 `address_book_tag`、`address_book_password`、`address_book_note`、`device_username` 和 `device_name`。UUID 必须与已登记的设备一致。普通用户只能修改自己的设备，管理员可以分配设备所有者。成功返回 HTTP 200。
+还支持 `address_book_tag`、`address_book_password`、`address_book_note`、`device_username` 和 `device_name`。UUID 必须与已登记的设备一致。普通用户只能修改自己的设备，管理员可以分配设备所有者。指定的设备分组名称必须唯一匹配一个现有分组；传入空字符串可取消设备分组。添加地址簿记录时，设备必须归属于启用状态的账户。成功返回 HTTP 200，分配失败时不会保留部分修改。
 
 **设备登记**：`POST /api/devices/deploy`
 
