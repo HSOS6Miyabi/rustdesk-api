@@ -192,7 +192,22 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
     return true;
   }
 
-  function handleInput(element) {
+  function markSearchPending() {
+    const drawer=document.querySelector('.drawer-device-group');
+    if (!drawer) return;
+    const editor=drawer.querySelector('.device-group-editor');
+    editor?.setAttribute('aria-busy','true');
+    const status=drawer.querySelector('.device-group-result-head span');
+    if (status) status.textContent='正在读取…';
+    for (const node of drawer.querySelectorAll('.device-group-list-scroll,.device-group-empty,.device-group-error')) {
+      node.style.display='none';
+    }
+    for (const control of drawer.querySelectorAll('[data-action="device-group-page"],[data-action="device-group-submit"],[data-action="device-group-select-all"],.device-group-selected')) {
+      control.disabled=true;
+    }
+  }
+
+  function handleInput(element,composing=false) {
     const m = manager();
     if (!m||element.id!=='device-group-query') return false;
     if (m.busy) return true;
@@ -203,8 +218,10 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
     m.error="";
     m.rows=[];
     clearTimeout(searchTimer);
-    rerenderPreservingSearch();
-    searchTimer=setTimeout(()=>{if(manager()===m && !m.busy) load(m);},320);
+    markSearchPending();
+    if (!composing) {
+      searchTimer=setTimeout(()=>{if(manager()===m && !m.busy) load(m);},320);
+    }
     return true;
   }
 

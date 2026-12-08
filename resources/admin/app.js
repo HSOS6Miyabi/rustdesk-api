@@ -4365,9 +4365,12 @@
     }
     }finally{pendingForms.delete(submission);if(submitter)submitter.disabled=false;}
   });
+  document.addEventListener("compositionend",event=>{
+    if(event.target.id==="device-group-query")deviceGroupManager?.handleInput(event.target);
+  });
   document.addEventListener("input",event=>{
     const el=event.target;
-    if(deviceGroupManager?.handleInput(el))return;
+    if(deviceGroupManager?.handleInput(el,event.isComposing))return;
     if(el.classList.contains("picker-query")&&el.closest(".picker-dialog")){
       const dialog=el.closest(".picker-dialog");
       clearTimeout(dialog.searchTimer);

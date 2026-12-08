@@ -1913,7 +1913,7 @@ test("group membership saves are serialized and do not close a newer drawer",asy
 
 test("device group search invalidates pending results and prevents mutations until a successful response",async()=>{
   const timers=new Map(),pending=[],state={page:"devicegroups",rows:[{id:3,name:"Group"}],modal:null};
-  let timerID=0;
+  let timerID=0,renders=0;
   const document={activeElement:null,querySelector:()=>null};
   const window={confirm:()=>true};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"device-group-manager.js"),"utf8"),{
@@ -1923,13 +1923,18 @@ test("device group search invalidates pending results and prevents mutations unt
   });
   const manager=window.RustDeskDeviceGroupManager({
     state,request:(url,method,body)=>new Promise((resolve,reject)=>pending.push({url,method,body,resolve,reject})),
-    render(){},modal:(_title,_name,body,footer)=>body+footer,toast(){},esc:String,dateTime:String,
+    render(){renders++;},modal:(_title,_name,body,footer)=>body+footer,toast(){},esc:String,dateTime:String,
     deviceStatusDot:()=>"",referenceText:()=>"",canPageAction:()=>true,reloadDirectory:async()=>{}
   });
   const settle=()=>new Promise(resolve=>setImmediate(resolve));
   const open=manager.open(3);
   assert.equal(pending.length,1);
+  const priorRenders=renders;
+  manager.handleInput({id:"device-group-query",value:"xin"},true);
+  assert.equal(renders,priorRenders);
+  assert.equal(timers.size,0);
   manager.handleInput({id:"device-group-query",value:"new"});
+  assert.equal(renders,priorRenders);
   pending[0].resolve({list:[{row_id:11,id:"old",group_id:3}],total:21});
   await open;
   assert.equal(state.modal.loading,true);
