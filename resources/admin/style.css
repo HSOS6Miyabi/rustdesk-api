@@ -649,3 +649,18 @@ label.field:has(>input[type=checkbox])>span{font-size:13px;font-weight:700}
 .avatar-crop-controls{display:grid;gap:7px}.avatar-crop-controls label{display:grid;grid-template-columns:68px 1fr;align-items:center;gap:8px;font-size:12px}.avatar-crop-controls input{width:100%;min-width:0;accent-color:var(--main)}
 .avatar-crop-hint,.avatar-crop-error{font-size:12px;line-height:1.6;margin:0;color:var(--muted)}.avatar-crop-error{color:#d43a48}
 .avatar-editor-footer{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--line)}
+
+/* Keep account labels and action controls within narrow layouts. */
+.topbar,.breadcrumbs,.top-user,.top-actions,.metric-value{min-width:0}
+.top-actions{flex-shrink:0;max-width:70%}
+.top-actions>.icon-btn,.top-user>.user-avatar{flex-shrink:0}
+.top-user{display:inline-flex;max-width:clamp(100px,20vw,240px);overflow:hidden;white-space:nowrap}
+.top-user>.top-user-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.metric-value{overflow-wrap:anywhere}
+.metric:last-child .metric-value{display:flex;align-items:center;gap:5px;flex-wrap:wrap;white-space:normal}
+.drawer-footer,.picker-page-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.picker-page-actions{justify-content:center;padding:10px;color:var(--muted);font-size:12px}
+.avatar-editor[open]{display:flex;flex-direction:column;overflow:hidden}
+.avatar-editor-header,.avatar-editor-footer{flex-shrink:0}
+.avatar-editor-body{min-height:0;overflow:auto}
+@media(max-width:800px){.top-user{display:none}.top-actions{max-width:none}}

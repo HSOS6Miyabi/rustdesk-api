@@ -302,7 +302,7 @@
     }
   }
   async function loadGeoIPLocations(){
-    const candidates=new Set(),devices=new Set();
+    const epoch=accountEpoch,candidates=new Set(),devices=new Set();
     const hasRows=state.page==="shared"||Boolean(pages[activeKey()]?.endpoint);
     if(hasRows){
       collectGeoIP(state.rows,candidates);
@@ -319,12 +319,13 @@
     for(const id of deviceIDs)state.devicePresence[id]=null;
     try{
       const result=await request("/geoip/lookup","POST",{ips:ipList,device_ids:deviceIDs});
+      if(epoch!==accountEpoch)return;
       Object.assign(state.geoLocations,result.locations||{});
       const statuses=result.device_status||{};
       for(const id of deviceIDs)state.devicePresence[id]=Object.prototype.hasOwnProperty.call(statuses,id)?statuses[id]===true:null;
       Object.assign(state.deviceNames,result.device_names||{});
     }catch{
-      for(const ip of ipList)state.geoLocations[ip]="位置未知";
+      if(epoch===accountEpoch)for(const ip of ipList)state.geoLocations[ip]="位置未知";
     }
   }
   const userReferenceFields=new Set(["user_id","owner_user_id","from_user_id","to_user_id","requested_by"]);
@@ -423,23 +424,27 @@
     return name?name+"（编号 "+id+"）":"编号 "+id;
   }
   async function loadPageReferences(page){
+    const epoch=accountEpoch;
     const fields=[...(page?.columns||[]).map(c=>c[0]),...(page?.fields||[]).map(c=>c[0])];
     const examples=[{},...state.rows.slice(0,200)];
     const kinds=[...new Set(fields.flatMap(key=>examples.map(row=>referenceKind(key,row))).filter(Boolean))];
     await Promise.all(kinds.filter(kind=>!state.referenceLoaded[kind]).map(async kind=>{
       const source=referenceSources[kind];if(!source)return;
       if(kind==="user"&&!canPageAction("users","view"))return;
-      const path=kind==="user_group"&&!state.isAdmin?"/my/group/list":
+      const path=kind==="user_group"&&!canPageAction("groups","view")?"/my/group/list":
         kind==="collection"&&!state.isAdmin?"/my/address_book_collection/list":source.path;
       state.referenceLoaded[kind]=true;
       try{
         const data=await request(path+"?page=1&page_size=200");
         const rows=Array.isArray(data)?data:data?.list||[];
+        if(epoch!==accountEpoch)return;
         state.referenceRows[kind]=rows;
         state.referenceNames[kind]=Object.fromEntries(rows.map(row=>[
           String(row.id),String(row[source.name]||row[source.fallback]||row.username||row.id)
         ]));
       }catch{
+        if(epoch!==accountEpoch)return;
+        delete state.referenceLoaded[kind];
         state.referenceRows[kind]=[];
         state.referenceNames[kind]={};
       }
@@ -544,7 +549,7 @@
     localStorage.removeItem(consoleTokenKey);
     sessionStorage.removeItem(consoleTokenKey);
   }
-  const state={
+  function initialState(){return {
     token:localStorage.getItem(consoleTokenKey)||sessionStorage.getItem(consoleTokenKey)||"",user:null,isAdmin:false,
     connectionUnavailable:false,ssoError:"",
     page:"overview",bookTab:"entries",pageNo:1,
@@ -555,19 +560,29 @@
     groups:[],referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeysError:"",
     options:{ops:[],need_captcha:false},captcha:null,config:{},
     theme:localStorage.getItem("rustdesk.console.theme")==="dark"?"dark":"light"
-  };
+  };}
+  const state=initialState();
   document.documentElement.dataset.theme=state.theme;
   const API="/api/admin";
-  let seq=0,debounce=0;
+  let seq=0,debounce=0,accountEpoch=0;
+  function setAccountToken(token){
+    if(token===state.token)return;
+    accountEpoch++;seq++;clearTimeout(debounce);dialogOpener=null;
+    avatarEditor?.close();avatarDirectory?.clear();clientInstallerFile=null;
+    for(const key of Object.keys(state))delete state[key];
+    Object.assign(state,initialState(),{token,user:null});
+    root.innerHTML="";
+  }
   async function request(route,method="GET",body) {
-    const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),18000);
+    const epoch=accountEpoch,ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),18000);
     const headers={"Accept":"application/json","Accept-Language":"zh-CN"};
     if(state.token)headers["api-token"]=state.token;
     const binary=typeof Blob!=="undefined"&&body instanceof Blob;
     if(body!==undefined)headers["Content-Type"]=binary?body.type:"application/json";
     try{
       const res=await fetch(API+route,{method,headers,body:body===undefined?undefined:binary?body:JSON.stringify(body),signal:ctl.signal,credentials:"same-origin"});
-      let data={};try{data=await res.json();}catch{throw Error("服务器返回的数据无法读取");}
+      let data={};try{data=await res.json();}catch{if(res.ok)throw Error("服务器返回的数据无法读取");}
+      if(epoch!==accountEpoch)throw Error("登录状态已变更");
       if(!res.ok){
         const error=Error(data.error||data.message||"HTTP "+res.status);
         error.httpStatus=res.status;
@@ -698,7 +713,7 @@
       }
       nav+="</div>";
     }
-    return '<div class="workspace"><div class="sidebar-backdrop '+(state.mobile?"show":"")+'" data-action="mobile-close"></div><aside class="sidebar '+(state.mobile?"open":"")+'"><div class="side-head">'+brand()+'</div><nav class="side-scroll" aria-label="导航">'+nav+'</nav><div class="side-bottom"><div class="side-avatar">'+userAvatar(state.user.id||state.user.username,username,"avatar",{url:state.user.avatar,byName:!state.user.id})+'<div class="side-account"><strong>'+esc(username)+'</strong><small>'+(state.isAdmin?"系统管理员":"普通用户")+'</small></div></div></div></aside><div class="main"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-only" data-action="mobile-open" aria-label="打开导航">'+icon("menu")+'</button><span>'+esc(pages[state.page].section)+'</span><span>/</span><span class="crumb-current">'+esc(pages[state.page].name)+'</span></div><div class="top-actions"><button class="icon-btn" data-action="refresh" title="刷新">'+icon("refresh")+'</button><button class="icon-btn" data-action="theme" title="切换主题">'+icon(state.theme==="dark"?"sun":"moon")+'</button><button class="top-user" data-view="profile">'+userAvatar(state.user.id||state.user.username,username,"mini-avatar",{url:state.user.avatar,byName:!state.user.id})+''+esc(username)+'</button><button class="icon-btn" data-action="logout" title="退出登录">'+icon("logout")+'</button></div></header><main class="content">'+renderPage()+'<footer class="data-attribution">IP 地理位置数据：<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a><span class="console-revision"> · 控制台资源版本：'+esc(document.querySelector('meta[name="rustdesk-console-revision"]')?.content?.slice(0,12)||"当前版本")+'</span></footer></main></div></div>'+renderModal();
+    return '<div class="workspace"><div class="sidebar-backdrop '+(state.mobile?"show":"")+'" data-action="mobile-close"></div><aside class="sidebar '+(state.mobile?"open":"")+'"><div class="side-head">'+brand()+'</div><nav class="side-scroll" aria-label="导航">'+nav+'</nav><div class="side-bottom"><div class="side-avatar">'+userAvatar(state.user.id||state.user.username,username,"avatar",{url:state.user.avatar,byName:!state.user.id})+'<div class="side-account"><strong>'+esc(username)+'</strong><small>'+(state.isAdmin?"系统管理员":"普通用户")+'</small></div></div></div></aside><div class="main"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-only" data-action="mobile-open" aria-label="打开导航">'+icon("menu")+'</button><span>'+esc(pages[state.page].section)+'</span><span>/</span><span class="crumb-current">'+esc(pages[state.page].name)+'</span></div><div class="top-actions"><button class="icon-btn" data-action="refresh" title="刷新">'+icon("refresh")+'</button><button class="icon-btn" data-action="theme" title="切换主题">'+icon(state.theme==="dark"?"sun":"moon")+'</button><button class="top-user" data-view="profile">'+userAvatar(state.user.id||state.user.username,username,"mini-avatar",{url:state.user.avatar,byName:!state.user.id})+'<span class="top-user-name">'+esc(username)+'</span></button><button class="icon-btn" data-action="logout" title="退出登录">'+icon("logout")+'</button></div></header><main class="content">'+renderPage()+'<footer class="data-attribution">IP 地理位置数据：<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a><span class="console-revision"> · 控制台资源版本：'+esc(document.querySelector('meta[name="rustdesk-console-revision"]')?.content?.slice(0,12)||"当前版本")+'</span></footer></main></div></div>'+renderModal();
   }
   let clientInstallerFile = null;
   function syncInstallerSource(){
@@ -710,24 +725,66 @@
     for(const btn of document.querySelectorAll('[data-action="client-build"]'))btn.textContent=clientInstallerFile?'用此配置在本机生成':'获取官方安装包';
     for(const btn of document.querySelectorAll('[data-action="client-retry"]'))btn.disabled=!!clientInstallerFile;
   }
-  function render(){
+  let dialogOpener=null;
+  function syncDialogFocus(){
+    const top=root.querySelector(".picker-overlay")||root.querySelector("#modal-overlay");
+    for(const child of root.children||[])child.inert=!!top&&child!==top;
+    if(top&&!top.contains(document.activeElement))top.querySelector("[autofocus],input:not([type=hidden]):not([disabled]),button:not([disabled])")?.focus();
+    if(!top&&dialogOpener){
+      const {id,action,record}=dialogOpener;dialogOpener=null;
+      const opener=id?document.getElementById(id):[...(root.querySelectorAll?.("[data-action]")||[])].find(node=>node.dataset.action===action&&node.dataset.id===record);
+      opener?.focus?.();
+    }
+  }
+  function saveCurrentView(){
+    return {nodes:[...root.children||[]],picker:state.pickerDialog,focus:document.activeElement,epoch:accountEpoch};
+  }
+  function restorePreviousModal(){
+    const previous=state.modal?.previous, saved=state.modal?.savedView;
+    state.modal=previous||null;
+    if(saved&&saved.epoch===accountEpoch){
+      root.replaceChildren(...saved.nodes);
+      state.pickerDialog=saved.picker;
+      syncDialogFocus();saved.focus?.focus();hydrateAvatars();
+    }else render();
+  }
+  function render(preserveDialog=false){
+    const keptOverlay=preserveDialog&&state.modal?root.querySelector("#modal-overlay"):null;
+    const keptPicker=preserveDialog?root.querySelector(".picker-overlay"):null;
+    const pickerForm=keptPicker&&!keptOverlay?.contains(state.pickerDialog?.picker)?state.pickerDialog?.picker?.closest("form"):null;
+    const active=document.activeElement,focusID=active?.id;
+    if(state.modal&&!root.querySelector("#modal-overlay")&&active?.dataset?.action)dialogOpener={id:focusID,action:active.dataset.action,record:active.dataset.id};
+    const selection=active?.selectionStart,selectionEnd=active?.selectionEnd;
+    const loginValues=!state.token&&root.querySelector("#login-form")?[root.querySelector("#username")?.value,root.querySelector("#password")?.value]:null;
+    const restoreFocus=()=>{
+      if(focusID){const node=document.getElementById(focusID);node?.focus?.();if(selection!=null)node?.setSelectionRange?.(selection,selectionEnd);}
+      syncDialogFocus();
+    };
     if(state.page!=="clientBuilder"||!state.token||!state.user)clientInstallerFile=null;
     const fileInput=clientInstallerFile&&document.getElementById('client-local-file');
-    if(!state.token||!state.user){avatarEditor?.close();avatarDirectory?.clear();login();return;}
+    if(!state.token||!state.user){avatarEditor?.close();avatarDirectory?.clear();login();
+      if(loginValues){const user=document.getElementById("username"),password=document.getElementById("password");if(user)user.value=loginValues[0]||"";if(password)password.value=loginValues[1]||"";}
+      restoreFocus();return;
+    }
     const oldScroll=root.querySelector(".side-scroll");
     if(oldScroll)state.navScroll=oldScroll.scrollTop;
     root.innerHTML=shell();
+    if(keptOverlay)root.querySelector("#modal-overlay")?.replaceWith(keptOverlay);
+    if(pickerForm?.id)document.getElementById(pickerForm.id)?.replaceWith(pickerForm);
+    if(keptPicker&&state.pickerDialog?.picker?.isConnected)root.append(keptPicker);
+    else if(keptPicker)state.pickerDialog=null;
     if(state.page==='clientBuilder'){
       if(fileInput?.files?.[0]===clientInstallerFile && fileInput)document.getElementById('client-local-file')?.replaceWith(fileInput);
       syncInstallerSource();
     }
     const newScroll=root.querySelector(".side-scroll");
     if(newScroll)newScroll.scrollTop=state.navScroll;
-    hydrateAvatars();
+    hydrateAvatars();restoreFocus();
   }
   function view(k,query=""){
     if(k==="devices"&&!available("devices"))k="mydevices";
     if(!available(k))return;
+    clearTimeout(debounce);
     state.page=k;if(k==="addressbooks")state.bookTab="entries";state.pageNo=1;state.query=query;state.sourceType="all";state.sourceId="0";state.mobile=false;state.modal=null;state.error="";
     location.hash="#/"+k+(query?"?search="+encodeURIComponent(query):"");render();load();
   }
@@ -783,6 +840,7 @@
   }
   async function completePendingOAuth(callback){
     if(callback)clearOAuthCallbackLocation();
+    const epoch=accountEpoch;
     const code=callback?callback.code:(!state.token?sessionStorage.getItem("rustdesk.console.oidc"):"");
     if(!code){
       if(callback){
@@ -795,12 +853,13 @@
     try{
       const data=await request("/oidc/auth-query?code="+encodeURIComponent(code));
       if(typeof data?.token!=="string"||!data.token)throw Error("授权尚未完成，请确认已在身份认证页面完成登录。");
-      state.token=data.token;
+      setAccountToken(data.token);
       saveConsoleToken(data.token);
       sessionStorage.removeItem("rustdesk.console.oidc");
       if(callback?.returnTo)sessionStorage.setItem("rustdesk.console.return",callback.returnTo);
-      state.ssoError="";
+      state.ssoError="";return accountEpoch;
     }catch(error){
+      if(epoch!==accountEpoch)return;
       state.ssoError="单点登录未能完成："+(error.message||"请求失败");
       if(error.apiCode||[400,401,403,404,410].includes(error.httpStatus)){
         sessionStorage.removeItem("rustdesk.console.oidc");
@@ -817,7 +876,7 @@
     if(recoveryHash.startsWith("#/invite?")){
       const token=new URLSearchParams(recoveryHash.slice(recoveryHash.indexOf("?")+1)).get("token");
       if(token){
-        state.token="";state.user=null;
+        setAccountToken("");
         clearConsoleToken();
         state.modal={kind:"accept-invitation",token};
       }
@@ -825,23 +884,27 @@
     if(recoveryHash.startsWith("#/password-reset?")){
       const token=new URLSearchParams(recoveryHash.slice(recoveryHash.indexOf("?")+1)).get("token");
       if(token){
-        state.token="";state.user=null;
+        setAccountToken("");
         clearConsoleToken();
         state.modal={kind:"public-reset-password",token};
       }
     }
-    try{state.config=await request("/config/admin");}catch{state.config={};}
-    await completePendingOAuth(oauthCallbackDetails());
+    const epoch=accountEpoch;
+    try{const config=await request("/config/admin");if(epoch!==accountEpoch)return;state.config=config;}catch{if(epoch!==accountEpoch)return;state.config={};}
+    const oauthEpoch=await completePendingOAuth(oauthCallbackDetails());
+    if(epoch!==accountEpoch&&oauthEpoch!==accountEpoch)return;
     if(state.token){
+      const currentEpoch=accountEpoch;
       try{
-        state.user=await request("/user/current");
+        const user=await request("/user/current");if(currentEpoch!==accountEpoch)return;state.user=user;
         const routes=Array.isArray(state.user.route_names)?state.user.route_names:[];
         state.isAdmin=routes.includes("*");
         state.connectionUnavailable=false;
         saveConsoleToken(state.token);
       }catch(error){
+        if(currentEpoch!==accountEpoch)return;
         if(error.apiCode===403||error.httpStatus===401||error.httpStatus===403){
-          state.token="";clearConsoleToken();
+          setAccountToken("");clearConsoleToken();
         }else{
           state.connectionUnavailable=true;
           render();
@@ -849,21 +912,23 @@
         }
       }
     }
-    if(!state.token){await getOptions();render();return;}
+    if(!state.token){const currentEpoch=accountEpoch;await getOptions();if(currentEpoch===accountEpoch)render();return;}
     if(returnToWebClient())return;
     const hash=location.hash.replace(/^#\/?/,"").split("?")[0];
     state.page=hash==="devices"&&!available(hash)?"mydevices":available(hash)?hash:"overview";
     const routeParams=new URLSearchParams((location.hash.split("?")[1]||""));
     state.query=routeParams.get("search")||"";
-    render();await load();
+    const loadedEpoch=accountEpoch;render();await load();
+    if(loadedEpoch!==accountEpoch)return;
     const entityType=routeParams.get("entity"),entityID=routeParams.get("value");
-    if(["device","user"].includes(entityType)&&entityID)await openEntityDetail(entityType,entityID,entityID);
+    if(state.user&&location.hash.replace(/^#\/?/,"").split("?")[0]===hash&&["device","user"].includes(entityType)&&entityID)await openEntityDetail(entityType,entityID,entityID);
   }
   async function getOptions(){
-    try{state.options=await request("/login-options");}catch{state.options={ops:[]};}
+    const epoch=accountEpoch;
+    try{const options=await request("/login-options");if(epoch!==accountEpoch)return;state.options=options;}catch{if(epoch!==accountEpoch)return;state.options={ops:[]};}
     if(state.options.need_captcha)await captcha();
   }
-  async function captcha(){try{state.captcha=(await request("/captcha")).captcha;}catch{state.captcha=null;}}
+  async function captcha(){const epoch=accountEpoch;try{const result=await request("/captcha");if(epoch===accountEpoch)state.captcha=result.captcha;}catch{if(epoch===accountEpoch)state.captcha=null;}}
   async function handleLogin(form){
     const data=Object.fromEntries(new FormData(form).entries());data.platform="web";
     const submit=form.querySelector('button[type="submit"]');submit.disabled=true;
@@ -877,7 +942,7 @@
         return;
       }
       if(!result||!result.token)throw Error("登录未返回访问令牌");
-      state.token=result.token;saveConsoleToken(result.token);
+      setAccountToken(result.token);saveConsoleToken(result.token);
       state.user=result;state.isAdmin=Array.isArray(result.route_names)&&result.route_names.includes("*");
       if(returnToWebClient())return;
       state.page="overview";location.hash="#/overview";render();await load();toast("登录成功");
@@ -886,14 +951,16 @@
   }
   async function passkeyLogin(){
     if(!window.RustDeskPasskeys?.supported()){toast("请使用支持 Passkey 的 HTTPS 浏览器",true);return;}
+    const epoch=accountEpoch;
     try{
       const session=await request("/passkey/login/begin","POST",{});
       const credential=await window.RustDeskPasskeys.get(session.options);
+      if(epoch!==accountEpoch)return;
       const result=await request("/passkey/login/finish","POST",{
         session_id:session.session_id,credential
       });
       if(!result?.token)throw Error("服务器没有返回登录令牌");
-      state.token=result.token;saveConsoleToken(result.token);
+      setAccountToken(result.token);saveConsoleToken(result.token);
       state.user=result;state.isAdmin=Array.isArray(result.route_names)&&result.route_names.includes("*");
       if(returnToWebClient())return;
       state.page="overview";state.modal=null;location.hash="#/overview";
@@ -902,11 +969,12 @@
   }
   async function passkeyRegister(){
     if(!window.RustDeskPasskeys?.supported()){toast("请通过 HTTPS 或 localhost 访问并使用支持 Passkey 的浏览器",true);return;}
-    const name=String(document.getElementById("passkey-name")?.value||"我的设备").trim();
+    const epoch=accountEpoch,name=String(document.getElementById("passkey-name")?.value||"我的设备").trim();
     if(!name||name.length>80){toast("Passkey 名称须在 1 至 80 个字符之间",true);return;}
     try{
       const session=await request("/passkey/register/begin","POST",{});
       const credential=await window.RustDeskPasskeys.create(session.options);
+      if(epoch!==accountEpoch)return;
       await request("/passkey/register/finish","POST",{
         session_id:session.session_id,name,credential
       });
@@ -929,13 +997,15 @@
     }catch(e){toast(e.message,true);}
   }
   async function logout(){
+    const epoch=accountEpoch;
     try{await request("/logout","POST",{});}catch{}
-    state.token="";state.user=null;state.isAdmin=false;state.devicePresence={};state.pushStreamSecret="";clearConsoleToken();localStorage.removeItem("access_token");
+    if(epoch!==accountEpoch)return;
+    setAccountToken("");clearConsoleToken();localStorage.removeItem("access_token");
     await getOptions();render();
   }
   async function load(){
     const n=++seq,k=state.page,p=pages[activeKey()];
-    state.loading=true;state.error="";render();
+    state.loading=true;state.error="";render(true);
     const next={},token=state.token,revision=avatarRevision;
     try{
       if(k==="overview"){
@@ -955,7 +1025,7 @@
         const order=state.sort[k];if(order?.key){q.set("sort_by",order.key);q.set("sort_dir",order.dir===-1?"desc":"asc");}
         const result=await request("/shared_devices/list?"+q.toString());
         next.rows=result.list||[];next.total=result.total||0;
-        if(!state.groups.length){try{next.groups=(await request("/shared_devices/sources")).sources||[];}catch{next.groups=[];}}
+        try{next.groups=(await request("/shared_devices/sources")).sources||[];}catch{next.groups=[];}
       }else if(k==="push"){
         const [destinations,catalog,history,keys]=await Promise.all([
           request("/push/channels"), request("/push/events"),
@@ -1016,18 +1086,28 @@
       }else if(p.endpoint){
         const q=new URLSearchParams({page:state.pageNo,page_size:state.pageSize});
         if(p.search&&state.query)q.set(p.search,state.query);
-        const order=state.sort[k];if(order?.key){q.set("sort_by",order.key);q.set("sort_dir",order.dir===-1?"desc":"asc");}
+        const order=state.sort[activeKey()];if(order?.key){q.set("sort_by",order.key);q.set("sort_dir",order.dir===-1?"desc":"asc");}
         const result=await request(endpoint(activeKey())+"/list?"+q.toString());
         next.rows=result.list||[];next.total=result.total||0;
       }
     }catch(e){next.error=e.message;next.rows=[];next.total=0;}
     if(n!==seq||token!==state.token)return;
+    if(!next.error){
+      const clampPage=(page,total)=>Math.min(page,Math.max(1,Math.ceil(total/state.pageSize)));
+      let reload=false;
+      for(const [key,total] of [["pageNo",next.total],["clientProfilePageNo",next.clientProfilesTotal],["clientTaskPageNo",next.clientTasksTotal]]){
+        if(total===undefined)continue;
+        const valid=clampPage(state[key],total);
+        if(valid!==state[key]){state[key]=valid;reload=true;}
+      }
+      if(reload)return load();
+    }
     if(next.user&&avatarRevision!==revision)next.user={...next.user,avatar:state.user.avatar};
     Object.assign(state,next);
     if(p?.columns||p?.fields)await loadPageReferences(p);
     if(n!==seq)return;
     await loadGeoIPLocations();
-    if(n!==seq)return;state.loading=false;render();
+    if(n!==seq)return;state.loading=false;render(true);
   }
   function metric(name,value,ic,identity=""){
     return '<div class="metric"><span class="metric-icon">'+icon(ic)+'</span><div class="metric-value">'+identity+esc(value===undefined?"—":value)+'</div><div class="metric-label">'+esc(name)+'</div></div>';
@@ -1234,7 +1314,7 @@
       }
     }
     const tableMinWidth=visible.reduce((sum,col)=>sum+fittedWidths[desktopCols.indexOf(col)],actionSize);
-    const order=state.sort[state.page]||{};
+    const order=state.sort[activeKey()]||{};
     const computedColumns=new Set(["member_count","device_count","anchor_count","policy_name","control_role_name"]);
     const sortableColumns=allCols.filter(([key])=>!computedColumns.has(key));
     const colgroup='<colgroup>'+visible.map(col=>'<col data-column="'+esc(col[0])+'" style="width:'+fittedWidths[desktopCols.indexOf(col)]+'px">').join("")+
@@ -1275,8 +1355,8 @@
       '</dl>'+(actions[index]?'<div class="mobile-actions">'+actions[index]+'</div>':"")+
       '</article>').join("");
     const mobileSort='<div class="mobile-sort"><label for="mobile-sort-column">按列排序</label><select id="mobile-sort-column" aria-label="排序字段">'+
-      sortableColumns.map(([key,label])=>'<option value="'+esc(key)+'" '+((state.sort[state.page]?.key||sortableColumns[0][0])===key?"selected":"")+'>'+esc(label)+'</option>').join("")+
-      '</select><button type="button" class="btn btn-sm" data-action="mobile-sort-dir">'+(state.sort[state.page]?.dir===-1?"降序 ▼":"升序 ▲")+'</button></div>';
+      sortableColumns.map(([key,label])=>'<option value="'+esc(key)+'" '+((state.sort[activeKey()]?.key||sortableColumns[0][0])===key?"selected":"")+'>'+esc(label)+'</option>').join("")+
+      '</select><button type="button" class="btn btn-sm" data-action="mobile-sort-dir">'+(state.sort[activeKey()]?.dir===-1?"降序 ▼":"升序 ▲")+'</button></div>';
     const expandedActions=hidden.length?'<button type="button" class="btn btn-sm" data-action="table-columns">'+
       (state.showAllColumns[state.page]?"按窗口宽度显示":"显示全部列")+'</button>':state.showAllColumns[state.page]?
       '<button type="button" class="btn btn-sm" data-action="table-columns">按窗口宽度显示</button>':"";
@@ -1439,6 +1519,15 @@
     autoFitTableColumns(handle.dataset.column);
   });
   document.addEventListener("keydown",event=>{
+    const top=root.querySelector(".picker-overlay")||root.querySelector("#modal-overlay");
+    if(top&&event.key==="Escape"){
+      event.preventDefault();event.stopPropagation();
+      if(state.pickerDialog)closePickerDialog();else top.querySelector('[data-action="close-modal"]')?.click();return;
+    }
+    if(top&&event.key==="Tab"){
+      const nodes=[...top.querySelectorAll('button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex="0"]')].filter(node=>node.getClientRects().length);
+      if(nodes.length&&((event.shiftKey&&document.activeElement===nodes[0])||(!event.shiftKey&&document.activeElement===nodes.at(-1)))){event.preventDefault();nodes[event.shiftKey?nodes.length-1:0].focus();return;}
+    }
     const handle=event.target.closest?.(".column-resize-handle");
     if(!handle||!["ArrowLeft","ArrowRight"].includes(event.key))return;
     const table=handle.closest(".data-table");
@@ -2285,6 +2374,7 @@
       catalog);
   }
   function renderPage(){
+    if(state.error&&["contacts","server","settings","retention","mail","notifications","clientBuilder","push","profile"].includes(state.page))return pageHeading(pages[state.page].name,"读取数据失败",button("重试","refresh",true))+'<div class="warning" role="alert">'+esc(state.error)+'</div>';
     if(state.page==="overview")return overview();
     if(state.page==="contacts")return contacts();
     if(state.page==="shared")return shared();
@@ -2350,8 +2440,9 @@
         kind==="device"?"选择设备或填写外部设备 ID，留空表示适用于所有设备":"请选择"+object)+'</small></div>';
   }
   function closePickerDialog(){
+    const opener=state.pickerDialog?.picker;
     root.querySelector(".picker-overlay")?.remove();
-    state.pickerDialog=null;
+    state.pickerDialog=null;syncDialogFocus();opener?.querySelector(".picker-trigger")?.focus();
   }
   async function openPickerDialog(picker){
     if(!picker||picker.dataset.picker==="all")return;
@@ -2368,37 +2459,49 @@
       '<button type="button" class="btn" data-action="picker-close">完成</button></footer></section></div>';
     root.insertAdjacentHTML("beforeend",overlay);
     const dialog=root.querySelector(".picker-dialog");
-    state.pickerDialog={picker,dialog};
+    state.pickerDialog={picker,dialog};syncDialogFocus();
     dialog.querySelector(".picker-query")?.focus();
     await lookupPicker(dialog);
   }
-  async function lookupPicker(picker){
+  async function lookupPicker(picker,startPage=1,direction=1){
     if(!picker||picker.dataset.picker==="all")return;
-    const kind=picker.dataset.picker,q=picker.querySelector(".picker-query")?.value.trim()||"";
+    const epoch=accountEpoch,kind=picker.dataset.picker,q=picker.querySelector(".picker-query")?.value.trim()||"";
     const results=picker.querySelector(".picker-results");
     if(!results)return;
     const sequence=(Number(picker.dataset.sequence)||0)+1;
     picker.dataset.sequence=String(sequence);
     results.hidden=false;
-    if(!q&&kind==="user"&&!state.isAdmin&&!hasPrivilege("users.view")){results.textContent="请输入用户名、昵称或邮箱开始搜索";return;}
+    const directoryUser=kind==="user"&&!hasPrivilege("users.view"),directoryDevice=kind==="device"&&!hasPrivilege("devices.view");
+    const singleUserID=directoryUser&&/^[1-9]$/.test(q);
+    if((directoryUser||directoryDevice)&&q.length<2&&!singleUserID){results.textContent=directoryUser?"请输入至少两个字符或用户编号搜索用户":"请输入至少两个字符搜索设备";return;}
+    let page=startPage,hasNext=false,hasPrevious=false;
     results.textContent="正在搜索…";
     try{
       let rows=[];
       if(kind==="user"&&!state.isAdmin&&!hasPrivilege("users.view")){
-        const data=await request("/my/directory/users?keyword="+encodeURIComponent(q));
-        rows=data.list||[];
+        if(singleUserID){const user=await request("/my/directory/user?id="+encodeURIComponent(q));rows=user?.id?[user]:[];}
+        else{const data=await request("/my/directory/users?keyword="+encodeURIComponent(q));rows=data.list||[];}
       }else{
         const paths={
           user:"/user/list",device:state.isAdmin||hasPrivilege("devices.view")?"/peer/list":"/my/directory/devices",
-          user_group:state.isAdmin?"/group/list":"/my/group/list",
+          user_group:canPageAction("groups","view")?"/group/list":"/my/group/list",
           device_group:"/device_group/list",collection:state.modal?.kind==="rules-batch"||!state.isAdmin?"/my/address_book_collection/list":"/address_book_collection/list",
           policy:"/device_policy/list",control_role:"/control_role/list",admin_role:"/admin_role/list",deployment_record:"/device_deployment/list",trash_record:"/my/address_book/trash/list"
         };
         const path=paths[kind];
         if(!path){results.textContent="无法查询此类对象";return;}
         const filter=(kind==="user"||kind==="device")?"&keyword="+encodeURIComponent(q):"";
-        const data=await request(path+"?page=1&page_size=200"+filter);
-        rows=Array.isArray(data)?data:data?.list||[];
+        const pageSize=100,normalized=q.toLowerCase();
+        while(true){
+          const data=await request(path+"?page="+page+"&page_size="+pageSize+filter);
+          if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
+          const batch=Array.isArray(data)?data:data?.list||[];
+          hasNext=!directoryDevice&&!Array.isArray(data)&&batch.length>0&&page*pageSize<Number(data?.total||0);
+          rows=filter?batch:batch.filter(item=>[item.id,item.row_id,item.device_id,item.hostname,item.name,item.alias,item.username,item.nickname,item.email,item.status].some(value=>String(value??"").toLowerCase().includes(normalized)));
+          if(rows.length||(direction>0?!hasNext:page<=1))break;
+          page+=direction;
+        }
+        hasPrevious=page>1;
         if(kind==="device"&&rows.length){
           for(const row of rows){
             const id=String(row.id||"").trim();
@@ -2409,21 +2512,19 @@
           const ids=[...new Set(rows.map(row=>String(row.id||"")).filter(Boolean))].slice(0,100);
           try{
             const reply=await request("/geoip/lookup","POST",{device_ids:ids});
+            if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
             for(const id of ids)state.devicePresence[id]=Object.prototype.hasOwnProperty.call(reply.device_status||{},id)?reply.device_status[id]===true:null;
             Object.assign(state.deviceNames,reply.device_names||{});
           }catch{}
         }
-        if(!filter){
-          const normalized=q.toLowerCase();
-          rows=rows.filter(item=>[item.id,item.row_id,item.device_id,item.hostname,item.name,item.alias,item.username,item.nickname,item.email,item.status].some(value=>String(value??"").toLowerCase().includes(normalized)));
-        }
+
       }
-      if(!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
+      if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
       if(kind==="user"&&state.modal?.kind==="transfer-device"){
         rows=rows.filter(item=>String(item.id)!==String(state.modal.device.user_id)&&
           (item.status===undefined||Number(item.status)===1));
       }
-      results.innerHTML=rows.length?rows.slice(0,50).map(item=>{
+      results.innerHTML=rows.length?rows.map(item=>{
         const id=kind==="trash_record"?item.row_id:item.id;
         const name=kind==="device"?[item.alias,item.hostname,item.username,item.os].filter(Boolean).join(" · "):
           kind==="deployment_record"?[item.device_id,item.status==="approved"?"已批准":item.status==="revoked"?"已撤销":item.status].filter(Boolean).join(" · "):
@@ -2435,9 +2536,10 @@
           '<strong>'+(kind==="device"?deviceStatusDot(id):kind==="user"?userAvatar(id,item.nickname||item.username||name,"",{url:item.avatar}):"")+esc(name||id)+'</strong><span>编号：'+esc(id)+(name?" · "+esc(item.email||item.hostname||item.os||""):"")+'</span></button>'+
           (["user","device"].includes(kind)?'<button type="button" class="picker-result-detail" data-action="entity-detail" data-entity-type="'+kind+'" data-entity-id="'+esc(id)+'" data-entity-label="'+esc(name||id)+'">查看信息</button>':"")+'</div>';
       }).join(""):'<p class="picker-empty">没有找到匹配项，请尝试其他关键词。</p>';
+      if(hasNext||hasPrevious)results.innerHTML+='<div class="picker-page-actions">'+(hasPrevious?'<button type="button" class="btn btn-sm" data-action="picker-page" data-direction="-1" data-page="'+(page-1)+'">上一页</button>':"")+'<span>第 '+page+' 页</span>'+(hasNext?'<button type="button" class="btn btn-sm" data-action="picker-page" data-page="'+(page+1)+'">继续搜索</button>':"")+'</div>';
       hydrateAvatars(results);
     }catch(err){
-      if(!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
+      if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
       results.textContent=err.message;
     }
   }
@@ -2569,9 +2671,11 @@
   }
   async function openEntityDetail(type,id,label){
     if(!["device","user","group","device_group"].includes(type)||!String(id||"").trim())return;
-    const m={kind:"entity",entityType:type,entityId:String(id),label:label||String(id),
+    const overlay=root.querySelector("#modal-overlay"),pickerOverlay=root.querySelector(".picker-overlay");
+    const savedView=overlay||pickerOverlay?saveCurrentView():null;
+    const m={kind:"entity",savedView,entityType:type,entityId:String(id),label:label||String(id),
       previous:state.modal,loading:true,found:false,info:{},relations:{}};
-    state.modal=m;render();
+    state.modal=m;state.pickerDialog=null;render();
     try{
       let data=null;
       if(type==="device"){
@@ -2838,8 +2942,9 @@
     state.modal={kind:"edit",action,data:row};render();
   }
   async function saveEditor(form){
+    const m=state.modal;if(m?.kind!=="edit"||m.saving)return;
     const p=pages[activeKey()],data={};
-    const oldData=state.modal.data;
+    const oldData=m.data;
     for(const f of p.fields.filter(f=>{
       if(state.page==="users"&&state.modal.action==="edit"&&f[0]==="password")return false;
       if(!state.isAdmin&&state.page==="addressbooks"&&f[0]==="user_id")return false;
@@ -2873,10 +2978,13 @@
       if(oldData.id!==undefined)data.id=oldData.id;
       if(oldData.row_id!==undefined)data.row_id=oldData.row_id;
     }
+    const buttons=[...(root.querySelector(".drawer-footer")?.querySelectorAll("button")||[])];
+    m.saving=true;for(const btn of buttons)btn.disabled=true;
     try{
-      const operation=state.modal.action==="edit"?"update":"create";
+      const operation=m.action==="edit"?"update":"create";
       const result=await request(endpoint(activeKey())+"/"+operation,"POST",data);
-      if(p.endpoint==="api_token"&&state.modal.action==="create"){
+      if(state.modal!==m)return;
+      if(p.endpoint==="api_token"&&m.action==="create"){
         if(!result?.token)throw Error("服务器未返回新令牌");
         state.modal={kind:"created-api-token",token:result.token};
         render();
@@ -2887,6 +2995,7 @@
       await load();
       toast(p.endpoint==="invite"?"邀请邮件已发送":"保存成功");
     }catch(e){toast(e.message,true);}
+    finally{m.saving=false;for(const btn of buttons)btn.disabled=false;}
   }
   async function deleteEntry(id){
     const p=pages[activeKey()],r=state.rows.find(x=>rowIdentifier(x)===id);
@@ -3066,7 +3175,8 @@
       closePickerDialog();return;
     }
     if((clickTarget?.id==="modal-overlay"||clickTarget?.closest?.("#modal-overlay"))&&!clickTarget?.closest?.(".drawer")){
-      state.modal=null;render();return;
+      if(state.modal?.saving)return;
+      if(state.modal?.previous||state.modal?.savedView)restorePreviousModal();else{state.modal=null;render();}return;
     }
     const el=event.target.closest("[data-action],[data-view]");
     if(!el)return;
@@ -3111,7 +3221,7 @@
       return;
     }
     if(a==="entity-back"){
-      state.modal=state.modal?.previous||null;render();return;
+      restorePreviousModal();return;
     }
     if(a==="entity-admin-edit"){
       const m=state.modal,record=m?.kind==="entity"&&m.entityType==="user"?m.info:null;
@@ -3184,6 +3294,7 @@
     }
     if(a==="picker-open"){await openPickerDialog(el.closest(".entity-picker"));return;}
     if(a==="picker-close"){closePickerDialog();return;}
+    if(a==="picker-page"){const picker=el.closest(".picker-dialog");if(picker)await lookupPicker(picker,Number(el.dataset.page),Number(el.dataset.direction)||1);return;}
     if(a==="picker-search"){
       const picker=el.closest(".picker-dialog")||el.closest(".entity-picker");
       if(!picker)return;
@@ -3233,7 +3344,7 @@
         addMultiPickerValue(picker,id);
         if(fromDialog){
           const q=state.pickerDialog?.dialog?.querySelector(".picker-query");
-          if(q){q.value="";q.focus();}
+          if(q){q.focus();}
         }
       }else{
         picker.querySelector(".picker-id").value=id;
@@ -3265,8 +3376,8 @@
       render();return;
     }
     if(a==="mobile-sort-dir"){
-      const order=state.sort[state.page]||{};
-      state.sort[state.page]={key:order.key||pages[activeKey()]?.columns?.[0]?.[0],dir:order.dir===-1?1:-1};
+      const order=state.sort[activeKey()]||{};
+      state.sort[activeKey()]={key:order.key||pages[activeKey()]?.columns?.[0]?.[0],dir:order.dir===-1?1:-1};
       state.pageNo=1;await load();return;
     }
     if(a==="table-details"){
@@ -3277,9 +3388,9 @@
     if(a==="table-autofit"){autoFitTableColumns();return;}
     if(a==="table-columns"){state.showAllColumns[state.page]=!state.showAllColumns[state.page];render();return;}
     if(a==="sort-table"){
-      const key=el.dataset.column,order=state.sort[state.page]||{};
+      const key=el.dataset.column,order=state.sort[activeKey()]||{};
       if(!pages[activeKey()]?.columns?.some(([column])=>column===key))return;
-      state.sort[state.page]={key,dir:order.key===key&&order.dir===1?-1:1};
+      state.sort[activeKey()]={key,dir:order.key===key&&order.dir===1?-1:1};
       state.pageNo=1;await load();return;
     }
     if(a==="storage-settings-save"){
@@ -3427,7 +3538,9 @@
     if(a==="theme"){state.theme=state.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=state.theme;localStorage.setItem("rustdesk.console.theme",state.theme);render();return;}
     if(a==="mobile-open"||a==="mobile-close"){state.mobile=a==="mobile-open";render();return;}
     if(a==="close-modal"){
-      if(state.modal?.previous){state.modal=state.modal.previous;render();return;}
+      if(state.modal?.saving)return;
+      if(state.modal?.kind==="mfa-login"){state.modal=null;await getOptions();render();return;}
+      if(state.modal?.previous||state.modal?.savedView){restorePreviousModal();return;}
       if(["public-reset-password","accept-invitation"].includes(state.modal?.kind))location.hash="#/overview";
       state.modal=null;render();return;
     }
@@ -3826,7 +3939,7 @@
     }
     if(a==="reset-password"){
       const user=state.rows.find(r=>String(r.id)===String(el.dataset.id))||(state.modal?.kind==="entity"&&state.modal.entityType==="user"&&String(state.modal.info?.id)===String(el.dataset.id)?state.modal.info:null);
-      if(user){state.modal={kind:"reset-password",user,previous:state.modal};render();}
+      if(user){state.modal={kind:"reset-password",user,previous:state.modal,savedView:saveCurrentView()};render();}
       return;
     }
     if(a==="members"||a==="anchors"){await groupMembers(el.dataset.id,a==="anchors");return;}
@@ -3880,11 +3993,15 @@
       await load();
     }catch(e){toast(e.message,true);}
   }
+  const pendingForms=new Set();
   document.addEventListener("submit",async event=>{
     const f=event.target;
     const formID=f.getAttribute("id");
     if(!["login-form","edit-form","contact-form","command-form","password-form","notification-form","client-profile-form","push-channel-form","push-stream-key-form","device-transfer-form","reset-password-form","retention-form","mail-settings-form","mail-test-form","forgot-password-form","public-password-reset-form","accept-invitation-form","mfa-login-form","mfa-activate-form","mfa-confirm-form","email-verification-form"].includes(formID))return;
     event.preventDefault();
+    const submission=accountEpoch+":"+formID;if(pendingForms.has(submission))return;pendingForms.add(submission);
+    const submitter=event.submitter;if(submitter)submitter.disabled=true;
+    try{
     if(formID==="mfa-login-form"){
       const pending=state.modal;
       if(pending?.kind!=="mfa-login")return;
@@ -3895,8 +4012,9 @@
           secret:pending.secret,tfaCode:f.elements.code.value.trim(),
           verificationCode:f.elements.code.value.trim(),platform:"web"
         });
+        if(state.modal!==pending)return;
         if(!result?.token)throw Error("登录未返回访问令牌");
-        state.modal=null;state.token=result.token;
+        state.modal=null;setAccountToken(result.token);
         saveConsoleToken(result.token);
         state.user=result;state.isAdmin=Array.isArray(result.route_names)&&result.route_names.includes("*");
         if(returnToWebClient())return;
@@ -4086,6 +4204,7 @@
         toast("密码已修改，请重新登录");await logout();
       }catch(e){toast(e.message,true);}
     }
+    }finally{pendingForms.delete(submission);if(submitter)submitter.disabled=false;}
   });
   document.addEventListener("input",event=>{
     const el=event.target;
@@ -4106,7 +4225,8 @@
       state.query=el.value;clearTimeout(debounce);
       const p=pages[activeKey()];
       if(state.page==="shared"||p.search){
-        debounce=setTimeout(()=>{state.pageNo=1;load();},350);
+        const page=activeKey(),epoch=accountEpoch;
+        debounce=setTimeout(()=>{if(page===activeKey()&&epoch===accountEpoch){state.pageNo=1;load();}},350);
       }else{
         const pos=el.selectionStart;const value=el.value;render();
         const restored=document.getElementById("table-search");if(restored){restored.focus();restored.value=value;restored.setSelectionRange(pos,pos);}
@@ -4134,12 +4254,8 @@
       form.querySelectorAll('.entity-picker[data-picker-dep="'+el.name+'"]').forEach(picker=>{
         const current=Object.fromEntries(new FormData(form));
         const kind=lookupKind(picker.dataset.pickerField,current);
-        picker.dataset.picker=kind;
-        picker.querySelector(".picker-id").value=kind==="all"?(picker.dataset.pickerField==="target_id"?"":"0"):"";
-        picker.querySelector(".picker-trigger-label").textContent=kind==="all"?"适用于全部对象":"点击选择"+(lookupLabels[kind]||"对象");
-        picker.querySelectorAll('[data-action="picker-open"],[data-action="picker-clear"]').forEach(btn=>btn.disabled=kind==="all");
-        picker.querySelector(".picker-results").hidden=true;
-        picker.querySelector(".picker-selection").textContent=kind==="all"?"适用于全部对象":"请搜索并选择"+(lookupLabels[kind]||"对象");
+        const field=picker.dataset.pickerField,id=picker.querySelector(".picker-id").id;
+        picker.outerHTML=pickerField(field,"",false,current,id);
       });
     }
     if(el.classList.contains("pager-size")){
@@ -4150,9 +4266,9 @@
       if(state.page==="server"){render();return;}
       await load();return;
     }
-    if(el.id==="table-sort-column"){state.sort[state.page]={key:el.value,dir:1};state.pageNo=1;await load();return;}
+    if(el.id==="table-sort-column"){state.sort[activeKey()]={key:el.value,dir:1};state.pageNo=1;await load();return;}
     if(el.id==="mobile-sort-column"){
-      state.sort[state.page]={key:el.value,dir:1};
+      state.sort[activeKey()]={key:el.value,dir:1};
       state.pageNo=1;await load();return;
     }
     if(el.id==="settings-category"){state.settingsCategory=el.value;render();return;}
@@ -4164,21 +4280,19 @@
     if(el.id==="shared-source-type"){state.sourceType=el.value;state.sourceId="0";state.pageNo=1;await load();}
     if(el.id==="shared-source-id"){if(el.value==="0"){state.sourceId="0";}else{const parts=el.value.split(":");state.sourceType=parts[0];state.sourceId=parts[1];}state.pageNo=1;await load();}
   });
-  let syncingExternalSession=false;
   async function receiveLoginFromOtherTab(){
     const token=localStorage.getItem(consoleTokenKey)||"";
-    if(!token||token===state.token||syncingExternalSession)return;
-    syncingExternalSession=true;
-    state.token=token;state.user=null;state.ssoError="";
+    if(!token||token===state.token)return;
+    setAccountToken(token);
     sessionStorage.removeItem("rustdesk.console.oidc");
+    const epoch=accountEpoch;
     try{await bootstrap();}
-    catch(error){state.ssoError="无法恢复登录会话："+error.message;render();}
-    finally{syncingExternalSession=false;}
+    catch(error){if(epoch===accountEpoch){state.ssoError="无法恢复登录会话："+error.message;render();}}
   }
   window.addEventListener("storage",event=>{
     if(event.key!==consoleTokenKey)return;
     if(!event.newValue){
-      state.token="";state.user=null;state.isAdmin=false;
+      setAccountToken("");
       sessionStorage.removeItem(consoleTokenKey);render();
       return;
     }
@@ -4192,7 +4306,7 @@
       if(!hash.startsWith(prefix))continue;
       const token=new URLSearchParams(hash.slice(hash.indexOf("?")+1)).get("token");
       if(token){
-        state.token="";state.user=null;clearConsoleToken();
+        setAccountToken("");clearConsoleToken();
         state.modal={kind,token};render();
       }
       return;
@@ -4201,7 +4315,8 @@
     const viewName=hash.replace(/^#\/?/,"").split("?")[0];
     const params=new URLSearchParams(hash.split("?")[1]||"");
     const type=params.get("entity"),id=params.get("value");
-    if(available(viewName)&&state.page!==viewName){
+    if(available(viewName)&&(state.page!==viewName||state.query!==(params.get("search")||""))){
+      clearTimeout(debounce);
       state.page=viewName;
       state.pageNo=1;
       state.query=params.get("search")||"";
@@ -4213,7 +4328,7 @@
       if(viewName==="addressbooks")state.bookTab="entries";
       render();
       load().then(()=>{
-        if(["device","user"].includes(type)&&id)openEntityDetail(type,id,id);
+        if(state.page===viewName&&location.hash===hash&&["device","user"].includes(type)&&id)openEntityDetail(type,id,id);
       });
       return;
     }

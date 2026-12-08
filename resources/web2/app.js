@@ -5,8 +5,10 @@
   const read = key => localStorage.getItem(key)||"";
   const linkedDevice=new URLSearchParams(window.location.search||"");
   const initialDeviceId=String(linkedDevice.get("id")||"").trim();
-  const state = { token:sessionStorage.getItem("rustdesk.console.token")||localStorage.getItem("rustdesk.console.token")||"",captchaId:"",ready:false,defaultsLoaded:false,
+  const tokenKey="rustdesk.console.token";
+  const state = { token:localStorage.getItem(tokenKey)||sessionStorage.getItem(tokenKey)||"",captchaId:"",pendingMfa:null,ready:false,defaultsLoaded:false,
     pageFullscreen:false,autoConnect:Boolean(initialDeviceId),activeName:String(linkedDevice.get("name")||"").slice(0,160) };
+  if(state.token)sessionStorage.setItem(tokenKey,state.token);
   const config = {
     host: el("v2-host"), key: el("v2-key"), id: el("v2-id")
   };
@@ -48,6 +50,8 @@
     el("v2-performance-status").textContent="连接后显示帧率与浏览器视频处理时间。";
     config.id.value=chosen.id;
     config.host.value=chosen.host;
+    config.key.value=chosen.key;
+    el("v2-webrtc").checked=chosen.webrtc;
     state.activeName=chosen.name;
     selectedMode=chosen.mode;
     renderModeTabs();
@@ -663,13 +667,19 @@
   syncFullscreen();
   function sanitize(s){return String(s===undefined||s===null?"":s).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));}
   async function request(path, method="GET", body){
-    const headers={"Accept":"application/json"};
+    const headers={"Accept":"application/json","Accept-Language":"zh-CN"};
     if(state.token)headers["api-token"]=state.token;
     if(body!==undefined)headers["Content-Type"]="application/json";
-    const res=await fetch("/api/admin"+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:"same-origin"});
-    let data=await res.json();
-    if(!res.ok||typeof data.code==="number"&&data.code!==0)throw Error(data.message||data.error||"请求失败");
+    const ctl=typeof AbortController==="function"?new AbortController():null,timer=ctl?window.setTimeout(()=>ctl.abort(),18000):null;
+    try{
+    const res=await fetch("/api/admin"+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:ctl?.signal,credentials:"same-origin"});
+    let data={};try{data=await res.json();}catch{if(res.ok)throw Error("服务器返回的数据无法读取");}
+    if(!res.ok||typeof data.code==="number"&&data.code!==0){
+      const error=Error(data.error||data.message||"HTTP "+res.status);
+      error.httpStatus=res.status;error.apiCode=data.code;throw error;
+    }
     return data.data===undefined?data:data.data;
+    }catch(error){if(error.name==="AbortError")throw Error("请求超时");throw error;}finally{if(timer!==null)window.clearTimeout(timer);}
   }
   function ownerAvatar(peer){
     const span=document.createElement("span");span.className="webclient-user-avatar";span.setAttribute("aria-hidden","true");
@@ -695,8 +705,10 @@
       if(!initialDeviceId&&!config.host.value.trim())serverSettings.open=true;
       return;
     }
+    const token=state.token;
     try{
       const server=await request("/config/server");
+      if(token!==state.token)return;
       if(!config.host.value.trim()&&server.id_server){
         config.host.value=String(server.id_server);
         store("custom-rendezvous-server",config.host.value);
@@ -706,20 +718,34 @@
         store("key",config.key.value);
       }
     }catch(err){
+      if(token!==state.token)return;
       message("无法自动读取服务器信息，请手动填写连接设置。");
     }
     if(!initialDeviceId&&!config.host.value.trim())serverSettings.open=true;
   }
+  let deviceLoadSequence=0,sharedPage=1,sharedTotal=0;
+  function syncSharedPager(){
+    const pager=el("v2-shared-pager"),prev=el("v2-shared-prev"),next=el("v2-shared-next"),label=el("v2-shared-page");
+    if(pager)pager.hidden=!state.token||sharedTotal<=100;
+    if(prev)prev.disabled=sharedPage<=1;if(next)next.disabled=sharedPage*100>=sharedTotal;
+    if(label)label.textContent=sharedPage+" / "+Math.max(1,Math.ceil(sharedTotal/100));
+  }
+  el("v2-shared-prev")?.addEventListener("click",()=>{if(sharedPage>1){sharedPage--;loadDevices();}});
+  el("v2-shared-next")?.addEventListener("click",()=>{if(sharedPage*100<sharedTotal){sharedPage++;loadDevices();}});
   async function loadDevices(){
+    const sequence=++deviceLoadSequence,token=state.token;
+    const current=()=>sequence===deviceLoadSequence&&token===state.token;
     const info=el("shared-info"),list=el("shared-items"),login=el("shared-login");
-    info.textContent="正在读取共享设备…";list.replaceChildren();
+    info.textContent="正在读取共享设备…";
     if(!state.token){
-      login.hidden=false; info.textContent="登录后可查看联系人和群组公开的设备。";return;
+      sharedPage=1;sharedTotal=0;syncSharedPager();list.replaceChildren();login.hidden=false; info.textContent="登录后可查看联系人和群组公开的设备。";return;
     }
     try {
-      const result=await request("/shared_devices/list?page=1&page_size=100");
-      login.hidden=true;
-      info.textContent=result.total?"共 "+result.total+" 台共享设备":"暂无共享设备";
+      const result=await request("/shared_devices/list?page="+sharedPage+"&page_size=100");
+      if(!current())return;
+      sharedTotal=Number(result.total)||0;
+      const last=Math.max(1,Math.ceil(sharedTotal/100));if(sharedPage>last){sharedPage=last;return loadDevices();}
+      syncSharedPager();login.hidden=true;
       const devices=result.list||[];
       let statuses={};
       if(devices.length){
@@ -732,6 +758,9 @@
           statuses={};
         }
       }
+      if(!current())return;
+      list.replaceChildren();
+      info.textContent=result.total?"共 "+result.total+" 台共享设备":"暂无共享设备";
       for(const item of devices){
         const card=document.createElement("div");card.className="device";
         const left=document.createElement("span");left.className="device-description";
@@ -764,45 +793,59 @@
         card.append(left,connect);
         list.append(card);
       }
-    }catch(e){state.token="";sessionStorage.removeItem("rustdesk.console.token");login.hidden=false;info.textContent="读取共享设备失败："+e.message;}
+    }catch(e){
+      if(!current())return;
+      if(e.apiCode===403||[401,403].includes(e.httpStatus)){
+        state.token="";sessionStorage.removeItem(tokenKey);
+        if(localStorage.getItem(tokenKey)===token)localStorage.removeItem(tokenKey);
+        sharedPage=1;sharedTotal=0;syncSharedPager();list.replaceChildren();el("v2-device-results").replaceChildren();login.hidden=false;
+        await Promise.allSettled([setupLoginOptions(),showCaptcha()]);
+      }
+      if(sequence===deviceLoadSequence)info.textContent="读取共享设备失败："+e.message;
+    }
   }
   async function setupLoginOptions(){
     try {
       const options=await request("/login-options");
       const sso=el("sso-login-link");
       sso.hidden=!Array.isArray(options.ops)||options.ops.length===0;
+      el("shared-login-form").hidden=!!options.disable_pwd;
       if(options.disable_pwd){
-        el("shared-login-form").hidden=true;
-        if(sso.hidden)el("shared-info").textContent="当前没有可用的登录方式，请联系管理员。";
+        if(sso.hidden)el("shared-info").textContent="密码登录已关闭，请在控制台使用 Passkey 登录。";
       }
     }catch(err){message("无法获取登录方式："+err.message);}
   }
+  let captchaSequence=0;
   async function showCaptcha(){
+    const sequence=++captchaSequence;
     try{
       const options=await request("/login-options");
-      if(!options.need_captcha)return;
+      if(sequence!==captchaSequence)return;
+      if(!options.need_captcha){state.captchaId="";el("v2-captcha").hidden=true;el("v2-captcha").querySelector('input[name="captcha_id"]').value="";return;}
       const data=(await request("/captcha")).captcha;
+      if(sequence!==captchaSequence)return;
       state.captchaId=data.id;
       el("v2-captcha").hidden=false;
       el("v2-captcha-image").src=data.b64.startsWith("data:")?data.b64:"data:image/png;base64,"+data.b64;
       el("v2-captcha").querySelector('input[name="captcha_id"]').value=data.id;
+      if(el("v2-captcha-text"))el("v2-captcha-text").value="";
     }catch{}
   }
   function connectToDevice(mode=selectedMode){
     const host=config.host.value.trim(),key=config.key.value.trim(),id=config.id.value.trim();
     if(!modes[mode])return;
-    if(!host||!id){message("请填写服务器和设备 ID");return;}
-    store("custom-rendezvous-server",host);store("rendezvous-server",host);
-    store("key",key);store("id",id);store("remote-id",id);
-    sessionStorage.setItem("rustdesk.webclient.webrtc",el("v2-webrtc").checked?"Y":"N");
-
-    updateDeviceIdentity();
+    if(!host||!id){if(!host){serverSettings.open=true;config.host.focus();}else config.id.focus();message("请填写服务器和设备 ID");return;}
+    const webrtc=el("v2-webrtc").checked;
+    sessionStorage.setItem("rustdesk.webclient.webrtc",webrtc?"Y":"N");
     const sessionKey=host+"|"+id+"|"+mode;
     if(sessions.has(sessionKey)){
+      const chosen=sessions.get(sessionKey);
       showSession(sessionKey);
-      message("已切换至："+id);
+      message(chosen.key!==key||chosen.webrtc!==webrtc?"已切换至现有连接。如需应用新的服务器设置，请先断开该连接。":"已切换至："+id);
       return;
     }
+    store("custom-rendezvous-server",host);store("rendezvous-server",host);
+    store("key",key);store("id",id);store("remote-id",id);
     let frame;
     if(!firstClientInUse){
       frame=firstClient;
@@ -815,10 +858,11 @@
       watchClient(frame);
       sessionPanels.append(frame);
     }
-    const session={id,host,name:state.activeName||id,mode,frame};
+    const session={id,host,key,webrtc,name:state.activeName||id,mode,frame};
     sessions.set(sessionKey,session);
     frame.title=session.name+" · "+modes[mode].label+" · RustDesk";
     frame.name="rustdesk-peer:"+id;
+    Object.assign(frame.dataset,{rustdeskHost:host,rustdeskKey:key,rustdeskWebrtc:webrtc?"Y":"N"});
     frame.src="/webclient/#/"+modes[mode].route+"/"+encodeURIComponent(id);
     showSession(sessionKey);
     message("正在通过 RustDesk 连接："+id);
@@ -867,7 +911,7 @@
   let lookupSequence=0;
   async function searchDevices(){
     const term=el("v2-device-query").value.trim(),target=el("v2-device-results");
-    const sequence=++lookupSequence;
+    const sequence=++lookupSequence,token=state.token;
     if(term.length<2){target.textContent="请至少输入两个字符以搜索设备。";return;}
     if(!state.token){target.textContent="登录后可搜索名下设备及共享设备。";return;}
     target.textContent="正在搜索设备…";
@@ -876,7 +920,7 @@
         request("/my/peer/list?page=1&page_size=30&keyword="+encodeURIComponent(term)),
         request("/shared_devices/list?page=1&page_size=30&search="+encodeURIComponent(term))
       ]);
-      if(sequence!==lookupSequence)return;
+      if(sequence!==lookupSequence||token!==state.token)return;
       const devices=new Map();
       for(const peer of [...(owned.list||[]),...(shared.list||[])]){
         if(peer.id&&!devices.has(String(peer.id)))devices.set(String(peer.id),peer);
@@ -889,7 +933,7 @@
           statuses=data.device_status||{};
         }catch{}
       }
-      if(sequence!==lookupSequence)return;
+      if(sequence!==lookupSequence||token!==state.token)return;
       target.replaceChildren();
       if(!found.length){target.textContent="没有找到匹配的设备，请尝试其他信息。";return;}
       for(const peer of found){
@@ -914,32 +958,64 @@
         row.append(label,choose);target.append(row);
       }
     }catch(error){
-      if(sequence===lookupSequence)target.textContent="设备搜索失败："+error.message;
+      if(sequence===lookupSequence&&token===state.token)target.textContent="设备搜索失败："+error.message;
     }
   }
   el("v2-search-device").addEventListener("click",searchDevices);
   el("v2-device-query").addEventListener("keydown",event=>{
     if(event.key==="Enter"){event.preventDefault();searchDevices();}
   });
-  el("sso-login-link").addEventListener("click",()=>{
-    sessionStorage.setItem("rustdesk.console.return","/webclient2/");
+  function loginReturnPath(){
+    const id=config.id.value.trim();if(!id)return "/webclient2/";
+    const params=new URLSearchParams({id});if(state.activeName)params.set("name",state.activeName);
+    return "/webclient2/?"+params.toString();
+  }
+  for(const link of [el("sso-login-link"),el("v2-console-login")])link?.addEventListener("click",()=>{
+    const target=loginReturnPath();sessionStorage.setItem("rustdesk.console.return",target);
+    if(target.includes("?"))link.href="/_admin/#/login?return=webclient2&"+target.split("?")[1];
   });
+  function setMfa(pending){
+    state.pendingMfa=pending;
+    const passwordFields=el("v2-password-fields"),mfa=el("v2-mfa-fields"),code=el("v2-mfa-code");
+    if(passwordFields){passwordFields.hidden=!!pending;for(const input of passwordFields.querySelectorAll("input"))input.disabled=!!pending;}
+    if(mfa)mfa.hidden=!pending;
+    if(code){code.disabled=!pending;code.required=!!pending;code.value="";if(pending)code.focus();}
+    if(pending){const label=el("v2-mfa-label");if(label)label.textContent=pending.method==="email_check"?"邮箱验证码":"动态验证码或一次性恢复码";}
+    if(el("v2-login-submit"))el("v2-login-submit").textContent=pending?"完成双重认证":"登录以查看共享设备";
+  }
+  el("v2-mfa-cancel")?.addEventListener("click",()=>{setMfa(null);showCaptcha();});
+  el("v2-captcha-refresh")?.addEventListener("click",showCaptcha);
   el("shared-login-form").addEventListener("submit",async e=>{
     e.preventDefault();
     const form=e.currentTarget;
-    const submit=form.querySelector("button[type=submit]");submit.disabled=true;
+    const submit=form.querySelector("button[type=submit]");if(submit.disabled)return;submit.disabled=true;
+    const token=state.token;
     try{
-      const body=Object.fromEntries(new FormData(form).entries());
-      body.platform="web";
-      const result=await request("/login","POST",body);
-      if(!result.token)throw Error("登录未返回令牌");
-      state.token=result.token;
-      sessionStorage.setItem("rustdesk.console.token",result.token);
-
-      await loadConnectionDefaults();
-      await loadDevices();
-    }catch(err){el("shared-info").textContent="登录失败："+err.message;await showCaptcha();}
+      const body=Object.fromEntries(new FormData(form).entries()),pending=state.pendingMfa;
+      const payload=pending?{username:pending.username,secret:pending.secret,type:pending.method==="email_check"?"email_code":"tfa_code",tfaCode:String(body.code||"").trim(),verificationCode:String(body.code||"").trim(),platform:"web"}:{...body,platform:"web"};
+      const result=await request("/login","POST",payload);
+      if(token!==state.token||pending!==state.pendingMfa)return;
+      if(result?.type==="tfa_check"||result?.type==="email_check"){
+        if(!result.secret||!result.user?.name)throw Error("双重认证请求不完整");
+        setMfa({username:result.user.name,secret:result.secret,method:result.tfa_type||result.type});
+        if(el("v2-pass"))el("v2-pass").value="";
+        el("shared-info").textContent="请输入验证码以完成登录";return;
+      }
+      if(!result?.token)throw Error("登录未返回令牌");
+      setMfa(null);state.token=result.token;
+      localStorage.setItem(tokenKey,result.token);sessionStorage.setItem(tokenKey,result.token);
+      if(el("v2-pass"))el("v2-pass").value="";
+      await loadConnectionDefaults();attemptAutoConnect();await loadDevices();
+    }catch(err){if(token===state.token){el("shared-info").textContent="登录失败："+err.message;if(!state.pendingMfa)await showCaptcha();}}
     finally{submit.disabled=false;}
+  });
+  window.addEventListener("storage",event=>{
+    if(event.key!==tokenKey)return;
+    const token=event.newValue||"";if(token===state.token)return;
+    state.token=token;setMfa(null);captchaSequence++;lookupSequence++;deviceLoadSequence++;sharedPage=1;sharedTotal=0;syncSharedPager();
+    el("shared-items").replaceChildren();el("v2-device-results").replaceChildren();
+    if(token){sessionStorage.setItem(tokenKey,token);loadConnectionDefaults().then(loadDevices);}
+    else{sessionStorage.removeItem(tokenKey);loadDevices();setupLoginOptions();showCaptcha();}
   });
   localStorage.removeItem("access_token");
   loadConnectionDefaults().then(()=>{

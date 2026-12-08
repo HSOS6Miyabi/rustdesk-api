@@ -6,7 +6,8 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const source = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+const source = fs.readFileSync(path.join(__dirname, "app.js"), "utf8")
+  .replace("  localStorage.removeItem(\"access_token\");", "  window.testHooks={state,loadDevices};\n  localStorage.removeItem(\"access_token\");");
 
 function storage(initial = {}) {
   const values = new Map(Object.entries(initial));
@@ -29,7 +30,7 @@ function createElement(id = "") {
     remove() { this.removed = true; },
     replaceChildren(...items) { this.children = items; },
     focus() {}, scrollIntoView() {},
-    querySelector() { return createElement(); }
+    querySelector() { return createElement(); },querySelectorAll(){return [];}
   };
 }
 
@@ -38,6 +39,7 @@ function fixture(options = {}) {
     "v2-host", "v2-key", "v2-id", "v2-server-settings", "v2-message","v2-performance-status",
     "engine-state", "shared-info", "shared-items", "shared-login",
     "shared-login-form", "sso-login-link", "connect-form", "v2-disconnect",
+    "v2-password-fields","v2-mfa-fields","v2-mfa-code","v2-mfa-label","v2-mfa-cancel","v2-login-submit","v2-pass","v2-captcha-text","v2-console-login","v2-captcha-refresh","v2-shared-pager","v2-shared-prev","v2-shared-next","v2-shared-page",
     "v2-refresh", "v2-captcha", "v2-captcha-image", "v2-webrtc",
     "v2-page-fullscreen", "v2-screen-fullscreen", "v2-fullscreen-exit", "v2-native-client", "v2-clear-password",
     "v2-download-clipboard","v2-clipboard-toggle","v2-clipboard-copy","v2-clipboard-status",
@@ -121,11 +123,12 @@ function fixture(options = {}) {
     createTextNode(content){return {textContent:String(content)};}
   };
   stage.requestFullscreen=async()=>{document.fullscreenElement=stage;docEvents.fullscreenchange?.();};
-  const fetch = async (url) => {
+  const fetch = async (url,requestOptions) => {
     const u = new URL(String(url), "https://example.test");
     const endpoint = u.pathname.replace(/^\/api\/admin/, "");
     apiCalls.push(endpoint);
-    if(endpoint==="/shared_devices/list"&&!options.token){
+    const intercepted=await options.beforeRequest?.(endpoint,requestOptions,u);if(intercepted)return intercepted;
+    if(endpoint==="/shared_devices/list"&&!requestOptions?.headers?.["api-token"]){
       return {ok:false,status:403,async json(){return {message:"Unauthenticated"};}};
     }
     if(endpoint==="/config/server"&&options.failServerConfig){
@@ -138,6 +141,7 @@ function fixture(options = {}) {
   };
   vm.runInNewContext(source,{
     window, document, fetch, sessionStorage, localStorage, URL, URLSearchParams, TextEncoder,
+    FormData:class {constructor(form){this.form=form;}entries(){return Object.entries(this.form.values||{});}},
     MutationObserver: class {observe(){}disconnect(){}},
     console
   }, {filename:"resources/web2/app.js"});
@@ -147,7 +151,7 @@ function fixture(options = {}) {
       if(!timer.cancelled)timer.callback();
     }
   };
-  return {elements,sessionStorage,localStorage,apiCalls,assigned,document,stage,docEvents,
+  return {hooks:window.testHooks,elements,sessionStorage,localStorage,apiCalls,assigned,document,stage,docEvents,
     frameEvents,bridgeCommands,window,settle,flushLongTimers};
 }
 
@@ -795,4 +799,55 @@ test("linked WebClient settings remain collapsed when the account has no saved s
   const html=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
   assert.match(html,/<details id="v2-server-settings" class="server-settings">/);
   assert.doesNotMatch(html,/<details id="v2-server-settings"[^>]*\sopen>/);
+});
+
+
+const responseData=data=>({ok:true,status:200,async json(){return {code:0,data};}});
+for(const method of ["tfa_check","email_check"]){
+  test("WebClient completes "+method+" authentication",async()=>{
+    const payloads=[];const app=fixture({disablePwd:false,beforeRequest(endpoint,options){
+      if(endpoint!=="/login")return;
+      const body=JSON.parse(options.body);payloads.push(body);
+      return responseData(payloads.length===1?{type:method,secret:"challenge",user:{name:"alice"}}:{token:"authenticated-token"});
+    }});await app.settle();const form=app.elements.get("shared-login-form");
+    form.values={username:"alice",password:"password"};await form.listeners.submit({preventDefault(){},currentTarget:form});
+    assert.equal(app.elements.get("v2-mfa-fields").hidden,false);assert.equal(app.elements.get("v2-password-fields").hidden,true);
+    form.values={code:"123456"};await form.listeners.submit({preventDefault(){},currentTarget:form});
+    assert.equal(payloads[1].type,method==="email_check"?"email_code":"tfa_code");assert.equal(payloads[1].secret,"challenge");assert.equal(payloads[1].tfaCode,"123456");
+    assert.equal(app.localStorage.getItem("rustdesk.console.token"),"authenticated-token");assert.equal(app.elements.get("shared-login").hidden,true);
+  });
+}
+
+test("concurrent shared-device refreshes display only the newest response",async()=>{
+  let race=false;const resolvers=[];const app=fixture({token:"token",beforeRequest:endpoint=>race&&endpoint==="/shared_devices/list"?new Promise(resolve=>resolvers.push(resolve)):undefined});await app.settle();race=true;
+  const first=app.hooks.loadDevices(),second=app.hooks.loadDevices();await app.settle();
+  resolvers[1](responseData({total:1,list:[{id:"new"}]}));await app.settle();
+  resolvers[0](responseData({total:1,list:[{id:"old"}]}));await Promise.all([first,second]);
+  const list=app.elements.get("shared-items");assert.equal(list.children.length,1);assert.equal(list.children[0].children[0].children[0].children[1].textContent,"new");
+});
+
+test("a temporary shared-device service error retains the login session",async()=>{
+  let fail=false;const app=fixture({token:"token",beforeRequest:endpoint=>fail&&endpoint==="/shared_devices/list"?{ok:false,status:503,async json(){return {error:"Unavailable"};}}:undefined});await app.settle();
+  fail=true;await app.hooks.loadDevices();assert.equal(app.sessionStorage.getItem("rustdesk.console.token"),"token");assert.equal(app.hooks.state.token,"token");
+  fail=false;await app.hooks.loadDevices();assert.match(app.elements.get("shared-info").textContent,/共 1 台/);
+});
+
+test("connection tabs restore their own server public key and WebRTC preference",async()=>{
+  const app=fixture({token:"token"});await app.settle();const el=id=>app.elements.get(id),form=el("connect-form"),submit=()=>form.listeners.submit({preventDefault(){}});
+  el("v2-id").value="first";el("v2-host").value="server-a";el("v2-key").value="key-A";el("v2-webrtc").checked=false;submit();
+  el("v2-id").value="second";el("v2-host").value="server-b";el("v2-key").value="key-B";el("v2-webrtc").checked=true;submit();
+  const firstTab=el("v2-session-tabs").children[0].children[0];firstTab.listeners.click();
+  assert.equal(el("v2-host").value,"server-a");assert.equal(el("v2-key").value,"key-A");assert.equal(el("v2-webrtc").checked,false);
+  assert.equal(el("v2-native-client").dataset.rustdeskKey,"key-A");assert.equal(el("v2-session-panels").children[0].dataset.rustdeskKey,"key-B");
+  el("v2-mode-file").listeners.click();assert.equal(app.localStorage.getItem("key"),"key-A");
+});
+
+test("shared device paging reaches records after the first hundred devices",async()=>{
+  const app=fixture({token:"token",beforeRequest(endpoint,_options,url){
+    if(endpoint!=="/shared_devices/list")return;
+    const page=Number(url.searchParams.get("page"));return responseData({total:101,list:[{id:page===1?"first":"last"}]});
+  }});await app.settle();assert.equal(app.elements.get("v2-shared-pager").hidden,false);
+  app.elements.get("v2-shared-next").listeners.click();await app.settle();
+  assert.equal(app.elements.get("v2-shared-page").textContent,"2 / 2");assert.equal(app.elements.get("v2-shared-next").disabled,true);
+  assert.equal(app.elements.get("shared-items").children[0].children[0].children[0].children[1].textContent,"last");
 });
