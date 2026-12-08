@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"gorm.io/gorm"
 )
 
 type Ab struct {
@@ -49,19 +50,22 @@ func anchorDirectoryScope(user *model.User) (map[uint]bool, bool, error) {
 func (a *Ab) Ab(c *gin.Context) {
 	user := service.AllService.UserService.CurUser(c)
 
-	al := service.AllService.AddressBookService.ListByUserIdAndCollectionId(user.Id, 0, 1, 1000)
-	tags := service.AllService.TagService.ListByUserIdAndCollectionId(user.Id, 0)
+	peers, tags, err := service.ReadNativeDefaultAddressBook(user.Id)
+	if err != nil {
+		response.Error(c, "Address book unavailable")
+		return
+	}
 
 	tagColors := map[string]uint{}
 	//将tags中的name转成一个以逗号分割的字符串
-	var tagNames []string
-	for _, tag := range tags.Tags {
+	tagNames := make([]string, 0, len(tags))
+	for _, tag := range tags {
 		tagNames = append(tagNames, tag.Name)
 		tagColors[tag.Name] = tag.Color
 	}
 	tgc, _ := json.Marshal(tagColors)
 	res := &api.AbList{
-		Peers:     al.AddressBooks,
+		Peers:     peers,
 		Tags:      tagNames,
 		TagColors: string(tgc),
 	}
@@ -140,8 +144,12 @@ func (a *Ab) PTags(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
-	tags := service.AllService.TagService.ListByUserIdAndCollectionId(uid, cid)
-	c.JSON(http.StatusOK, tags.Tags)
+	tags, err := service.ReadNativeAddressBookTags(uid, cid)
+	if err != nil {
+		response.Error(c, "Address book tags unavailable")
+		return
+	}
+	c.JSON(http.StatusOK, tags)
 }
 
 // TagAdd
@@ -325,17 +333,9 @@ func (a *Ab) TagDel(c *gin.Context) {
 		return
 	}
 
-	for _, name := range *t {
-		tag := service.AllService.TagService.InfoByUserIdAndNameAndCollectionId(uid, name, cid)
-		if tag == nil || tag.Id == 0 {
-			response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
-			return
-		}
-		err = service.AllService.TagService.Delete(tag)
-		if err != nil {
-			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
-			return
-		}
+	if err := service.DeleteNativeAddressBookTags(uid, cid, *t); err != nil {
+		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		return
 	}
 	c.String(http.StatusOK, "")
 }
@@ -476,43 +476,32 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 
 // ParseGuid
 func (a *Ab) ParseGuid(guid string) (gid, uid, cid uint) {
-	//用-切割 guid
-	guids := strings.Split(guid, "-")
-	if len(guids) < 2 {
+	parts := strings.Split(guid, "-")
+	if len(parts) != 2 && len(parts) != 3 {
 		return 0, 0, 0
 	}
-	if len(guids) != 3 {
-		cid = 0
-	} else {
-		s, err := strconv.Atoi(guids[2])
-		if err != nil {
+	values := make([]uint, len(parts))
+	for i, part := range parts {
+		value, err := strconv.ParseUint(part, 10, strconv.IntSize)
+		if err != nil || strconv.FormatUint(value, 10) != part {
 			return 0, 0, 0
 		}
-		cid = uint(s)
+		values[i] = uint(value)
 	}
-	g, err := strconv.Atoi(guids[0])
-	if err != nil {
-		return 0, 0, 0
-	}
-	gid = uint(g)
-	u, err := strconv.Atoi(guids[1])
-	if err != nil {
-		return 0, 0, 0
-	}
-	uid = uint(u)
-	return
+	if len(values) == 3 { cid = values[2] }
+	return values[0], values[1], cid
 }
 
 // ComposeGuid
 func (a *Ab) ComposeGuid(gid, uid, cid uint) string {
-	return strconv.Itoa(int(gid)) + "-" + strconv.Itoa(int(uid)) + "-" + strconv.Itoa(int(cid))
+	return strconv.FormatUint(uint64(gid), 10) + "-" + strconv.FormatUint(uint64(uid), 10) + "-" + strconv.FormatUint(uint64(cid), 10)
 }
 
 // CheckGuid
 func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err error) {
 	gid, uid, cid = a.ParseGuid(guid)
 	err = nil
-	if gid == 0 || uid == 0 {
+	if cu == nil || cu.Id == 0 || gid == 0 || uid == 0 {
 		err = errors.New("ParamsError")
 		return
 	}
@@ -522,7 +511,7 @@ func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err err
 	} else {
 		u = service.AllService.UserService.InfoById(uid)
 	}
-	if u == nil || u.Id == 0 {
+	if u == nil || u.Id == 0 || u.Status != model.COMMON_STATUS_ENABLE {
 		err = errors.New("ParamsError")
 		return
 	}
@@ -555,6 +544,22 @@ func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err err
 	return
 }
 
+func nativeAddressBookPage(c *gin.Context) (uint, uint, error) {
+	var query struct {
+		Current uint `form:"current"`
+		PageSize uint `form:"pageSize"`
+	}
+	if err := c.ShouldBindQuery(&query); err != nil {
+		return 0, 0, err
+	}
+	if query.PageSize > service.MaxPageSize {
+		return 0, 0, errors.New("pageSize exceeds maximum")
+	}
+	if query.Current == 0 { query.Current = 1 }
+	if query.PageSize == 0 { query.PageSize = service.MaxPageSize }
+	return query.Current, query.PageSize, nil
+}
+
 // Peers
 // @Tags 地址[Personal]
 // @Summary 地址列表
@@ -583,7 +588,18 @@ func (a *Ab) Peers(c *gin.Context) {
 		return
 	}
 
-	al := service.AllService.AddressBookService.ListByUserIdAndCollectionId(uid, cid, 1, 1000)
+	page, size, err := nativeAddressBookPage(c)
+	if err != nil {
+		response.Error(c, err.Error())
+		return
+	}
+	al, err := service.AllService.AddressBookService.ListWithError(page, size, func(tx *gorm.DB) {
+		tx.Where("user_id = ? AND collection_id = ?", uid, cid)
+	})
+	if err != nil {
+		response.Error(c, "Address book unavailable")
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"total":            al.Total,
 		"data":             al.AddressBooks,
@@ -630,12 +646,17 @@ func (a *Ab) PeerAdd(c *gin.Context) {
 	f.UserId = uid
 	ab := f.ToAddressBook()
 	ab.CollectionId = cid
+	ab.RowId = 0
+	if strings.TrimSpace(ab.Id) == "" {
+		response.Error(c, "Device ID is required")
+		return
+	}
 	if ab.Platform == "" || ab.Username == "" || ab.Hostname == "" {
 		peer := service.AllService.PeerService.FindById(ab.Id)
 		if peer.RowId != 0 {
-			ab.Platform = service.AllService.AddressBookService.PlatformFromOs(peer.Os)
-			ab.Username = peer.Username
-			ab.Hostname = peer.Hostname
+			if ab.Platform == "" { ab.Platform = service.AllService.AddressBookService.PlatformFromOs(peer.Os) }
+			if ab.Username == "" { ab.Username = peer.Username }
+			if ab.Hostname == "" { ab.Hostname = peer.Hostname }
 		}
 	}
 
@@ -679,17 +700,9 @@ func (a *Ab) PeerDel(c *gin.Context) {
 		return
 	}
 
-	for _, id := range *f {
-		ab := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, id, cid)
-		if ab == nil || ab.RowId == 0 {
-			response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
-			return
-		}
-		err = service.AllService.AddressBookService.Delete(ab)
-		if err != nil {
-			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
-			return
-		}
+	if err := service.DeleteNativeAddressBookPeers(uid, cid, *f); err != nil {
+		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		return
 	}
 
 	c.String(http.StatusOK, "")
@@ -753,9 +766,22 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 			delete(f, k)
 		}
 	}
-	//fmt.Println(f)
-	if tags, _ok := f["tags"]; _ok {
-		f["tags"], _ = json.Marshal(tags)
+	for _, key := range []string{"password", "hash", "alias"} {
+		if value, present := f[key]; present {
+			if _, valid := value.(string); !valid {
+				response.Error(c, "Invalid "+key)
+				return
+			}
+		}
+	}
+	if tags, present := f["tags"]; present {
+		raw, err := json.Marshal(tags)
+		var names []string
+		if err != nil || tags == nil || json.Unmarshal(raw, &names) != nil {
+			response.Error(c, "Invalid tags")
+			return
+		}
+		f["tags"] = string(raw)
 	}
 	err = service.AllService.AddressBookService.UpdateByMap(ab, f)
 	if err != nil {
