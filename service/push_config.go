@@ -17,6 +17,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/config"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type PushEventOption struct {
@@ -266,24 +267,37 @@ func SavePushChannel(userID uint, input PushChannelInput) (PublicPushChannel, er
 	if input.Id == 0 {
 		err = DB.Create(&record).Error
 	} else {
-		err = DB.Model(&model.PushChannel{}).Where("id = ? AND user_id = ?", input.Id, userID).
-			Updates(map[string]interface{}{
-				"name":record.Name, "enabled":record.Enabled, "events":record.Events,
-				"base_url":record.BaseURL,
-				"key_ciphertext":record.KeyCiphertext, "smtp_host":record.SMTPHost,
-				"smtp_port":record.SMTPPort, "smtp_security":record.SMTPSecurity,
-				"smtp_username":record.SMTPUsername, "smtp_password_cipher":record.SMTPPasswordCipher,
-				"smtp_from":record.SMTPFrom, "smtp_to":record.SMTPTo,
-			}).Error
-	}
-	if err != nil { return PublicPushChannel{}, err }
-	// Pause queued messages on a disabled destination and resume when enabled.
-	if input.Id != 0 {
-		if record.Enabled {
-			err = DB.Model(&model.PushDelivery{}).Where("channel_id = ? AND status = ?", input.Id, "paused").Update("status", "pending").Error
-		} else {
-			err = DB.Model(&model.PushDelivery{}).Where("channel_id = ? AND status IN ?", input.Id, []string{"pending","retry"}).Update("status", "paused").Error
-		}
+		err = DB.Transaction(func(tx *gorm.DB) error {
+			var current model.PushChannel
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id = ? AND user_id = ?", input.Id, userID).Take(&current).Error; err != nil {
+				return err
+			}
+			// Preserve credentials when this edit did not supply or clear them.
+			if input.Kind == "smtp" && input.SMTPPassword == "" && !input.ClearPassword {
+				record.SMTPPasswordCipher = current.SMTPPasswordCipher
+			}
+			if input.Kind != "smtp" && input.APIKey == "" && !input.ClearAPIKey {
+				record.KeyCiphertext = current.KeyCiphertext
+			}
+			if record.Enabled && input.Kind != "smtp" && input.Kind != "webhook" && record.KeyCiphertext == "" {
+				return errors.New("启用推送需要填写服务地址及发送密钥")
+			}
+			if err := tx.Model(&model.PushChannel{}).Where("id = ? AND user_id = ?", input.Id, userID).
+				Updates(map[string]interface{}{
+					"name":record.Name, "enabled":record.Enabled, "events":record.Events,
+					"base_url":record.BaseURL,
+					"key_ciphertext":record.KeyCiphertext, "smtp_host":record.SMTPHost,
+					"smtp_port":record.SMTPPort, "smtp_security":record.SMTPSecurity,
+					"smtp_username":record.SMTPUsername, "smtp_password_cipher":record.SMTPPasswordCipher,
+					"smtp_from":record.SMTPFrom, "smtp_to":record.SMTPTo,
+				}).Error; err != nil { return err }
+			query := tx.Model(&model.PushDelivery{}).Where("channel_id = ?", input.Id)
+			if record.Enabled {
+				return query.Where("status = ?", "paused").Update("status", "pending").Error
+			}
+			return query.Where("status IN ?", []string{"pending","retry"}).Update("status", "paused").Error
+		})
 	}
 	if err == nil {
 		invalidatePushActivity()

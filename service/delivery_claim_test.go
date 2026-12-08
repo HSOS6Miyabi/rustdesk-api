@@ -1,11 +1,14 @@
 package service
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"gorm.io/gorm"
 )
 
 func TestDeliveryClaimRejectsStaleWorker(t *testing.T) {
@@ -42,4 +45,39 @@ func TestNotificationTextRemainsValidUTF8(t *testing.T) {
 		strings.ContainsRune(row.Reference, 0) || strings.ContainsRune(row.Description, 0) {
 		t.Fatal("invalid notification text")
 	}
+}
+
+func TestPushChannelStateAndDeliveryQueueCommitTogether(t *testing.T) {
+	cleanup := setupPushTestDB(t)
+	defer cleanup()
+	input := PushChannelInput{Kind: "messagepusher", Name: "test", Enabled: true,
+		BaseURL: "https://push.example.test", APIKey: "mpk_test", Events: []string{"device.online"}}
+	channel, err := SavePushChannel(1, input)
+	if err != nil { t.Fatal(err) }
+	row := &model.PushDelivery{ChannelId: channel.Id, UserId: 1, EventType: "device.online",
+		EventKey: "pause-transaction", Status: "pending", NextAttemptAt: time.Now().Unix()}
+	if err := DB.Create(row).Error; err != nil { t.Fatal(err) }
+	input.Id, input.Enabled, input.APIKey = channel.Id, false, ""
+	const callback = "test:fail_push_delivery_update"
+	if err := DB.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table == "push_deliveries" { tx.AddError(errors.New("queue update failed")) }
+	}); err != nil { t.Fatal(err) }
+	_, err = SavePushChannel(1, input)
+	DB.Callback().Update().Remove(callback)
+	if err == nil { t.Fatal("expected delivery update failure") }
+	var saved model.PushChannel
+	if err := DB.First(&saved, channel.Id).Error; err != nil { t.Fatal(err) }
+	if !saved.Enabled { t.Fatal("channel change committed despite queue update failure") }
+	if _, err := SavePushChannel(1, input); err != nil { t.Fatal(err) }
+	if err := DB.First(row, row.Id).Error; err != nil { t.Fatal(err) }
+	if row.Status != "paused" { t.Fatalf("unexpected paused status: %s", row.Status) }
+	if err := DB.Model(row).Updates(map[string]interface{}{"status": "sending", "locked_at": time.Now().Unix()-100}).Error; err != nil { t.Fatal(err) }
+	if _, err := loadPushChannelsForDelivery([]uint{channel.Id}); err != nil { t.Fatal(err) }
+	if err := DB.First(row, row.Id).Error; err != nil { t.Fatal(err) }
+	if row.Status != "paused" || row.LockedAt != 0 { t.Fatal("expired delivery claim did not pause") }
+	input.Enabled = true
+	if _, err := SavePushChannel(1, input); err != nil { t.Fatal(err) }
+	if _, err := loadPushChannelsForDelivery([]uint{channel.Id}); err != nil { t.Fatal(err) }
+	if err := DB.First(row, row.Id).Error; err != nil { t.Fatal(err) }
+	if row.Status != "pending" { t.Fatal("re-enabled channel delivery remained paused") }
 }
