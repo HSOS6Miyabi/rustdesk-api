@@ -762,9 +762,10 @@
     const subtitle=done?"请返回 RustDesk，客户端将自动完成登录。":cancelled?"此请求已取消。需要登录时，请在客户端重新发起。":
       failed?auth.error:loading?"正在读取客户端的授权请求…":auth.bind?"将以下身份关联到当前账户，并继续原来的登录请求。":"确认下方设备由你操作，再授权它使用当前账户登录。";
     const account=state.user?.nickname||state.user?.username||"当前账户";
+    const detailValue=(value,classes="")=>{const label=String(value||"未提供");return '<dd class="'+classes+'"'+(label.length>48?' tabindex="0" title="'+esc(label)+'"':"")+'>'+esc(label)+'</dd>';};
     const details=!done&&!cancelled&&!failed&&!loading?'<div class="authorization-account"><span class="avatar">'+esc(account[0])+'</span><div><strong>'+esc(account)+'</strong><span>'+esc(state.user?.username||"")+'</span></div><button type="button" class="btn btn-sm" data-action="authorization-switch" '+(auth.busy?'disabled':'')+'>切换账户</button></div>'+
-      '<dl class="authorization-details">'+(auth.bind?'<div><dt>身份认证服务</dt><dd>'+esc(info.op)+'</dd></div><div><dt>关联身份</dt><dd>'+esc(info.name||info.username||info.email||"已验证的身份")+'</dd></div>':"")+
-      '<div><dt>设备名称</dt><dd>'+esc(info.device_name||"未提供")+'</dd></div><div><dt>设备 ID</dt><dd class="authorization-device-id">'+esc(info.id||"未提供")+'</dd></div><div><dt>操作系统</dt><dd>'+esc(info.device_os||"未提供")+'</dd></div></dl>':"";
+      '<dl class="authorization-details">'+(auth.bind?'<div><dt>身份认证服务</dt>'+detailValue(info.op)+'</div><div><dt>关联身份</dt>'+detailValue(info.name||info.username||info.email||"已验证的身份")+'</div>':"")+
+      '<div><dt>设备名称</dt>'+detailValue(info.device_name)+'</div><div><dt>设备 ID</dt>'+detailValue(info.id,"authorization-device-id")+'</div><div><dt>操作系统</dt>'+detailValue(info.device_os)+'</div></dl>':"";
     const finish=done||cancelled;
     const controls=finish?'<button type="button" class="btn btn-primary" data-action="authorization-close">关闭此页面</button><button type="button" class="btn" data-action="authorization-exit">进入控制台</button>':
       failed?'<button type="button" class="btn" data-action="authorization-exit">返回控制台</button>'+(auth.code&&auth.status!=="invalid"?'<button type="button" class="btn btn-primary" data-action="authorization-retry">重新检查</button>':""):

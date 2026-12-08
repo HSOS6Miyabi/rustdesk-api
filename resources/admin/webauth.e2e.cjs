@@ -141,7 +141,12 @@ test("expiry, cancellation, provider association and long device names remain re
   await binding.page.getByRole("button",{name:"关联并继续登录"}).click();
   await binding.page.getByRole("heading",{name:"客户端已获授权"}).waitFor();
   assert.ok(binding.calls.some(x=>x.endpoint==="/oauth/bindConfirm"));
-  const long=await openConsent(t,{longName:true,viewport:{width:320,height:740}});await screenshot(long.page,"long-device-name-mobile");
+  const long=await openConsent(t,{longName:true,viewport:{width:320,height:740}});
+  const longValue=long.page.locator(".authorization-details dd").first();
+  assert.equal(await longValue.evaluate(el=>el.scrollHeight>el.clientHeight&&el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)*3+1),true,"long device names must scroll inside a three-line field");
+  assert.equal(await longValue.getAttribute("tabindex"),"0","long device names must be keyboard-accessible");
+  assert.equal(await longValue.getAttribute("title"),await longValue.textContent(),"full device name must remain available");
+  await screenshot(long.page,"long-device-name-mobile");
   for(const result of [expired,cancelled,binding,long])assert.deepEqual(result.errors,[]);
 });
 
