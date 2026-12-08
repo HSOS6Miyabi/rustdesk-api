@@ -52,11 +52,17 @@ func ValidateAvatar(data []byte) error {
 		if size&1 != 0 && data[end] != 0 {
 			return ErrInvalidAvatar
 		}
+		frame := data[pos+8:int(end)]
 		switch kind {
 		case "VP8X":
 			if pos != 12 || extended || size != 10 ||
 				data[pos+8]&^byte(0x10) != 0 || data[pos+9] != 0 ||
 				data[pos+10] != 0 || data[pos+11] != 0 {
+				return ErrInvalidAvatar
+			}
+			width := 1 + int(frame[4]) + int(frame[5])<<8 + int(frame[6])<<16
+			height := 1 + int(frame[7]) + int(frame[8])<<8 + int(frame[9])<<16
+			if width != AvatarPixels || height != AvatarPixels {
 				return ErrInvalidAvatar
 			}
 			extended = true
@@ -68,6 +74,24 @@ func ValidateAvatar(data []byte) error {
 		case "VP8 ", "VP8L":
 			if imageChunk || size == 0 || (kind == "VP8L" && alpha) {
 				return ErrInvalidAvatar
+			}
+			// The extended header alone does not bound the decoded frame.
+			if kind == "VP8 " {
+				if len(frame) < 10 || frame[0]&1 != 0 ||
+					!bytes.Equal(frame[3:6], []byte{0x9d, 0x01, 0x2a}) ||
+					binary.LittleEndian.Uint16(frame[6:8])&0x3fff != AvatarPixels ||
+					binary.LittleEndian.Uint16(frame[8:10])&0x3fff != AvatarPixels {
+					return ErrInvalidAvatar
+				}
+			} else {
+				if len(frame) < 5 || frame[0] != 0x2f {
+					return ErrInvalidAvatar
+				}
+				bits := binary.LittleEndian.Uint32(frame[1:5])
+				if 1+(bits&0x3fff) != AvatarPixels ||
+					1+((bits>>14)&0x3fff) != AvatarPixels || bits>>29 != 0 {
+					return ErrInvalidAvatar
+				}
 			}
 			imageChunk = true
 		default:

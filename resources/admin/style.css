@@ -626,6 +626,7 @@ label.field:has(>input[type=checkbox])>span{font-size:13px;font-weight:700}
 /* User portraits use the existing text line height in compact tables. */
 .user-avatar{position:relative;display:inline-grid;place-items:center;width:16px;height:16px;flex:0 0 16px;border-radius:50%;overflow:hidden;background:var(--main-soft);color:var(--main);vertical-align:middle;font-size:10px;font-weight:750;line-height:1;isolation:isolate;box-sizing:border-box}
 .user-avatar-initial{display:block;line-height:1;text-align:center}
+.user-avatar.avatar-loaded>.user-avatar-initial{visibility:hidden}
 .user-avatar>img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}
 .entity-link[data-entity-type="user"]{gap:5px}
 .data-table .entity-link[data-entity-type="user"]>span:last-child{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -673,11 +673,12 @@
   }
   function ownerAvatar(peer){
     const span=document.createElement("span");span.className="webclient-user-avatar";span.setAttribute("aria-hidden","true");
-    span.textContent=Array.from(String(peer.owner_username||"U"))[0]?.toUpperCase()||"U";
+    const initial=document.createElement("span");initial.textContent=Array.from(String(peer.owner_username||"U"))[0]?.toUpperCase()||"U";span.append(initial);
     const url=String(peer.owner_avatar||"");
     if(/^\/avatar\/[1-9][0-9]{0,19}\/[a-f0-9]{48}\.webp$/.test(url)||/^https:\/\/[^\s\\]+$/.test(url)){
       const image=document.createElement("img");image.alt="";image.loading="lazy";image.decoding="async";image.referrerPolicy="no-referrer";
-      image.addEventListener("error",()=>image.remove(),{once:true});image.src=url;span.append(image);
+      image.addEventListener("load",()=>{initial.style.visibility="hidden";},{once:true});
+      image.addEventListener("error",()=>{initial.style.visibility="visible";image.remove();},{once:true});image.src=url;span.append(image);
     }
     return span;
   }

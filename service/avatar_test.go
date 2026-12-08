@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"strings"
 	"testing"
@@ -24,7 +25,15 @@ func avatarTestData(t *testing.T, value string) []byte {
 func TestAvatarValidation(t *testing.T) {
 	good := avatarTestData(t, avatarFixture)
 	if err := ValidateAvatar(good); err != nil { t.Fatal(err) }
+	// A small canvas header must not conceal an oversized coded frame.
+	extended := append([]byte(nil), good[:12]...)
+	extended = append(extended, []byte{'V','P','8','X',10,0,0,0,0,0,0,0,255,0,0,255,0,0}...)
+	extended = append(extended, good[12:]...)
+	binary.LittleEndian.PutUint32(extended[4:8], uint32(len(extended)-8))
+	binary.LittleEndian.PutUint16(extended[44:46], 0x3fff)
+	binary.LittleEndian.PutUint16(extended[46:48], 0x3fff)
 	for _, invalid := range [][]byte{
+		extended,
 		nil, []byte("not an image"), good[:len(good)-1],
 		append(append([]byte(nil), good...), []byte("unexpected data")...),
 		avatarTestData(t, wrongSizeFixture), make([]byte, AvatarMaxBytes+1),

@@ -3202,3 +3202,27 @@ test("avatar editor crops locally, uploads a WebP and removes it",async()=>{
     assert.equal(uploadedAvatar,null);
   }finally{await context.close();uploadedAvatar=null;}
 });
+
+test("user avatars fit the existing table row height",async()=>{
+  for(const width of [1440,1920]){
+    const {context,page}=await pageForViewport(width,900,true);
+    try{
+      await page.locator('nav.side-scroll button[data-view="users"]').click();
+      await page.locator('.data-table tbody .user-avatar').first().waitFor();
+      const geometry=await page.evaluate(()=>{
+        const rows=[...document.querySelectorAll('.data-table tbody tr:not(.table-detail-row)')];
+        const heights=()=>rows.map(row=>row.getBoundingClientRect().height);
+        const withAvatars=heights();
+        const style=document.createElement("style");
+        style.textContent=".data-table .user-avatar{display:none!important}";
+        document.head.append(style);
+        const withoutAvatars=heights();
+        style.remove();
+        return {withAvatars,withoutAvatars};
+      });
+      assert.ok(geometry.withAvatars.length>0);
+      for(let i=0;i<geometry.withAvatars.length;i++)
+        assert.ok(geometry.withAvatars[i]<=geometry.withoutAvatars[i]+0.5,JSON.stringify({width,...geometry}));
+    }finally{await context.close();}
+  }
+});

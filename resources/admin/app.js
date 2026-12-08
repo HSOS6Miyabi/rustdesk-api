@@ -329,7 +329,7 @@
   }
   const userReferenceFields=new Set(["user_id","owner_user_id","from_user_id","to_user_id","requested_by"]);
   const accountReferenceFields=new Set(["owner_username","from_account","to_account","account"]);
-  let avatarDirectory=null,avatarEditor=null,avatarMutation=false;
+  let avatarDirectory=null,avatarEditor=null,avatarMutation=false,avatarRevision=0;
   function safeAvatarURL(raw){
     if(window.RustDeskAvatar)return window.RustDeskAvatar.safeURL(raw);
     const value=String(raw||"").trim();
@@ -642,7 +642,7 @@
         '<small>'+tip+'</small></div></form>';
       return modal("双重认证","账户："+current.username,body,
         '<button type="button" class="btn" data-action="close-modal">取消</button>'+
-        '<button type="submit" class="btn btn-primary" form="mfa-login-form">完成登录</button>');
+        '<button type="submit" class="btn btn-primary" form="mfa-login-form">完成登录</button>',current);
     }
     if(current.kind==="forgot-password"){
       const body='<form id="forgot-password-form"><div class="field"><label for="recovery-email">账户邮箱</label>'+
@@ -871,7 +871,7 @@
       const result=await request("/login","POST",data);
       if(result?.type==="tfa_check"||result?.type==="email_check"){
         if(!result.secret||!result.user?.name)throw Error("双重认证请求不完整");
-        state.modal={kind:"mfa-login",username:result.user.name,secret:result.secret,
+        state.modal={kind:"mfa-login",username:result.user.name,avatar:result.user.avatar,secret:result.secret,
           method:result.tfa_type||result.type};
         render();
         return;
@@ -936,7 +936,7 @@
   async function load(){
     const n=++seq,k=state.page,p=pages[activeKey()];
     state.loading=true;state.error="";render();
-    const next={},token=state.token;
+    const next={},token=state.token,revision=avatarRevision;
     try{
       if(k==="overview"){
         const reqs=[request(endpoint(state.isAdmin?"devices":"mydevices")+"/list?page=1&page_size=5")];
@@ -1022,6 +1022,7 @@
       }
     }catch(e){next.error=e.message;next.rows=[];next.total=0;}
     if(n!==seq||token!==state.token)return;
+    if(next.user&&avatarRevision!==revision)next.user={...next.user,avatar:state.user.avatar};
     Object.assign(state,next);
     if(p?.columns||p?.fields)await loadPageReferences(p);
     if(n!==seq)return;
@@ -2636,8 +2637,8 @@
     }
     m.loading=false;render();
   }
-  function modal(title,desc,body,footer){
-    return '<div class="overlay" id="modal-overlay"><section class="drawer" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div class="drawer-head"><div><h2>'+esc(title)+'</h2><p>'+esc(desc||"")+'</p></div><button type="button" class="icon-btn" aria-label="关闭" data-action="close-modal">'+icon("close")+'</button></div><div class="drawer-body">'+body+'</div><div class="drawer-footer">'+footer+'</div></section></div>';
+  function modal(title,desc,body,footer,actor=null){
+    return '<div class="overlay" id="modal-overlay"><section class="drawer" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div class="drawer-head"><div><h2>'+esc(title)+'</h2><p>'+(actor?userAvatar(actor.id||actor.username,actor.username,"",{url:actor.avatar,byName:!actor.id})+" ":"")+esc(desc||"")+'</p></div><button type="button" class="icon-btn" aria-label="关闭" data-action="close-modal">'+icon("close")+'</button></div><div class="drawer-body">'+body+'</div><div class="drawer-footer">'+footer+'</div></section></div>';
   }
   function renderModal(){
     const m=state.modal;if(!m)return "";
@@ -2812,7 +2813,7 @@
     }
     if(m.kind==="reset-password"){
       const body='<form id="reset-password-form"><input type="hidden" name="id" value="'+esc(m.user.id)+'"><div class="form-grid"><div class="field full"><label for="new-user-password">新密码 <span class="required">*</span></label><input id="new-user-password" name="password" type="password" required minlength="8" maxlength="72" autocomplete="new-password"></div></div></form>';
-      return modal("重设用户密码","账户："+m.user.username,body,'<button class="btn" type="button" data-action="close-modal">取消</button><button class="btn btn-primary" type="submit" form="reset-password-form">保存新密码</button>');
+      return modal("重设用户密码","账户："+m.user.username,body,'<button class="btn" type="button" data-action="close-modal">取消</button><button class="btn btn-primary" type="submit" form="reset-password-form">保存新密码</button>',m.user);
     }
     if(m.kind==="members"||m.kind==="anchors"){
       const anchor=m.kind==="anchors";
@@ -3082,7 +3083,7 @@
           const result=await request("/user/avatar","POST",blob);
           if(token!==state.token||!state.user)throw Error("登录状态已变更，请重新登录");
           if(!/^\/avatar\/[1-9][0-9]{0,19}\/[a-f0-9]{48}\.webp$/.test(result?.avatar||""))throw Error("服务器未返回有效头像地址");
-          state.user={...state.user,avatar:result.avatar};
+          avatarRevision++;state.user={...state.user,avatar:result.avatar};
           avatarDirectory?.clear();render();toast("头像已保存");
         }
       });
@@ -3094,7 +3095,7 @@
       const token=state.token;avatarMutation=true;el.disabled=true;
       try{
         await request("/user/avatar","DELETE");
-        if(token===state.token&&state.user){state.user={...state.user,avatar:""};avatarDirectory?.clear();render();toast("头像已移除");}
+        if(token===state.token&&state.user){avatarRevision++;state.user={...state.user,avatar:""};avatarDirectory?.clear();render();toast("头像已移除");}
       }catch(err){toast(err.message,true);}
       finally{avatarMutation=false;el.disabled=false;}
       return;
