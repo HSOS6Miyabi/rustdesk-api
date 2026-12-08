@@ -203,9 +203,18 @@ func TestManagedDeploymentCreatesOwnedPeerAndProtectsSysInfo(t *testing.T) {
 		t.Fatal("rejected inventory request changed saved device data")
 	}
 	global.Config.App.RequireDeviceDeployment = false
+	if response := send("/api/sysinfo", map[string]string{"id":id,"uuid":"different-uuid","hostname":"Wrong host"}); response.Code != http.StatusForbidden { t.Fatalf("unmanaged identity replacement returned %d",response.Code) }
 	if response := send("/api/sysinfo", map[string]string{
 		"id": "legacy-device-001", "uuid": "legacy-uuid-001", "hostname": "Legacy Desk",
 	}); response.Code != http.StatusOK {
 		t.Fatalf("original unmanaged sysinfo behavior changed: %d", response.Code)
 	}
+	if err := db.Create(&model.UserToken{UserId:target.Id,DeviceId:"expired-device",DeviceUuid:"expired-uuid",Token:"expired-session",ExpiredAt:1}).Error;err!=nil{t.Fatal(err)}
+	if response:=send("/api/sysinfo",map[string]string{"id":"expired-device","uuid":"expired-uuid"});response.Code!=http.StatusOK{t.Fatalf("unowned inventory returned %d",response.Code)}
+	var expired model.Peer
+	if err:=db.Where("id = ?","expired-device").First(&expired).Error;err!=nil||expired.UserId!=0{t.Fatalf("expired session established ownership: %+v %v",expired,err)}
+	if err := db.Create(&model.UserToken{UserId:target.Id,DeviceId:"active-device",DeviceUuid:"active-uuid",Token:"active-session",ExpiredAt:4102444800}).Error;err!=nil{t.Fatal(err)}
+	if response:=send("/api/sysinfo",map[string]string{"id":"active-device","uuid":"active-uuid"});response.Code!=http.StatusOK{t.Fatalf("active inventory returned %d",response.Code)}
+	var active model.Peer
+	if err:=db.Where("id = ?","active-device").First(&active).Error;err!=nil||active.UserId!=target.Id{t.Fatalf("active session did not establish ownership: %+v %v",active,err)}
 }

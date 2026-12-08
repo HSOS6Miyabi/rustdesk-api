@@ -121,13 +121,13 @@ func (ct *Peer) List(c *gin.Context) {
 				tx = service.DirectoryPeerUUIDs(tx, query.Uuids)
 			}
 			if err:=tx.Count(&records.Total).Error;err!=nil{response.Error(c,err.Error());return}
-			if err:=tx.Scopes(service.Paginate(query.Page,query.PageSize), service.SortScope(query.SortBy,query.SortDir)).
+			if err:=tx.Order("row_id ASC").Scopes(service.Paginate(query.Page,query.PageSize), service.SortScope(query.SortBy,query.SortDir)).
 				Find(&records.Peers).Error;err!=nil{response.Error(c,err.Error());return}
 			response.Success(c,records)
 			return
 		}
 	}
-	res := service.AllService.PeerService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.PeerService.ListWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
 		service.DirectoryPeerKeyword(tx,query.Keyword)
 		service.DirectoryPeerTime(tx, query.TimeAgo, time.Now().Unix())
 		if query.Id != "" {
@@ -149,6 +149,7 @@ func (ct *Peer) List(c *gin.Context) {
 			tx.Where("alias like ?", "%"+query.Alias+"%")
 		}
 	},query.SortBy,query.SortDir)
+	if err != nil { response.Error(c, "数据库查询失败"); return }
 	response.Success(c, res)
 }
 
@@ -281,10 +282,23 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	res := service.AllService.PeerService.List(1, 99999, func(tx *gorm.DB) {
-		//可以公开的情报
-		tx.Select("id,version")
-		tx.Where("id in (?)", f.Ids)
-	})
+	if len(f.Ids) > 10000 { response.Fail(c,101,"设备数量不能超过 10000"); return }
+	seen := make(map[string]bool,len(f.Ids))
+	ids := make([]string,0,len(f.Ids))
+	for _, id := range f.Ids { if id != "" && !seen[id] { seen[id]=true; ids=append(ids,id) } }
+	res := &model.PeerList{Peers:make([]*model.Peer,0)}
+	res.Page = 1
+	for start := 0; start < len(ids); start += 500 {
+		end := start+500
+		if end > len(ids) { end = len(ids) }
+		var peers []*model.Peer
+		if err := service.DB.Model(&model.Peer{}).Select("id,version").Where("id IN ?", ids[start:end]).Order("id ASC").Find(&peers).Error; err != nil {
+			response.Error(c,"数据库查询失败")
+			return
+		}
+		res.Peers=append(res.Peers,peers...)
+	}
+	res.Total=int64(len(res.Peers))
+	res.PageSize=res.Total
 	response.Success(c, res)
 }

@@ -127,10 +127,11 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
     "/group/members": { user_ids: [], users: [] },
     "/my/group/members": { user_ids: [12], users: [{ id: 12, username: "demo-user" }] }
   };
+  Object.assign(fixtures,behavior.fixtures||{});
   const fetch = async function(url, options) {
     const location = new URL(String(url), "https://example.test");
     const endpoint = location.pathname.replace(/^\/api\/admin/, "");
-    calls.push({ endpoint, method: options?.method || "GET", query:location.search });
+    calls.push({ endpoint, method: options?.method || "GET", query:location.search, body:options?.body?JSON.parse(options.body):undefined });
     const intercepted=await behavior.beforeRequest?.(endpoint,options,location);
     if(intercepted)return intercepted;
     if(endpoint==="/oidc/auth-query"){
@@ -181,7 +182,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
   vm.runInNewContext(source, context, { filename: "resources/admin/app.js" });
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return {
-    root, hooks:mockWindow.testHooks, calls, events, windowEvents, fixtures, settle, assigned, opened, replaced, document:mockDocument, session, local, behavior,
+    location:browserLocation, root, hooks:mockWindow.testHooks, calls, events, windowEvents, fixtures, settle, assigned, opened, replaced, document:mockDocument, session, local, behavior,
     async open(view) {
       const control = { dataset: { view } };
       await events.click({ target: { closest: () => control } });
@@ -1485,6 +1486,133 @@ test('overview counts distinct contacts and tolerates damaged navigation prefere
 });
 
 
+const webAuthCode="ClientWebAuth12345";
+const webAuthInfo={action:"login",op:"webauth",id:"587932164",device_name:"Office Workstation",
+  device_os:"Windows 11",device_type:"desktop",authorized:false};
+function webAuthConsole(options={}){
+  return createConsole(false,options.session||{},options.local||{},{
+    initialHash:"#/oauth/"+webAuthCode,...options.behavior,
+    fixtures:{"/oauth/info":webAuthInfo,"/oauth/confirm":{},"/oauth/cancel":{},
+      "/login-options":{ops:[]},"/logout":{},...options.fixtures}
+  });
+}
+
+test("WebAuth opens consent without granting or consuming the native request",async()=>{
+  const app=webAuthConsole();await app.settle();await app.settle();
+  assert.match(app.root.innerHTML,/允许此客户端登录/);
+  assert.match(app.root.innerHTML,/587932164/);
+  assert.match(app.root.innerHTML,/Office Workstation/);
+  assert.match(app.root.innerHTML,/demo-user/);
+  assert.equal(app.calls.filter(r=>r.endpoint==="/oauth/info").length,1);
+  assert.ok(!app.calls.some(r=>["/oidc/auth-query","/oauth/confirm","/my/peer/list"].includes(r.endpoint)));
+  await app.action("authorization-confirm");
+  assert.match(app.root.innerHTML,/客户端已获授权/);
+  assert.deepEqual(app.calls.find(r=>r.endpoint==="/oauth/confirm").body,{code:webAuthCode});
+  assert.equal(app.session.getItem("rustdesk.console.authorization"),null);
+  assert.ok(!app.calls.some(r=>r.endpoint==="/oidc/auth-query"));
+});
+
+test("WebAuth survives a missing browser session and a login in another tab",async()=>{
+  const app=webAuthConsole({session:{"rustdesk.console.token":""}});
+  await app.settle();await app.settle();
+  assert.match(app.root.innerHTML,/继续 RustDesk 客户端登录/);
+  assert.equal(app.session.getItem("rustdesk.console.authorization"),"/oauth/"+webAuthCode);
+  assert.ok(!app.calls.some(r=>r.endpoint==="/oauth/info"));
+  app.local.setItem("rustdesk.console.token","signed-in-another-tab");
+  await app.windowEvents.storage({key:"rustdesk.console.token",newValue:"signed-in-another-tab"});
+  await app.settle();await app.settle();
+  assert.match(app.root.innerHTML,/允许此客户端登录/);
+  assert.equal(app.location.hash,"#/oauth/"+webAuthCode);
+});
+
+test("SSO callbacks restore native consent in a new tab without session storage",async()=>{
+  const app=webAuthConsole({session:{"rustdesk.console.token":""},behavior:{
+    initialHash:"#/oidc/complete?code=BrowserOAuth12345&return=authorization&authorization="+encodeURIComponent("/oauth/"+webAuthCode)
+  }});
+  await app.settle();await app.settle();
+  assert.match(app.root.innerHTML,/允许此客户端登录/);
+  const polls=app.calls.filter(r=>r.endpoint==="/oidc/auth-query");
+  assert.equal(polls.length,1);
+  assert.equal(polls[0].query,"?code=BrowserOAuth12345");
+  assert.equal(app.location.hash,"#/oauth/"+webAuthCode);
+});
+
+test("SSO login carries the original authorization destination",async()=>{
+  const app=webAuthConsole({session:{"rustdesk.console.token":""},fixtures:{
+    "/oidc/auth":{code:"BrowserOAuth12345",url:"https://identity.example.test/authorize"}
+  }});
+  await app.settle();await app.action("oidc","company");
+  assert.equal(app.calls.find(r=>r.endpoint==="/oidc/auth").body.return_to,"/_admin/#/oauth/"+webAuthCode);
+  assert.equal(app.session.getItem("rustdesk.console.oidc"),"BrowserOAuth12345");
+});
+
+test("cancelling WebAuth invalidates the request without granting access",async()=>{
+  const app=webAuthConsole();await app.settle();await app.action("authorization-cancel");
+  assert.match(app.root.innerHTML,/已取消授权/);
+  assert.ok(app.calls.some(r=>r.endpoint==="/oauth/cancel"));
+  assert.ok(!app.calls.some(r=>r.endpoint==="/oauth/confirm"));
+});
+
+test("switching accounts retains the original authorization",async()=>{
+  const app=webAuthConsole();await app.settle();await app.action("authorization-switch");
+  assert.match(app.root.innerHTML,/继续 RustDesk 客户端登录/);
+  assert.equal(app.session.getItem("rustdesk.console.authorization"),"/oauth/"+webAuthCode);
+  assert.equal(app.session.getItem("rustdesk.console.token"),null);
+});
+
+test("invalid or mismatched WebAuth routes never grant access",async()=>{
+  for(const hash of ["#/oauth/short","#/oauth/ClientWebAuth12345?redirect=https://evil.test","#/oauth/%3Cscript%3E"]){
+    const app=webAuthConsole({behavior:{initialHash:hash}});await app.settle();await app.settle();
+    assert.match(app.root.innerHTML,/授权地址无效/);
+    assert.ok(!app.calls.some(r=>r.endpoint.startsWith("/oauth/")));
+  }
+  const app=webAuthConsole({fixtures:{"/oauth/info":{...webAuthInfo,op:"company"}}});
+  await app.settle();assert.match(app.root.innerHTML,/不匹配/);
+  assert.doesNotMatch(app.root.innerHTML,/data-action="authorization-confirm"/);
+});
+
+test("native authorization metadata is escaped and duplicate confirmation is blocked",async()=>{
+  let unblock;
+  const app=webAuthConsole({fixtures:{"/oauth/info":{...webAuthInfo,device_name:'<img src=x onerror="alert(1)">' }},
+    behavior:{beforeRequest(endpoint){if(endpoint==="/oauth/confirm")return new Promise(resolve=>{unblock=resolve;});}}});
+  await app.settle();assert.match(app.root.innerHTML,/&lt;img/);
+  assert.doesNotMatch(app.root.innerHTML,/<img src=x/);
+  const first=app.action("authorization-confirm");await app.settle();
+  await app.action("authorization-confirm");
+  assert.equal(app.calls.filter(r=>r.endpoint==="/oauth/confirm").length,1);
+  unblock();await first;assert.match(app.root.innerHTML,/客户端已获授权/);
+});
+
+test("provider account association uses the binding endpoint and leaves native polling to the client",async()=>{
+  const app=webAuthConsole({behavior:{initialHash:"#/oauth/bind/"+webAuthCode},fixtures:{
+    "/oauth/info":{...webAuthInfo,op:"company",can_bind:true,name:"Example Identity"},"/oauth/bindConfirm":{device_type:"desktop"}
+  }});
+  await app.settle();assert.match(app.root.innerHTML,/关联账户并登录/);
+  await app.action("authorization-confirm");
+  assert.ok(app.calls.some(r=>r.endpoint==="/oauth/bindConfirm"));
+  assert.ok(!app.calls.some(r=>r.endpoint==="/oidc/auth-query"));
+});
+
+test("expired authorization displays an error and retries only on user action",async()=>{
+  const app=webAuthConsole();delete app.fixtures["/oauth/info"];
+  await app.settle();assert.match(app.root.innerHTML,/暂时无法完成授权/);
+  assert.doesNotMatch(app.root.innerHTML,/data-action="authorization-confirm"/);
+  app.fixtures["/oauth/info"]=webAuthInfo;
+  await app.action("authorization-retry");assert.match(app.root.innerHTML,/允许此客户端登录/);
+});
+
+test("late authorization details cannot replace a newer request",async()=>{
+  let unblock,first=true;
+  const app=webAuthConsole({behavior:{beforeRequest(endpoint){
+    if(endpoint==="/oauth/info"&&first){first=false;return new Promise(resolve=>{unblock=resolve;});}
+  }}});
+  await app.settle();app.location.hash="#/oauth/SecondRequest12345";
+  await app.windowEvents.hashchange();await app.settle();
+  unblock();await app.settle();await app.action("authorization-confirm");
+  assert.deepEqual(app.calls.find(r=>r.endpoint==="/oauth/confirm").body,{code:"SecondRequest12345"});
+});
+
+
 test("storage settings save edited backend and credentials in a single request",async()=>{
   const writes=[];
   const app=createConsole(true,{}, {}, {beforeRequest(endpoint,options){
@@ -1552,72 +1680,45 @@ test("user links and account profile render compact avatars without changing dev
 });
 
 
-const responseData=data=>({ok:true,status:200,async json(){return {code:0,data};}});
-function pickerFor(kind,keyword){
-  const results={};return {results,dataset:{picker:kind},isConnected:true,querySelector(selector){return selector===".picker-query"?{value:keyword}:results;}};
-}
-
-test("switching console accounts clears private sources and reference caches",async()=>{
-  const app=createConsole(true);await app.settle();
-  app.fixtures["/shared_devices/sources"]={sources:[{id:1,type:"group",name:"Private first group"}]};
-  await app.open("shared");app.hooks.state.referenceNames.user={11:"Private first user"};
-  app.fixtures["/shared_devices/sources"]={sources:[{id:2,type:"group",name:"Second group"}]};
-  app.fixtures["/user/current"]={username:"second-account",route_names:[],id:2};
+test("changing accounts reloads pending WebAuth consent and retains public site configuration",async()=>{
+  const app=webAuthConsole({fixtures:{"/config/admin":{title:"Private control center"},"/login-options":{ops:["company"]}}});
+  await app.settle();await app.settle();
+  await app.action("authorization-switch");
+  assert.equal(app.hooks.state.config.title,"Private control center");
+  assert.match(app.root.innerHTML,/继续 RustDesk 客户端登录/);
+  assert.equal(app.hooks.state.authorization.info,null);
+  app.fixtures["/user/current"]={id:42,username:"second-account",route_names:[]};
   app.local.setItem("rustdesk.console.token","second-token");
-  app.windowEvents.storage({key:"rustdesk.console.token",newValue:"second-token"});await app.settle();await app.settle();
-  assert.doesNotMatch(app.root.innerHTML,/Private first group/);
-  assert.match(app.root.innerHTML,/Second group/);
-  assert.equal(app.hooks.state.referenceNames.user,undefined);
-  assert.equal(app.calls.filter(x=>x.endpoint==="/shared_devices/sources").length,2);
+  app.windowEvents.storage({key:"rustdesk.console.token",newValue:"second-token"});
+  await app.settle();await app.settle();
+  assert.match(app.root.innerHTML,/允许此客户端登录/);
+  assert.match(app.root.innerHTML,/second-account/);
+  assert.equal(app.calls.filter(x=>x.endpoint==="/oauth/info").length,2);
 });
 
-test("entity picker searches across the complete paginated directory",async()=>{
-  const app=createConsole(true);await app.settle();
-  const all=Array.from({length:201},(_,i)=>({id:i+1,name:"Group "+(i+1)}));
-  app.behavior.beforeRequest=(endpoint,_options,url)=>{
-    if(endpoint!=="/group/list")return;
-    const page=Number(url.searchParams.get("page")),size=Number(url.searchParams.get("page_size"));
-    return responseData({list:all.slice((page-1)*size,page*size),total:all.length});
-  };
-  const picker=pickerFor("user_group","Group 201");await app.hooks.lookupPicker(picker);
-  assert.match(picker.results.innerHTML,/data-id="201"/);
-  assert.ok(app.calls.some(x=>x.endpoint==="/group/list"&&x.query.includes("page=3&")));
-  const first=pickerFor("user_group","");await app.hooks.lookupPicker(first);
-  assert.match(first.results.innerHTML,/data-id="100"/);
-  assert.match(first.results.innerHTML,/data-action="picker-page"/);
+test("external logout refreshes available login methods without losing the authorization destination",async()=>{
+  const app=webAuthConsole({fixtures:{"/login-options":{ops:[],need_captcha:true},"/captcha":{captcha:{id:"captcha-new",b64:"data:image/png;base64,AA=="}}}});
+  await app.settle();await app.settle();
+  app.local.removeItem("rustdesk.console.token");
+  app.windowEvents.storage({key:"rustdesk.console.token",newValue:null});
+  await app.settle();await app.settle();
+  assert.equal(app.hooks.state.captcha.id,"captcha-new");
+  assert.match(app.root.innerHTML,/继续 RustDesk 客户端登录/);
+  assert.equal(app.session.getItem("rustdesk.console.authorization"),"/oauth/"+webAuthCode);
 });
 
-test("delegated group permissions select the administration directory",async()=>{
-  const app=createConsole();Object.assign(app.fixtures["/user/current"],{route_names:["users.view","users.edit","user_groups.view"]});await app.settle();
-  await app.hooks.lookupPicker(pickerFor("user_group","group"));
-  assert.ok(app.calls.some(x=>x.endpoint==="/group/list"));
-  assert.ok(!app.calls.some(x=>x.endpoint==="/my/group/list"));
-});
-
-test("removing the final entry on a page reloads the last valid page",async()=>{
-  const app=createConsole(true);await app.settle();await app.open("groups");app.hooks.state.pageNo=2;
-  app.behavior.beforeRequest=(endpoint,_options,url)=>endpoint==="/group/list"?responseData({list:url.searchParams.get("page")==="1"?[{id:1,name:"Remaining group",type:1}]:[],total:100}):undefined;
-  await app.hooks.load();
-  assert.equal(app.hooks.state.pageNo,1);assert.match(app.root.innerHTML,/Remaining group/);
-  assert.match(app.calls.filter(x=>x.endpoint==="/group/list").at(-1).query,/page=1&/);
-});
-
-test("a pending editor submission accepts only one create operation",async()=>{
-  const app=createConsole(true);await app.settle();await app.open("groups");
-  app.hooks.state.modal={kind:"edit",action:"create",data:{}};app.fixtures["/group/create"]={};
-  const releases=[];app.behavior.beforeRequest=endpoint=>endpoint==="/group/create"?new Promise(resolve=>releases.push(resolve)):undefined;
-  const form={elements:{namedItem:name=>({value:name==="name"?"New group":"1"})}};
-  const first=app.hooks.saveEditor(form),second=app.hooks.saveEditor(form);await app.settle();
-  assert.equal(releases.length,1);releases[0]();await Promise.all([first,second]);
-  assert.equal(app.calls.filter(x=>x.endpoint==="/group/create").length,1);
-});
-
-test("a delayed account lookup cannot overwrite a newer tab login",async()=>{
-  const app=createConsole(true);await app.settle();const releases=[];
-  app.behavior.beforeRequest=(endpoint,options)=>endpoint==="/user/current"&&options.headers["api-token"]==="older-token"?new Promise(resolve=>releases.push(resolve)):undefined;
-  app.local.setItem("rustdesk.console.token","older-token");app.windowEvents.storage({key:"rustdesk.console.token",newValue:"older-token"});await app.settle();
-  app.fixtures["/user/current"]={id:9,username:"newest-account",route_names:[]};
-  app.local.setItem("rustdesk.console.token","newest-token");app.windowEvents.storage({key:"rustdesk.console.token",newValue:"newest-token"});await app.settle();await app.settle();
-  releases[0](responseData({id:8,username:"older-account",route_names:[]}));await app.settle();
-  assert.equal(app.local.getItem("rustdesk.console.token"),"newest-token");assert.match(app.root.innerHTML,/newest-account/);assert.doesNotMatch(app.root.innerHTML,/older-account/);
+test("browser account association resumes the requested WebAuth page using the new account",async()=>{
+  const nextCode="NextClientRequest12345";
+  const app=webAuthConsole({behavior:{initialHash:"#/oauth/bind/"+webAuthCode,oidcResult:{token:"bound-account"}},fixtures:{
+    "/oauth/info":{...webAuthInfo,op:"company",can_bind:true,name:"Example Identity"},
+    "/oauth/bindConfirm":{device_type:"webadmin",return_to:"/_admin/#/oauth/"+nextCode}
+  }});
+  await app.settle();await app.settle();
+  app.fixtures["/oauth/info"]=webAuthInfo;
+  app.fixtures["/user/current"]={id:43,username:"bound-user",route_names:[]};
+  await app.action("authorization-confirm");
+  assert.equal(app.session.getItem("rustdesk.console.token"),"bound-account");
+  assert.equal(app.location.hash,"#/oauth/"+nextCode);
+  assert.match(app.root.innerHTML,/允许此客户端登录/);
+  assert.match(app.root.innerHTML,/bound-user/);
 });

@@ -17,11 +17,11 @@ import (
 
 	// "golang.org/x/oauth2/google"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	// "io"
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,9 +52,12 @@ type OauthCacheItem struct {
 	Username   string `json:"username"`
 	Name       string `json:"name"`
 	Email      string `json:"email"`
+	VerifiedEmail bool `json:"verified_email,omitempty"`
+	Picture string `json:"picture,omitempty"`
 	Verifier   string `json:"verifier"` // used for oauth pkce
 	Nonce      string `json:"nonce"`
     expiresAt time.Time
+    original string
 }
 
 func (oci *OauthCacheItem) ToOauthUser() *model.OauthUser {
@@ -63,6 +66,8 @@ func (oci *OauthCacheItem) ToOauthUser() *model.OauthUser {
 		Username: oci.Username,
 		Name:     oci.Name,
 		Email:    oci.Email,
+		VerifiedEmail: oci.VerifiedEmail,
+		Picture: oci.Picture,
 	}
 }
 
@@ -90,6 +95,7 @@ func oauthCacheStore() cache.Handler {
 const (
     OauthActionTypeLogin = "login"
     OauthActionTypeBind  = "bind"
+    OauthActionTypeProcessing = "processing"
 )
 
 func (oci *OauthCacheItem) UpdateFromOauthUser(oauthUser *model.OauthUser) {
@@ -97,6 +103,8 @@ func (oci *OauthCacheItem) UpdateFromOauthUser(oauthUser *model.OauthUser) {
     oci.Username = oauthUser.Username
     oci.Name = oauthUser.Name
     oci.Email = oauthUser.Email
+	oci.VerifiedEmail = oauthUser.VerifiedEmail
+	oci.Picture = oauthUser.Picture
 }
 
 func validOAuthCacheKey(key string) bool {
@@ -107,18 +115,21 @@ func validOAuthCacheKey(key string) bool {
 // Each result is an independent copy that callers can update and save.
 func (os *OauthService) GetOauthCache(key string) *OauthCacheItem {
     if !validOAuthCacheKey(key) { return nil }
-    var entry oauthCachedValue
-    err := oauthCacheStore().Get(oauthCachePrefix+key, &entry)
+    var raw json.RawMessage
+    err := oauthCacheStore().Get(oauthCachePrefix+key, &raw)
     if err != nil {
         if Logger != nil && !errors.Is(err, redis.Nil) && !errors.Is(err, io.EOF) {
             Logger.WithError(err).Warn("cannot read OAuth authorization state")
         }
         return nil
     }
+    var entry oauthCachedValue
+    if len(raw) == 0 || json.Unmarshal(raw, &entry) != nil { return nil }
     if entry.ExpiresAt.IsZero() || !time.Now().Before(entry.ExpiresAt) {
         return nil
     }
     entry.Item.expiresAt = entry.ExpiresAt
+    entry.Item.original = string(raw)
     return &entry.Item
 }
 
@@ -140,23 +151,74 @@ func (os *OauthService) SetOauthCache(key string, item *OauthCacheItem, expire u
     if ttl < 1 { ttl = 1 }
     saved := *item
     saved.expiresAt = expiresAt
-    return oauthCacheStore().Set(oauthCachePrefix+key,
-        oauthCachedValue{Item: saved, ExpiresAt: expiresAt}, ttl)
+    next := oauthCachedValue{Item: saved, ExpiresAt: expiresAt}
+    encoded, err := cache.EncodeValue(next)
+    if err != nil { return err }
+    if item.original == "" {
+        if err := oauthCacheStore().Set(oauthCachePrefix+key, next, ttl); err != nil { return err }
+    } else if err := compareOAuthState(key, item.original, encoded, ttl); err != nil {
+        return err
+    }
+    item.expiresAt = expiresAt
+    item.original = encoded
+    return nil
 }
 
-func (os *OauthService) DeleteOauthCache(key string) {
-    if !validOAuthCacheKey(key) { return }
-    if err := oauthCacheStore().Delete(oauthCachePrefix+key); err != nil && Logger != nil {
-        Logger.WithError(err).Warn("cannot delete OAuth authorization state")
+// OAuth state transitions must use the version obtained by GetOauthCache.
+// Redis compares and updates the value atomically across API instances.
+var oauthStateMu sync.Mutex
+var oauthCompareScript = redis.NewScript(`
+local current = redis.call("GET", KEYS[1])
+if not current or current ~= ARGV[1] then return 0 end
+if ARGV[2] == "" then
+    redis.call("DEL", KEYS[1])
+else
+    redis.call("SET", KEYS[1], ARGV[2], "EX", ARGV[3])
+end
+return 1
+`)
+
+func compareOAuthState(key, expected, next string, ttl int) error {
+    store := oauthCacheStore()
+    key = oauthCachePrefix + key
+    if rc, ok := store.(*cache.RedisCache); ok {
+        ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+        defer cancel()
+        changed, err := oauthCompareScript.Run(ctx, rc.Client(), []string{key}, expected, next, ttl).Int()
+        if err != nil { return err }
+        if changed != 1 { return errors.New("OAuth authorization state changed or expired") }
+        return nil
     }
+    oauthStateMu.Lock()
+    defer oauthStateMu.Unlock()
+    var current json.RawMessage
+    if err := store.Get(key, &current); err != nil { return err }
+    if string(current) != expected { return errors.New("OAuth authorization state changed or expired") }
+    if next == "" { return store.Delete(key) }
+    return store.Set(key, json.RawMessage(next), ttl)
+}
+
+func (os *OauthService) ConsumeOauthCache(key string, item *OauthCacheItem) error {
+    if !validOAuthCacheKey(key) || item == nil || item.original == "" || !time.Now().Before(item.expiresAt) {
+        return errors.New("OAuth authorization state expired")
+    }
+    return compareOAuthState(key, item.original, "", 0)
+}
+
+func (os *OauthService) DeleteOauthCache(key string) error {
+    item := os.GetOauthCache(key)
+    if item == nil { return nil }
+    return os.ConsumeOauthCache(key, item)
 }
 
 func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonce, url string) {
-	state = utils.RandomString(10) + strconv.FormatInt(time.Now().Unix(), 10)
+	state = utils.RandomString(48)
+	if state == "" { return errors.New("cannot generate OAuth state"), "", "", "", "" }
 	verifier = ""
 	nonce = ""
 	if op == model.OauthTypeWebauth {
-		url = Config.Rustdesk.ApiServer + "/_admin/#/oauth/" + state
+		if Config == nil || !Config.App.WebSso { return errors.New("WebAuthDisabled"), "", "", "", "" }
+		url = strings.TrimRight(Config.Rustdesk.ApiServer, "/") + "/_admin/#/oauth/" + state
 		//url = "http://localhost:8888/_admin/#/oauth/" + code
 		return nil, state, verifier, nonce, url
 	}
@@ -164,7 +226,8 @@ func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonc
 	if err == nil {
 		extras := make([]oauth2.AuthCodeOption, 0, 3)
 
-		nonce = utils.RandomString(10)
+		nonce = utils.RandomString(48)
+		if nonce == "" { return errors.New("cannot generate OAuth nonce"), "", "", "", "" }
 		extras = append(extras, oauth2.SetAuthURLParam("nonce", nonce))
 
 		if oauthInfo.PkceEnable != nil && *oauthInfo.PkceEnable {
@@ -270,23 +333,25 @@ func (os *OauthService) GetOauthConfig(op string) (err error, oauthInfo *model.O
 
 func getHTTPClientWithProxy() *http.Client {
 	//add timeout 30s
-	timeout := time.Duration(60) * time.Second
-	if Config.Proxy.Enable {
+	timeout := 30 * time.Second
+	fallback := *http.DefaultClient
+	fallback.Timeout = timeout
+	if Config != nil && Config.Proxy.Enable {
 		if Config.Proxy.Host == "" {
 			Logger.Warn("Proxy is enabled but proxy host is empty.")
-			return http.DefaultClient
+			return &fallback
 		}
 		proxyURL, err := url.Parse(Config.Proxy.Host)
 		if err != nil {
 			Logger.Warn("Invalid proxy URL: ", err)
-			return http.DefaultClient
+			return &fallback
 		}
 		transport := &http.Transport{
 			Proxy: http.ProxyURL(proxyURL),
 		}
 		return &http.Client{Transport: transport, Timeout: timeout}
 	}
-	return http.DefaultClient
+	return &fallback
 }
 func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.Provider, code string, verifier string, nonce string, userData interface{}) (err error, client *http.Client) {
 
@@ -308,6 +373,9 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 
 	// 获取 ID Token， github没有id_token
 	rawIDToken, ok := token.Extra("id_token").(string)
+	profile, isOIDC := userData.(*model.OidcUser)
+	if isOIDC && (!ok || rawIDToken == "") { return errors.New("IdTokenVerifyError"), nil }
+	var subject string
 	if ok && rawIDToken != "" {
 		// 验证 ID Token
 		v := provider.Verifier(&oidc.Config{ClientID: oauthConfig.ClientID})
@@ -316,6 +384,7 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 			Logger.Warn("IdTokenVerifyError: ", err2)
 			return errors.New("IdTokenVerifyError"), nil
 		}
+		subject = idToken.Subject
 		if nonce != "" {
 			// 验证 nonce
 			var claims struct {
@@ -347,11 +416,13 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 	}()
 
 	// 解析用户信息
-	if err = json.NewDecoder(resp.Body).Decode(userData); err != nil {
+	if resp.StatusCode != http.StatusOK { return errors.New("GetOauthUserInfoError"), nil }
+	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(userData); err != nil {
 		Logger.Warn("failed decoding user info: ", err)
 		return errors.New("DecodeOauthUserInfoError"), nil
 	}
 
+	if isOIDC && (subject == "" || profile.Sub != subject) { return errors.New("IdTokenVerifyError"), nil }
 	return nil, client
 }
 
@@ -416,14 +487,37 @@ func (os *OauthService) UserThirdInfo(op string, openId string) *model.UserThird
 }
 
 // BindOauthUser: Bind third party account
-func (os *OauthService) BindOauthUser(userId uint, oauthUser *model.OauthUser, op string) error {
-	utr := &model.UserThird{}
-	err, oauthType := os.GetTypeByOp(op)
-	if err != nil {
-		return err
+func lockOAuthProvider(tx *gorm.DB, op string) (*model.Oauth, error) {
+	var provider model.Oauth
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("op = ?", op).Take(&provider).Error
+	if err != nil { return nil, err }
+	return &provider, nil
+}
+
+func bindOAuthUserTx(tx *gorm.DB, userId uint, oauthUser *model.OauthUser, provider *model.Oauth) error {
+	if userId == 0 || oauthUser == nil || strings.TrimSpace(oauthUser.OpenId) == "" {
+		return errors.New("invalid OAuth identity")
 	}
-	utr.FromOauthUser(userId, oauthUser, oauthType, op)
-	return DB.Create(utr).Error
+	var user model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, userId).Error; err != nil { return err }
+	if user.Status != model.COMMON_STATUS_ENABLE { return errors.New("UserDisabled") }
+	var bindings []model.UserThird
+	if err := tx.Where("op = ? AND (open_id = ? OR user_id = ?)", provider.Op, oauthUser.OpenId, userId).Find(&bindings).Error; err != nil { return err }
+	if len(bindings) != 0 {
+		if len(bindings) == 1 && bindings[0].UserId == userId && bindings[0].OpenId == oauthUser.OpenId { return nil }
+		return errors.New("OauthHasBindOtherUser")
+	}
+	var binding model.UserThird
+	binding.FromOauthUser(userId, oauthUser, provider.OauthType, provider.Op)
+	return tx.Create(&binding).Error
+}
+
+func (os *OauthService) BindOauthUser(userId uint, oauthUser *model.OauthUser, op string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		provider, err := lockOAuthProvider(tx, op)
+		if err != nil { return err }
+		return bindOAuthUserTx(tx, userId, oauthUser, provider)
+	})
 }
 
 // UnBindOauthUser: Unbind third party account

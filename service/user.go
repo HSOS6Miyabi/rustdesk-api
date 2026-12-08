@@ -131,7 +131,9 @@ func (us *UserService) GenerateToken(u *model.User) string {
 
 // Login 登录
 func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserToken {
+	if u == nil || u.Id == 0 || llog == nil || !us.CheckUserEnable(u) { return nil }
 	token := us.GenerateToken(u)
+	if token == "" { return nil }
 	ut := &model.UserToken{
 		UserId:     u.Id,
 		Token:      token,
@@ -139,11 +141,18 @@ func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserTok
 		DeviceId:   llog.DeviceId,
 		ExpiredAt:  us.UserTokenExpireTimestamp(),
 	}
-	DB.Create(ut)
-	llog.UserTokenId = ut.Id
-	DB.Create(llog)
-	if llog.Uuid != "" {
-		AllService.PeerService.UuidBindUserId(llog.DeviceId, llog.Uuid, u.Id)
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		var account model.User
+		if err := tx.Select("id", "status").Where("id = ?", u.Id).Take(&account).Error; err != nil { return err }
+		if !us.CheckUserEnable(&account) { return errors.New("account disabled") }
+		if err := tx.Create(ut).Error; err != nil { return err }
+		llog.UserId = u.Id
+		llog.UserTokenId = ut.Id
+		if err := tx.Create(llog).Error; err != nil { return err }
+		return bindLoginDevice(tx, llog.DeviceId, llog.Uuid, u.Id)
+	}); err != nil {
+		if Logger != nil { Logger.WithError(err).Warn("cannot persist login session") }
+		return nil
 	}
 	return ut
 }
@@ -158,18 +167,21 @@ func (us *UserService) CurUser(c *gin.Context) *model.User {
 	return u
 }
 
-func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (res *model.UserList) {
-	res = &model.UserList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) *model.UserList {
+	res, _ := us.ListWithError(page, pageSize, where, sort...)
+	return res
+}
+
+func (us *UserService) ListWithError(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (*model.UserList, error) {
+	page, pageSize = NormalizePagination(page, pageSize)
+	res := &model.UserList{}
+	res.Page, res.PageSize = int64(page), int64(pageSize)
+	res.Users = make([]*model.User,0)
 	tx := DB.Model(&model.User{})
-	if where != nil {
-		where(tx)
-	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,pageSize),SortScope(sort...))
-	tx.Find(&res.Users)
-	return
+	if where != nil { where(tx) }
+	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
+	if err := tx.Order("id ASC").Scopes(Paginate(page,pageSize),SortScope(sort...)).Find(&res.Users).Error; err != nil { return res, err }
+	return res, nil
 }
 
 func (us *UserService) ListByIds(ids []uint) (res []*model.User) {
@@ -229,17 +241,10 @@ func (us *UserService) GetUuidByToken(u *model.User, token string) string {
 	return ut.DeviceUuid
 }
 
-// Logout 退出登录 -> 删除token, 解绑uuid
+// Logout revokes the session. Device ownership is managed separately.
 func (us *UserService) Logout(u *model.User, token string) error {
-	uuid := us.GetUuidByToken(u, token)
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
-	if err != nil {
-		return err
-	}
-	if uuid != "" {
-		AllService.PeerService.UuidUnbindUserId(uuid, u.Id)
-	}
-	return nil
+	if u == nil || u.Id == 0 || token == "" { return errors.New("invalid login session") }
+	return DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
 }
 
 // Delete 删除用户和oauth信息
@@ -461,73 +466,64 @@ func (us *UserService) RouteNames(u *model.User) []string {
 
 // InfoByOauthId 根据oauth的name和openId取用户信息
 func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
-	ut := AllService.OauthService.UserThirdInfo(op, openId)
-	if ut.Id == 0 {
-		return nil
-	}
-	u := us.InfoById(ut.UserId)
-	if u.Id == 0 {
-		return nil
-	}
-	return u
+	user, _ := us.InfoByOauthIdWithError(op, openId)
+	return user
+}
+
+func (us *UserService) InfoByOauthIdWithError(op string, openId string) (*model.User, error) {
+	var bindings []model.UserThird
+	if err := DB.Where("op = ? AND open_id = ?", op, openId).Limit(2).Find(&bindings).Error; err != nil { return nil, err }
+	if len(bindings) == 0 { return nil, nil }
+	if len(bindings) != 1 { return nil, errors.New("ambiguous OAuth identity") }
+	var user model.User
+	if err := DB.First(&user, bindings[0].UserId).Error; err != nil { return nil, err }
+	return &user, nil
 }
 
 // RegisterByOauth 注册
 func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (error, *model.User) {
-	Lock.Lock("registerByOauth")
-	defer Lock.UnLock("registerByOauth")
-	ut := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId)
-	if ut.Id != 0 {
-		return nil, us.InfoById(ut.UserId)
+	if oauthUser == nil || strings.TrimSpace(oauthUser.OpenId) == "" { return errors.New("invalid OAuth identity"), nil }
+	profile := *oauthUser
+	profile.Email = strings.ToLower(strings.TrimSpace(profile.Email))
+	if !profile.VerifiedEmail { profile.Email = "" }
+
+	// LDAP synchronization and username availability checks use their own connections.
+	// Complete them before acquiring a transaction connection.
+	if profile.Email != "" && Config != nil && Config.Ldap.Enable {
+		_, err := AllService.LdapService.GetUserInfoByEmailLocal(profile.Email)
+		if err != nil && !errors.Is(err, ErrLdapNotEnabled) && !errors.Is(err, ErrLdapUserNotFound) { return err, nil }
 	}
-	err, oauthType := AllService.OauthService.GetTypeByOp(op)
-	if err != nil {
-		return err, nil
-	}
-	//check if this email has been registered
-	email := oauthUser.Email
-	// only email is not empty
-	if email != "" {
-		email = strings.ToLower(email)
-		// update email to oauthUser, in case it contain upper case
-		oauthUser.Email = email
-		// call this, if find user by email, it will update the email to local database
-		user, ldapErr := AllService.LdapService.GetUserInfoByEmailLocal(email)
-		// If we enable ldap, and the error is not ErrLdapUserNotFound, return the error because we could not sure if the user is not found in ldap
-		if !(errors.Is(ldapErr, ErrLdapNotEnabled) || errors.Is(ldapErr, ErrLdapUserNotFound) || ldapErr == nil) {
-			return ldapErr, user
+	name := us.formatUsername(profile.Username)
+	if name == "" { name = "oauth_" + utils.RandomString(16) }
+	name = us.GenerateUsernameByOauth(name)
+	var user model.User
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		provider, err := lockOAuthProvider(tx, op)
+		if err != nil { return err }
+		var bindings []model.UserThird
+		if err := tx.Where("op = ? AND open_id = ?", op, profile.OpenId).Limit(2).Find(&bindings).Error; err != nil { return err }
+		if len(bindings) > 1 { return errors.New("ambiguous OAuth identity") }
+		if len(bindings) == 1 {
+			if err := tx.First(&user, bindings[0].UserId).Error; err != nil { return err }
+			if user.Status != model.COMMON_STATUS_ENABLE { return errors.New("UserDisabled") }
+			return nil
+		}
+		if provider.AutoRegister == nil || !*provider.AutoRegister { return errors.New("OauthRegisterFailed") }
+		if profile.Email != "" {
+			var matches []model.User
+			if err := tx.Where("LOWER(email) = ?", profile.Email).Limit(2).Find(&matches).Error; err != nil { return err }
+			if len(matches) > 1 { return errors.New("ambiguous OAuth email") }
+			if len(matches) == 1 { user = matches[0] }
 		}
 		if user.Id == 0 {
-			// this means the user is not found in ldap, maybe ldao is not enabled
-			user = us.InfoByEmail(email)
+			user = model.User{Username: name, GroupId: 1}
+			profile.ToUser(&user, false)
+			if err := tx.Create(&user).Error; err != nil { return err }
 		}
-		if user.Id != 0 {
-			ut.FromOauthUser(user.Id, oauthUser, oauthType, op)
-			DB.Create(ut)
-			return nil, user
-		}
-	}
-
-	tx := DB.Begin()
-	ut = &model.UserThird{}
-	ut.FromOauthUser(0, oauthUser, oauthType, op)
-	// The initial username should be formatted
-	username := us.formatUsername(oauthUser.Username)
-	usernameUnique := us.GenerateUsernameByOauth(username)
-	user := &model.User{
-		Username: usernameUnique,
-		GroupId:  1,
-	}
-	oauthUser.ToUser(user, false)
-	tx.Create(user)
-	if user.Id == 0 {
-		tx.Rollback()
-		return errors.New("OauthRegisterFailed"), user
-	}
-	ut.UserId = user.Id
-	tx.Create(ut)
-	tx.Commit()
-	return nil, user
+		return bindOAuthUserTx(tx, user.Id, &profile, provider)
+	})
+	if err != nil { return err, nil }
+	return nil, &user
 }
 
 // GenerateUsernameByOauth 生成用户名
@@ -686,7 +682,7 @@ func (us *UserService) VerifyJWT(token string) (uint, error) {
 
 // IsUsernameExists 判断用户名是否存在, it will check the internal database and LDAP(if enabled)
 func (us *UserService) IsUsernameExists(username string) bool {
-	return us.IsUsernameExistsLocal(username) || AllService.LdapService.IsUsernameExists(username)
+	return us.IsUsernameExistsLocal(username) || (Config != nil && Config.Ldap.Enable && AllService.LdapService.IsUsernameExists(username))
 }
 
 func (us *UserService) IsUsernameExistsLocal(username string) bool {

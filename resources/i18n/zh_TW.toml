@@ -167,3 +167,36 @@ other = "已被禁用。"
 description = "Register success, wait admin confirm."
 one = "註冊成功，等待管理員確認。"
 other = "註冊成功，等待管理員確認。"
+
+[AuthorizationLanguage]
+other = "zh-TW"
+
+[AuthorizationHeading]
+other = "帳戶授權"
+
+[AuthorizationSuccessTitle]
+other = "授權已完成"
+
+[AuthorizationFailedTitle]
+other = "暫時無法完成登入"
+
+[AuthorizationReturnHint]
+other = "請返回 RustDesk，用戶端將自動完成登入。"
+
+[AuthorizationRetryHint]
+other = "請返回 RustDesk，重新發起登入要求。"
+
+[AuthorizationLinkedTitle]
+other = "帳戶已連結"
+
+[AuthorizationLinkedHint]
+other = "身分連結已完成，請返回開始操作的頁面。"
+
+[AuthorizationClose]
+other = "關閉此頁面"
+
+[AuthorizationConsole]
+other = "進入控制台"
+
+[AuthorizationCloseHint]
+other = "請手動關閉此分頁，並返回 RustDesk。"

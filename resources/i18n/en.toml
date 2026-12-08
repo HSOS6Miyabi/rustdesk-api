@@ -158,3 +158,35 @@ other = "Banned."
 description = "Register success, wait admin confirm."
 one = "Register success, wait admin confirm."
 other = "Register success, wait admin confirm."
+[AuthorizationLanguage]
+other = "en"
+
+[AuthorizationHeading]
+other = "Account authorization"
+
+[AuthorizationSuccessTitle]
+other = "Authorization complete"
+
+[AuthorizationFailedTitle]
+other = "Unable to complete sign-in"
+
+[AuthorizationReturnHint]
+other = "Return to RustDesk. Your client will finish signing in automatically."
+
+[AuthorizationRetryHint]
+other = "Return to RustDesk and start a new sign-in request."
+
+[AuthorizationLinkedTitle]
+other = "Account linked"
+
+[AuthorizationLinkedHint]
+other = "Your identity has been linked. You can return to the page where you started."
+
+[AuthorizationClose]
+other = "Close this page"
+
+[AuthorizationConsole]
+other = "Open console"
+
+[AuthorizationCloseHint]
+other = "You can close this tab manually and return to RustDesk."
