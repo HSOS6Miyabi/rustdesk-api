@@ -671,6 +671,16 @@
     if(!res.ok||typeof data.code==="number"&&data.code!==0)throw Error(data.message||data.error||"请求失败");
     return data.data===undefined?data:data.data;
   }
+  function ownerAvatar(peer){
+    const span=document.createElement("span");span.className="webclient-user-avatar";span.setAttribute("aria-hidden","true");
+    span.textContent=Array.from(String(peer.owner_username||"U"))[0]?.toUpperCase()||"U";
+    const url=String(peer.owner_avatar||"");
+    if(/^\/avatar\/[1-9][0-9]{0,19}\/[a-f0-9]{48}\.webp$/.test(url)||/^https:\/\/[^\s\\]+$/.test(url)){
+      const image=document.createElement("img");image.alt="";image.loading="lazy";image.decoding="async";image.referrerPolicy="no-referrer";
+      image.addEventListener("error",()=>image.remove(),{once:true});image.src=url;span.append(image);
+    }
+    return span;
+  }
   function useDevice(id,name=""){
     config.id.value=id;
     state.activeName=String(name||"");
@@ -741,7 +751,7 @@
         if(item.owner_username){
           const owner=document.createElement("a");
           owner.href="/_admin/#/overview?entity=user&value="+encodeURIComponent(item.owner_username);
-          owner.textContent=item.owner_username;
+          owner.className="webclient-user-link";owner.append(ownerAvatar(item),document.createTextNode(item.owner_username));
           owner.title="查看所属用户信息";
           sub.append(owner);
         }
@@ -894,7 +904,8 @@
         indicator.setAttribute("aria-label",status===true?"在线":status===false?"离线":"状态暂不可用");
         detail.append(indicator,document.createTextNode(peer.alias||peer.hostname||peer.id));
         const meta=document.createElement("small");
-        meta.textContent=[peer.id,peer.hostname,peer.os,peer.owner_username].filter(Boolean).join(" · ");
+        meta.textContent=[peer.id,peer.hostname,peer.os].filter(Boolean).join(" · ");
+        if(peer.owner_username)meta.append(document.createTextNode(" · "),ownerAvatar(peer),document.createTextNode(peer.owner_username));
         const label=document.createElement("span");label.className="webclient-search-description";label.append(detail,meta);
         const choose=document.createElement("button");
         choose.type="button";choose.className="secondary";choose.textContent="选择此设备";

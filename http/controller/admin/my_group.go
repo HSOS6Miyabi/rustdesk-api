@@ -133,5 +133,5 @@ func (m *MyGroup) UserLookup(c *gin.Context) {
 		response.Fail(c, 101, "没有找到该用户")
 		return
 	}
-	response.Success(c, gin.H{"id": user.Id, "username": user.Username, "nickname": user.Nickname})
+	response.Success(c, gin.H{"id": user.Id, "username": user.Username, "nickname": user.Nickname, "avatar": user.AvatarURL()})
 }

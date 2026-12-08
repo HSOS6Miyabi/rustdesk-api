@@ -19,6 +19,7 @@ type groupUser struct {
 	Id uint `json:"id"`
 	Username string `json:"username"`
 	Nickname string `json:"nickname"`
+	Avatar string `json:"avatar"`
 }
 
 func memberGroupID(c *gin.Context) (uint, bool) {
@@ -35,8 +36,9 @@ func publicUsers(ids []uint) ([]groupUser, error) {
 	if len(ids) == 0 {
 		return users, nil
 	}
-	err := service.DB.Model(&model.User{}).Select("id, username, nickname").
+	err := service.DB.Model(&model.User{}).Select("id, username, nickname, avatar").
 		Where("id IN ?", ids).Order("username").Find(&users).Error
+	for i:=range users {users[i].Avatar=(&model.User{IdModel:model.IdModel{Id:users[i].Id},Avatar:users[i].Avatar}).AvatarURL()}
 	return users, err
 }
 

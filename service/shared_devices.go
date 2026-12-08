@@ -17,6 +17,7 @@ type SharedDeviceSource struct {
 type SharedDevice struct {
 	model.Peer
 	OwnerUsername string `json:"owner_username"`
+	OwnerAvatar string `json:"owner_avatar"`
 	Sources []SharedDeviceSource `json:"sources"`
 }
 
@@ -109,9 +110,10 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 	for id := range owners { ids = append(ids, id) }
 	sort.Slice(ids, func(i,j int) bool { return ids[i] < ids[j] })
 	var users []model.User
-	if err := DB.Select("id, username").Where("id IN ?", ids).Find(&users).Error; err != nil { return nil, err }
+	if err := DB.Select("id, username, avatar").Where("id IN ?", ids).Find(&users).Error; err != nil { return nil, err }
 	names := make(map[uint]string, len(users))
-	for _, account := range users { names[account.Id] = account.Username }
+	avatars := make(map[uint]string, len(users))
+	for _, account := range users { names[account.Id] = account.Username; avatars[account.Id] = account.AvatarURL() }
 
 	var sortField, sortDir string
 	if len(sortArgs)>=2 { sortField=sortArgs[0];sortDir=strings.ToLower(sortArgs[1]) }
@@ -159,6 +161,7 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 		result.List = append(result.List, SharedDevice{
 			Peer: peer,
 			OwnerUsername: names[peer.UserId],
+			OwnerAvatar: avatars[peer.UserId],
 			Sources: sources,
 		})
 	}

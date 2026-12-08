@@ -1514,3 +1514,37 @@ test("storage settings save edited backend and credentials in a single request",
     "storage.type":"s3","storage.s3-endpoint":"https://storage.example.test","storage.s3-bucket":"avatars","storage.s3-access-key-id":"new-access","storage.s3-secret-access-key":"new-secret","storage.s3-session-token":""
   });
 });
+
+
+test("avatar crop averages high frequency content in linear light and preserves alpha",()=>{
+  const {areaResize,cropRect,safeURL,SIZE,QUALITY}=require("./avatar.js");
+  assert.equal(SIZE,256);assert.equal(QUALITY,0.78);
+  const checker=new Uint8ClampedArray(8*8*4);
+  for(let y=0;y<8;y++)for(let x=0;x<8;x++){
+    const p=(y*8+x)*4,v=(x+y)%2?255:0;checker.set([v,v,v,255],p);
+  }
+  const resized=areaResize(checker,8,8,2,2);
+  for(let i=0;i<resized.length;i+=4)assert.deepEqual([...resized.slice(i,i+4)],[188,188,188,255]);
+  const edge=areaResize(new Uint8ClampedArray([255,0,0,255,0,0,255,0]),2,1,1,1);
+  assert.deepEqual([...edge],[255,0,0,128]);
+  assert.deepEqual(cropRect(1024,512,2,512,256),{size:256,x:384,y:128});
+  assert.deepEqual(cropRect(1024,512,20,-99,9999),{size:256,x:0,y:256});
+  assert.deepEqual(cropRect(120,80,3,60,40),{size:80,x:20,y:0});
+  assert.equal(safeURL("/avatar/3/"+"a".repeat(48)+".webp"),"/avatar/3/"+"a".repeat(48)+".webp");
+  for(const bad of ["javascript:alert(1)","//example.test/a","/upload/x","https://user:pass@example.test/a","http://example.test/x"])assert.equal(safeURL(bad),"");
+});
+
+test("user links and account profile render compact avatars without changing device references",async()=>{
+  const app=createConsole(true);
+  const url="/avatar/3/"+"a".repeat(48)+".webp";
+  app.fixtures["/user/current"]={...app.fixtures["/user/current"],id:3,avatar:url};
+  await app.settle();await app.settle();
+  await app.open("profile");
+  assert.match(app.root.innerHTML,/user-avatar profile-avatar/);
+  assert.match(app.root.innerHTML,/data-action="avatar-edit"/);
+  assert.match(app.root.innerHTML,/data-action="avatar-remove"/);
+  assert.ok(app.root.innerHTML.includes(url));
+  await app.open("myconnections");
+  assert.match(app.root.innerHTML,/data-avatar-ref="(?:id|name):/);
+  assert.match(app.root.innerHTML,/device-status-dot/);
+});
