@@ -141,34 +141,38 @@ func issueAPIToken(actorID, userID uint, name string, scopes []string, days int)
 	return item, raw, nil
 }
 
-func AuthenticateAPIToken(raw,permission string) (*model.User,error) {
-	if len(raw)!=len(apiTokenPrefix)+43 || !strings.HasPrefix(raw,apiTokenPrefix) {
-		return nil,errors.New("invalid API token")
+func AuthenticateAPIToken(raw, permission string) (*model.User, error) {
+	if len(raw) != len(apiTokenPrefix)+43 || !strings.HasPrefix(raw, apiTokenPrefix) || !apiTokenPermissions[permission] {
+		return nil, errors.New("invalid API token")
 	}
-	var item model.APIToken
-	if err:=DB.Where("token_hash = ?",apiTokenHash(raw)).First(&item).Error;err!=nil{
-		return nil,errors.New("invalid API token")
+	now := time.Now().Unix()
+	// Read the token and its owner's current privileges in one database snapshot.
+	// Separate reads can combine a revoked token with a newly promoted account.
+	var record struct {
+		model.User `gorm:"embedded"`
+		TokenID uint `gorm:"column:api_token_id"`
+		Permissions string `gorm:"column:api_token_permissions"`
+		LastUsedAt int64 `gorm:"column:api_token_last_used_at"`
 	}
-	now:=time.Now().Unix()
-	if item.RevokedAt!=0||(item.ExpiresAt!=0&&item.ExpiresAt<=now){
-		return nil,errors.New("API token expired or revoked")
+	err := DB.Table("api_tokens AS tokens").
+		Select("users.*, tokens.id AS api_token_id, tokens.permissions AS api_token_permissions, tokens.last_used_at AS api_token_last_used_at").
+		Joins("JOIN users ON users.id = tokens.user_id").
+		Where("tokens.token_hash = ? AND tokens.revoked_at = 0 AND (tokens.expires_at = 0 OR tokens.expires_at > ?) AND users.status = ?",
+			apiTokenHash(raw), now, model.COMMON_STATUS_ENABLE).Take(&record).Error
+	if err != nil || record.Id == 0 || record.TokenID == 0 {
+		return nil, errors.New("API token or its account is unavailable")
 	}
-	allowed:=false
-	for _,scope:=range strings.Split(item.Permissions,","){
-		if scope==permission{allowed=true;break}
+	allowed := false
+	for _, scope := range strings.Split(record.Permissions, ",") {
+		if scope == permission { allowed = true; break }
 	}
-	if !allowed{return nil,errors.New("API token does not have the required permission")}
-	var user model.User
-	if err:=DB.Where("id = ? AND status = ?",item.UserId,model.COMMON_STATUS_ENABLE).
-		First(&user).Error;err!=nil {
-		return nil,errors.New("API token account is no longer active")
-	}
-	if now-item.LastUsedAt >= 60 {
+	if !allowed { return nil, errors.New("API token does not have the required permission") }
+	if now-record.LastUsedAt >= 60 {
 		_ = DB.Model(&model.APIToken{}).
-			Where("id = ? AND last_used_at <= ?", item.Id, now-60).
+			Where("id = ? AND revoked_at = 0 AND last_used_at <= ?", record.TokenID, now-60).
 			UpdateColumn("last_used_at", now).Error
 	}
-	return &user,nil
+	return &record.User, nil
 }
 
 func revokeAPIToken(tx *gorm.DB, id uint) error {

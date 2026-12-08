@@ -132,3 +132,32 @@ func TestExpiredAPITokensDoNotConsumeQuotaAndActiveStreamKeysStayVisible(t *test
 		t.Fatal("active key limit was not enforced")
 	}
 }
+
+func TestAPITokenAuthenticationUsesOnePrivilegeSnapshot(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.APIToken{}); err != nil { t.Fatal(err) }
+	owner := seedGroups(t)["member"]
+	_, raw, err := IssueAPIToken(owner.Id,"device key",[]string{"devices.assign"},0)
+	if err != nil { t.Fatal(err) }
+	// Simulate a committed privilege change between a token lookup and any
+	// subsequent lookup of its owner.
+	promoted := false
+	const callback = "test:token_privilege_snapshot"
+	if err := DB.Callback().Query().After("gorm:query").Register(callback,func(tx *gorm.DB){
+		if promoted || !strings.Contains(tx.Statement.SQL.String(),"api_tokens") { return }
+		promoted = true
+		yes := true
+		if err := (&UserService{}).Update(&model.User{IdModel:model.IdModel{Id:owner.Id},IsAdmin:&yes},"is_admin"); err != nil {
+			tx.AddError(err)
+		}
+	}); err != nil { t.Fatal(err) }
+	defer DB.Callback().Query().Remove(callback)
+	authenticated,err := AuthenticateAPIToken(raw,"devices.assign")
+	if !promoted { t.Fatal("privilege change was not exercised") }
+	if err != nil || authenticated == nil || authenticated.Id != owner.Id || (&UserService{}).IsAdmin(authenticated) {
+		t.Fatalf("authentication did not retain its original account snapshot: %v (%v)",authenticated,err)
+	}
+	if _,err := AuthenticateAPIToken(raw,"devices.assign");err==nil {
+		t.Fatal("revoked management key was accepted after the privilege change")
+	}
+}
