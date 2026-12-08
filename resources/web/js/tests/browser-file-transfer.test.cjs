@@ -199,3 +199,70 @@ test("downloads reject incomplete metadata, repeated listings and oversized payl
   assert.equal(transfer.jobs.size,0);
   assert.equal(events.filter(([name])=>name==="job_error").length,3);
 });
+
+
+test("stalled downloads release their job and ignore late completion",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const sent=[],events=[],saved=[];
+  const transfer=new BrowserFileTransfer({
+    send:msg=>sent.push(msg),emit:(name,value)=>events.push([name,value]),
+    save:async blob=>saved.push(blob),idleTimeoutMs:25
+  });
+  transfer.startDownload({id:1,path:"stalled.bin"});
+  await new Promise(resolve=>setTimeout(resolve,90));
+  assert.equal(transfer.jobs.size,0);
+  assert.ok(events.some(([name,value])=>name==="job_error"&&/timed out/.test(value.err)));
+  assert.ok(sent.some(msg=>msg.file_action?.cancel?.id===1));
+  assert.equal(await transfer.handleMessage({file_response:{done:{id:1,file_num:0}}}),true);
+  assert.equal(saved.length,0);
+  transfer.close();
+});
+
+test("a congested upload times out without retaining its transfer slot",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const sent=[],events=[];
+  const transfer=new BrowserFileTransfer({send:msg=>sent.push(msg),
+    emit:(name,value)=>events.push([name,value]),pendingBytes:()=>1024*1024,idleTimeoutMs:25});
+  transfer.register([new File(["data"],"blocked.bin")]);
+  transfer.startUpload({id:2,handle_index:1,to:"blocked.bin"});
+  transfer.confirm({id:2,file_num:0,offset_blk:0});
+  await new Promise(resolve=>setTimeout(resolve,120));
+  assert.equal(transfer.jobs.size,0);
+  assert.ok(events.some(([name,value])=>name==="job_error"&&/stalled/.test(value.err)));
+  assert.equal(sent.filter(msg=>msg.file_response?.block).length,0);
+  transfer.close();
+});
+
+test("concurrent downloads share the browser byte limit",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const {transfer,events}=harness(BrowserFileTransfer);
+  const list=id=>({file_response:{dir:{id,entries:[{name:"",entry_type:4,size:300*1024*1024}]}}});
+  transfer.startDownload({id:1,path:"first.bin"});
+  transfer.startDownload({id:2,path:"second.bin"});
+  await transfer.handleMessage(list(1));
+  await transfer.handleMessage(list(2));
+  assert.equal(transfer.jobs.has(1),true);
+  assert.equal(transfer.jobs.has(2),false);
+  assert.ok(events.some(([name,value])=>name==="job_error"&&value.id===2));
+  transfer.cancel(1);
+  transfer.startDownload({id:3,path:"third.bin"});
+  await transfer.handleMessage(list(3));
+  assert.equal(transfer.jobs.has(3),true);
+  transfer.close();
+});
+
+test("small download blocks are packed into chunks without changing file bytes",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const {transfer,saved}=harness(BrowserFileTransfer);
+  transfer.startDownload({id:4,path:"packet.bin"});
+  const size=65539;
+  await transfer.handleMessage({file_response:{dir:{id:4,entries:[{name:"",entry_type:4,size}]}}});
+  const expected=Uint8Array.from({length:size},(_,i)=>i%251);
+  for(let i=0;i<size;i+=997){
+    await transfer.handleMessage({file_response:{block:{id:4,file_num:0,data:expected.subarray(i,i+997)}}});
+  }
+  assert.equal(transfer.jobs.get(4).entries[0].chunks.length,2);
+  await transfer.handleMessage({file_response:{done:{id:4,file_num:0}}});
+  assert.deepEqual(new Uint8Array(await saved[0].blob.arrayBuffer()),expected);
+  transfer.close();
+});

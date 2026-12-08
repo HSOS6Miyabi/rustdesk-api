@@ -240,7 +240,6 @@ func SynchronizeDeviceSessions(peer *model.Peer, connections []int32) ([]int32,e
 	}
 	if len(keys)>0 {
 		invalidateIdleSession(peer.Id)
-		markPersistedSessionActive()
 	}
 	writeConnections := len(keys) > 0 && (shared || !sessionSnapshotMatches(peer.Id, keys, time.Now()))
 	hasRequest := shared
@@ -306,6 +305,8 @@ func SynchronizeDeviceSessions(peer *model.Peer, connections []int32) ([]int32,e
 		forgetSessionSnapshot(peer.Id)
 	} else if writeConnections {
 		rememberSessionSnapshot(peer.Id, keys)
+		markPersistedSessionActive()
+		wakeSessionMaintenance()
 	}
 	for _,finished:=range completed {
 		reference:=fmt.Sprintf("%d:%s:%d",finished.Id,finished.DeviceId,finished.ConnId)

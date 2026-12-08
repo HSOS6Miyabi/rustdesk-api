@@ -908,3 +908,47 @@ test("shared device pagination clears stale rows and allows retry after a failed
   assert.equal(el("shared-items").children.length,1);
   assert.equal(el("shared-items").children[0].children[0].children[0].children[1].textContent,"last");
 });
+
+
+test("WebClient search discards results after the query changes and respects input composition",async()=>{
+  let finish;
+  const app=fixture({token:"session-token",beforeRequest(endpoint){
+    if(endpoint==="/my/peer/list")return new Promise(resolve=>{finish=resolve;});
+  }});
+  await app.settle();
+  const query=app.elements.get("v2-device-query"),results=app.elements.get("v2-device-results");
+  query.value="workstation";
+  const before=app.apiCalls.length;
+  query.listeners.keydown({key:"Enter",isComposing:true,preventDefault(){throw Error("IME Enter was intercepted");}});
+  assert.equal(app.apiCalls.length,before);
+  const pending=app.elements.get("v2-search-device").listeners.click();
+  await app.settle();
+  assert.equal(typeof finish,"function");
+  query.value="different";
+  query.listeners.input();
+  finish(responseData({list:[{id:"old-device"}],total:1}));
+  await pending;
+  await app.settle();
+  assert.equal(results.children.length,0);
+});
+
+test("failed shared-device page requests clear obsolete pagination",async()=>{
+  let fail=false;
+  const app=fixture({token:"session-token",beforeRequest(endpoint,_options,url){
+    if(endpoint!=="/shared_devices/list")return;
+    if(fail)return {ok:false,status:500,async json(){return {message:"Unavailable"};}};
+    return responseData({total:101,list:[{id:url.searchParams.get("page")==="2"?"last":"first"}]});
+  }});
+  await app.settle();
+  assert.equal(app.elements.get("v2-shared-pager").hidden,false);
+  fail=true;
+  app.elements.get("v2-shared-next").listeners.click();
+  await app.settle();
+  assert.equal(app.elements.get("shared-items").children.length,0);
+  assert.equal(app.elements.get("v2-shared-pager").hidden,true);
+  assert.equal(app.elements.get("v2-shared-next").disabled,true);
+  fail=false;
+  await app.elements.get("v2-refresh").listeners.click();
+  await app.settle();
+  assert.equal(app.elements.get("v2-shared-page").textContent,"1 / 2");
+});

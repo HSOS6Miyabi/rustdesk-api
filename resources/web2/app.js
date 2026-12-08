@@ -807,7 +807,10 @@
         info.textContent="登录已失效，请重新登录。";
         await Promise.allSettled([setupLoginOptions(),showCaptcha()]);return;
       }
-      if(current())info.textContent="读取共享设备失败："+e.message;
+      if(current()){
+        sharedPage=1;sharedTotal=0;
+        info.textContent="读取共享设备失败："+e.message;
+      }
     }finally{
       if(current()){sharedLoading=false;syncSharedPager();}
     }
@@ -972,8 +975,14 @@
     }
   }
   el("v2-search-device").addEventListener("click",searchDevices);
+  el("v2-device-query").addEventListener("input",()=>{
+    lookupSequence++;
+    el("v2-device-results").replaceChildren();
+  });
   el("v2-device-query").addEventListener("keydown",event=>{
-    if(event.key==="Enter"){event.preventDefault();searchDevices();}
+    if(event.key==="Enter"&&!event.isComposing&&event.keyCode!==229){
+      event.preventDefault();searchDevices();
+    }
   });
   function loginReturnPath(){
     const id=config.id.value.trim();if(!id)return "/webclient2/";
