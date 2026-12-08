@@ -6,9 +6,25 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lejianwen/rustdesk-api/v2/config"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
 )
+
+const sharedDatabaseRefresh = 5 * time.Second
+
+func sharedDatabaseWorkersEnabled() bool {
+	return sharedEventWorkersEnabled() || config.RuntimeBool("runtime.multi-instance-cache")
+}
+
+// Remote database changes cannot wake a process-local channel. Limit the
+// sleep interval only in shared-database deployments.
+func sharedDatabaseDeadline(delay time.Duration, scheduled bool) (time.Duration, bool) {
+	if sharedDatabaseWorkersEnabled() && (!scheduled || delay > sharedDatabaseRefresh) {
+		return sharedDatabaseRefresh, true
+	}
+	return delay, scheduled
+}
 
 // activeDeliveryClaim prevents a worker from changing a delivery after its lease
 // has expired and another worker has claimed the row.
@@ -59,7 +75,8 @@ func waitForWork(wake <-chan struct{}, due time.Duration, hasDeadline bool) {
 }
 
 // The scheduler restores persisted jobs at startup and after interruption.
-// Future wakeups follow task inserts and retry deadlines, without polling.
+// Single-instance wakeups follow task inserts and retry deadlines; shared
+// deployments also recheck the database periodically.
 func runDeliveryScheduler(ctx context.Context, wake <-chan struct{}, table interface{},
 	maxAttempts int, leaseSeconds int64, process func(int) (int, error), category string) {
 	for {
@@ -75,6 +92,7 @@ func runDeliveryScheduler(ctx context.Context, wake <-chan struct{}, table inter
 			if !waitForWorkContext(ctx, wake, 10*time.Second, true) { return }
 			continue
 		}
+		delay, pending = sharedDatabaseDeadline(delay, pending)
 		if !waitForWorkContext(ctx, wake, delay, pending) { return }
 	}
 }
@@ -83,7 +101,7 @@ func startPersonalDeliverySchedulers() {
 	for i := 0; i < 2; i++ {
 		launchServiceWorker(func(ctx context.Context) {
 			runDeliveryScheduler(ctx, pushDeliveryWake, &model.PushDelivery{},
-				pushMaxAttempts, 60, ProcessPushQueue, "push")
+				pushMaxAttempts, pushDeliveryLeaseSeconds, ProcessPushQueue, "push")
 		})
 	}
 }

@@ -34,8 +34,5 @@ func ListOwnedDisconnectRequests(userID,page,size uint,sort ...string) ([]model.
 
 func RequestOwnedDeviceDisconnect(userID uint,deviceID string,connID int32) error {
     if userID==0 || deviceID=="" {return errors.New("请选择自己名下的设备")}
-    var count int64
-    if err:=DB.Model(&model.Peer{}).Where("user_id = ? AND id = ?",userID,deviceID).Count(&count).Error;err!=nil{return err}
-    if count==0 {return errors.New("当前账户无权结束这台设备上的连接")}
-    return RequestDeviceDisconnect(deviceID,connID,userID)
+    return requestDeviceDisconnect(deviceID,connID,userID,true)
 }

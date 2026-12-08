@@ -95,3 +95,43 @@ func TestDeadlineWaitWakesImmediatelyOnNewEvent(t *testing.T) {
 	case <-time.After(time.Second):t.Fatal("new notification was delayed by a timer")
 	}
 }
+
+func TestSharedDatabaseDeadline(t *testing.T) {
+	t.Setenv("RUSTDESK_API_SHARED_EVENT_WORKERS", "0")
+	t.Setenv("RUSTDESK_API_MULTI_INSTANCE_CACHE", "0")
+	if delay, scheduled := sharedDatabaseDeadline(0, false); delay != 0 || scheduled {
+		t.Fatalf("single-instance idle queue was scheduled: %v %v", delay, scheduled)
+	}
+	if delay, scheduled := sharedDatabaseDeadline(time.Minute, true); delay != time.Minute || !scheduled {
+		t.Fatalf("single-instance deadline changed: %v %v", delay, scheduled)
+	}
+	for _, setting := range []string{"RUSTDESK_API_SHARED_EVENT_WORKERS", "RUSTDESK_API_MULTI_INSTANCE_CACHE"} {
+		t.Setenv(setting, "1")
+		for _, tc := range []struct {
+			delay time.Duration
+			scheduled bool
+			want time.Duration
+		}{
+			{0, false, sharedDatabaseRefresh},
+			{time.Hour, true, sharedDatabaseRefresh},
+			{time.Second, true, time.Second},
+			{0, true, 0},
+		} {
+			if got, scheduled := sharedDatabaseDeadline(tc.delay, tc.scheduled); got != tc.want || !scheduled {
+				t.Fatalf("%s: %v %v; want %v", setting, got, scheduled, tc.want)
+			}
+		}
+		t.Setenv(setting, "0")
+	}
+}
+
+func TestPushRecoveryDeadlineMatchesClaimLease(t *testing.T) {
+	defer setupPushTestDB(t)()
+	row := model.PushDelivery{ChannelId:1, UserId:1, EventType:"device.online",
+		EventKey:eventHash("recovery"), Status:"sending", LockedAt:time.Now().Unix()-pushDeliveryLeaseSeconds-1}
+	if err := DB.Create(&row).Error; err != nil { t.Fatal(err) }
+	delay, scheduled, err := scheduledDeliveryDelay(&model.PushDelivery{}, pushMaxAttempts, pushDeliveryLeaseSeconds)
+	if err != nil || !scheduled || delay != 0 {
+		t.Fatalf("expired push claim not scheduled immediately: %v %v %v", delay, scheduled, err)
+	}
+}
