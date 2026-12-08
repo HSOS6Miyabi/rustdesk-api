@@ -787,12 +787,15 @@
     if(newScroll)newScroll.scrollTop=state.navScroll;
     hydrateAvatars();restoreFocus();
   }
+  function pushViewHash(hash){
+    if(location.hash!==hash)window.history.pushState(null,"",hash);
+  }
   function view(k,query=""){
     if(k==="devices"&&!available("devices"))k="mydevices";
     if(!available(k))return;
     clearTimeout(debounce);
     state.page=k;if(k==="addressbooks")state.bookTab="entries";state.pageNo=1;state.query=query;state.sourceType="all";state.sourceId="0";state.mobile=false;state.modal=null;state.error="";
-    location.hash="#/"+k+(query?"?search="+encodeURIComponent(query):"");render();load();
+    pushViewHash("#/"+k+(query?"?search="+encodeURIComponent(query):""));render();load();
   }
   const authorizationStorageKey="rustdesk.console.authorization";
   function authorizationRoute(value){
@@ -1116,6 +1119,7 @@
     const signedOutEpoch=accountEpoch;render();await getOptions();if(signedOutEpoch===accountEpoch)render();
   }
   async function load(){
+    clearTimeout(debounce);
     const n=++seq,k=state.page,p=pages[activeKey()];
     state.loading=true;state.error="";render(true);
     const next={},token=state.token,revision=avatarRevision;
@@ -1135,9 +1139,11 @@
       }else if(k==="shared"){
         const q=new URLSearchParams({page:state.pageNo,page_size:state.pageSize,search:state.query,source_type:state.sourceType,source_id:state.sourceId});
         const order=state.sort[k];if(order?.key){q.set("sort_by",order.key);q.set("sort_dir",order.dir===-1?"desc":"asc");}
-        const result=await request("/shared_devices/list?"+q.toString());
-        next.rows=result.list||[];next.total=result.total||0;
-        try{next.groups=(await request("/shared_devices/sources")).sources||[];}catch{next.groups=[];}
+        const [result,sources]=await Promise.all([
+          request("/shared_devices/list?"+q.toString()),
+          request("/shared_devices/sources").catch(()=>({sources:[]}))
+        ]);
+        next.rows=result.list||[];next.total=result.total||0;next.groups=sources?.sources||[];
       }else if(k==="push"){
         const [destinations,catalog,history,keys]=await Promise.all([
           request("/push/channels"), request("/push/events"),
@@ -3345,7 +3351,7 @@
       const m=state.modal,record=m?.kind==="entity"&&m.entityType==="user"?m.info:null;
       if(!record?.id||!canPageAction("users","edit"))return;
       state.page="users";state.query=record.username||"";state.pageNo=1;
-      location.hash="#/users?search="+encodeURIComponent(state.query);
+      clearTimeout(debounce);pushViewHash("#/users?search="+encodeURIComponent(state.query));
       state.modal=null;render();await load();
       const row=state.rows.find(item=>String(item.id)===String(record.id));
       if(row)await openEditor(String(row.id),"edit");
@@ -4092,7 +4098,11 @@
       if(!window.confirm("撤销对该联系人的设备共享吗？"))return;
       try{await request("/contact/delete","POST",{user_id:Number(el.dataset.id)});toast("已撤销共享");await load();}catch(e){toast(e.message,true);}return;
     }
-    if(a==="contact-devices"){state.page="shared";state.sourceType="contact";state.sourceId=el.dataset.id;location.hash="#/shared";render();await load();return;}
+    if(a==="contact-devices"){
+      clearTimeout(debounce);state.page="shared";state.query="";state.pageNo=1;
+      state.sourceType="contact";state.sourceId=el.dataset.id;state.mobile=false;state.modal=null;
+      pushViewHash("#/shared");render();await load();return;
+    }
     if(a==="page-index") {
       const next=Number(el.dataset.page),scope=el.dataset.scope;
       const total=scope==="profiles"?state.clientProfilesTotal:scope==="tasks"?state.clientTasksTotal:scope==="server"?(state.serverResults[state.commandSelected]?.rows?.length||0):state.total;
@@ -4355,7 +4365,8 @@
       const p=pages[activeKey()];
       if(state.page==="shared"||p.search){
         const page=activeKey(),epoch=accountEpoch;
-        debounce=setTimeout(()=>{if(page===activeKey()&&epoch===accountEpoch){state.pageNo=1;load();}},350);
+        seq++;state.pageNo=1;
+        debounce=setTimeout(()=>{if(page===activeKey()&&epoch===accountEpoch)load();},350);
       }else{
         const pos=el.selectionStart;const value=el.value;render();
         const restored=document.getElementById("table-search");if(restored){restored.focus();restored.value=value;restored.setSelectionRange(pos,pos);}

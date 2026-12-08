@@ -26,9 +26,9 @@ func TestDeviceExportFiltersOwnerAndAvoidsSpreadsheetFormulas(t *testing.T) {
 	service.DB = db
 	defer func() { service.DB = old }()
 	for _, peer := range []*model.Peer{
-		{Id: "desk-support-1", UserId: 7, Hostname: "Support", Note: "=HYPERLINK(1)"},
-		{Id: "desk-private-1", UserId: 9, Hostname: "Private"},
-		{Id: "desk-support-2", UserId: 7, Hostname: "Support extra"},
+		{Id: "desk-support-1", UserId: 7, Hostname: "Support", Os: "Linux_Prod", LastOnlineIp: "192.0.2.1", Note: "=HYPERLINK(1)"},
+		{Id: "desk-private-1", UserId: 9, Hostname: "Private", Os: "Linux_Prod"},
+		{Id: "desk-support-2", UserId: 7, Hostname: "Support extra", Os: "LinuxXProd"},
 	} {
 		if err := db.Create(peer).Error; err != nil { t.Fatal(err) }
 	}
@@ -59,6 +59,14 @@ func TestDeviceExportFiltersOwnerAndAvoidsSpreadsheetFormulas(t *testing.T) {
 	if len(rows) != 2 || rows[1][1] != "desk-support-1" {
 		t.Fatalf("search filter selected unexpected devices: %+v", rows)
 	}
+	for _, search := range []string{"linux_prod", "192.0.2.1"} {
+		rows = collect("?search=" + search)
+		if len(rows) != 2 || rows[1][1] != "desk-support-1" {
+			t.Fatalf("search %q selected unexpected devices: %+v", search, rows)
+		}
+	}
+	rows = collect("?search=%25")
+	if len(rows) != 1 { t.Fatalf("literal wildcard matched unrelated devices: %+v", rows) }
 	rows = collect("?user_id=9")
 	if len(rows) != 1 { t.Fatalf("ownership restriction was bypassed: %+v", rows) }
 }

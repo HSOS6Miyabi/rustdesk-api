@@ -3248,9 +3248,14 @@ test("editing drafts and keyboard focus survive related-record inspection",async
     await page.keyboard.press('Escape');
     await page.locator('.drawer').waitFor({state:'detached'});
     await page.locator('nav [data-view="users"]').click();
+    const searched=page.waitForResponse(res=>{
+      const url=new URL(res.url());
+      return url.pathname==='/api/admin/user/list'&&url.searchParams.get('keyword')==='alice'&&res.ok();
+    });
     await page.locator('#table-search').fill('alice');
-    await page.waitForRequest(req=>req.url().includes('/api/admin/user/list?')&&req.url().includes('keyword=alice'));
-    await page.waitForFunction(()=>!document.querySelector('.loading-table'));
+    await searched;
+    await page.waitForFunction(()=>!document.querySelector('.loading-table')&&document.querySelector('.table-scroll')?.textContent.includes('alice'));
+    assert.equal(await page.locator('#table-search').inputValue(),'alice');
     assert.equal(await page.evaluate(()=>document.activeElement.id),'table-search');
   }finally{await context.close();}
 });
@@ -3284,5 +3289,30 @@ test("long account names and the avatar editor stay within narrow viewports",asy
     await page.locator('[data-action="avatar-edit"]').click();await page.setViewportSize({width:320,height:640});
     const bounds=await page.locator('dialog.avatar-editor').evaluate(dialog=>({height:dialog.clientHeight,scroll:dialog.scrollHeight,bottom:dialog.querySelector('[data-avatar-save]').getBoundingClientRect().bottom,viewport:innerHeight}));
     assert.ok(bounds.scroll<=bounds.height+2&&bounds.bottom<=bounds.viewport);
+  }finally{await context.close();}
+});
+
+test("typing immediately after navigation preserves the search and browser history",async()=>{
+  const {context,page}=await pageForViewport(1360,860,true);
+  try{
+    await page.locator('nav [data-view="accessRules"]').click();
+    await page.waitForFunction(()=>!document.querySelector('.loading-table'));
+    const searched=page.waitForResponse(res=>{
+      const url=new URL(res.url());
+      return url.pathname==='/api/admin/user/list'&&url.searchParams.get('keyword')==='alice'&&res.ok();
+    },{timeout:5000});
+    await page.evaluate(()=>{
+      document.querySelector('nav [data-view="users"]').click();
+      const search=document.getElementById('table-search');
+      search.focus();search.value='alice';search.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    await searched;
+    await page.waitForFunction(()=>!document.querySelector('.loading-table')&&document.querySelector('.table-scroll')?.textContent.includes('alice'));
+    assert.equal(await page.locator('#table-search').inputValue(),'alice');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'table-search');
+    await page.goBack();
+    await page.waitForFunction(()=>document.querySelector('h1')?.textContent==='连接访问规则');
+    await page.goForward();
+    await page.waitForFunction(()=>document.querySelector('h1')?.textContent==='用户账户');
   }finally{await context.close();}
 });

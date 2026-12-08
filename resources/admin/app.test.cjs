@@ -26,6 +26,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
   const assigned = [];
   const opened = [];
   const replaced = [];
+  const pushed = [];
   const browserLocation = {
     hash: behavior.initialHash || "#/overview",pathname:"/_admin/",search:"",
     assign(url) {assigned.push(url);}
@@ -164,7 +165,10 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
     open(url,target){const tab={opener:{}};opened.push({url,target,tab});return tab;},
     addEventListener(name,handler) { windowEvents[name]=handler; },
     confirm() { return true; },
-    history: {replaceState(_state,_title,url){
+    history: {pushState(_state,_title,url){
+      pushed.push(url);
+      browserLocation.hash=new URL(url,"https://example.test").hash;
+    },replaceState(_state,_title,url){
       replaced.push(url);
       browserLocation.hash=new URL(url,"https://example.test").hash;
     }},
@@ -176,13 +180,13 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
     document: mockDocument, window: mockWindow, location: browserLocation,
     sessionStorage: session, localStorage: local, fetch,
     AbortController, URLSearchParams,
-    setTimeout: () => 1, clearTimeout() {},
+    setTimeout: behavior.setTimeout||(()=>1), clearTimeout: behavior.clearTimeout||(()=>{}),
     console
   };
   vm.runInNewContext(source, context, { filename: "resources/admin/app.js" });
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return {
-    location:browserLocation, root, hooks:mockWindow.testHooks, calls, events, windowEvents, fixtures, settle, assigned, opened, replaced, document:mockDocument, session, local, behavior,
+    location:browserLocation, root, hooks:mockWindow.testHooks, calls, events, windowEvents, fixtures, settle, assigned, opened, replaced, pushed, document:mockDocument, session, local, behavior,
     async open(view) {
       const control = { dataset: { view } };
       await events.click({ target: { closest: () => control } });
@@ -1791,4 +1795,52 @@ test("a delayed account lookup cannot overwrite a newer tab login",async()=>{
   app.local.setItem("rustdesk.console.token","newest-token");app.windowEvents.storage({key:"rustdesk.console.token",newValue:"newest-token"});await app.settle();await app.settle();
   releases[0](responseData({id:8,username:"older-account",route_names:[]}));await app.settle();
   assert.equal(app.local.getItem("rustdesk.console.token"),"newest-token");assert.match(app.root.innerHTML,/newest-account/);assert.doesNotMatch(app.root.innerHTML,/older-account/);
+});
+
+test("internal navigation preserves input entered before an asynchronous page response",async()=>{
+  let nextTimer=0;const timers=new Map();
+  const app=createConsole(true,{}, {}, {
+    setTimeout(fn,ms){const id=++nextTimer;timers.set(id,{fn,ms});return id;},
+    clearTimeout(id){timers.delete(id);}
+  });
+  await app.settle();await app.settle();
+  const releases=[];
+  app.behavior.beforeRequest=(endpoint,_options,url)=>{
+    if(endpoint!=="/user/list")return;
+    if(url.searchParams.get("keyword")==="alice")return responseData({list:[{id:11,username:"alice"}],total:1});
+    return new Promise(resolve=>releases.push(resolve));
+  };
+  await app.open("users");
+  assert.equal(app.pushed.at(-1),"#/users");
+  app.events.input({target:{id:"table-search",value:"alice",classList:{contains:()=>false}}});
+  releases.shift()(responseData({list:[{id:3,username:"owner"}],total:1}));
+  await app.settle();assert.equal(app.hooks.state.rows.length,0);
+  for(const [id,timer] of [...timers])if(timer.ms===350){timers.delete(id);timer.fn();}
+  await app.settle();await app.settle();
+  assert.equal(app.hooks.state.query,"alice");
+  assert.equal(app.hooks.state.rows[0].username,"alice");
+  assert.ok(app.calls.some(call=>call.endpoint==="/user/list"&&call.query.includes("keyword=alice")));
+});
+
+test("contact devices open the correct first page with no previous search",async()=>{
+  const app=createConsole();await app.settle();await app.open("contacts");
+  app.hooks.state.pageNo=4;app.hooks.state.query="old";
+  await app.action("contact-devices",7);
+  const query=new URLSearchParams(app.calls.filter(call=>call.endpoint==="/shared_devices/list").at(-1).query);
+  assert.equal(query.get("page"),"1");
+  assert.equal(query.get("search"),"");
+  assert.equal(query.get("source_type"),"contact");
+  assert.equal(query.get("source_id"),"7");
+});
+
+test("shared device data and sources load without waiting for each other",async()=>{
+  const app=createConsole();await app.settle();
+  const releases=[];
+  app.behavior.beforeRequest=endpoint=>endpoint==="/shared_devices/list"?new Promise(resolve=>releases.push(resolve)):undefined;
+  await app.open("shared");
+  assert.equal(releases.length,1);
+  assert.ok(app.calls.some(call=>call.endpoint==="/shared_devices/sources"));
+  releases[0](responseData({list:[],total:0}));
+  await app.settle();await app.settle();
+  assert.equal(app.hooks.state.loading,false);
 });

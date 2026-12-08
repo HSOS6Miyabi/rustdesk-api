@@ -88,6 +88,7 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 	if page == 0 { page = 1 }
 	if size == 0 { size = 20 }
 	if size > 100 { size = 100 }
+	page, size = NormalizePagination(page, size)
 	if sourceType != "" && sourceType != "all" && sourceType != "contact" && sourceType != "group" {
 		return nil, fmt.Errorf("unsupported source type")
 	}
@@ -109,11 +110,18 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 	ids := make([]uint, 0, len(owners))
 	for id := range owners { ids = append(ids, id) }
 	sort.Slice(ids, func(i,j int) bool { return ids[i] < ids[j] })
-	var users []model.User
-	if err := DB.Select("id, username, avatar").Where("id IN ?", ids).Find(&users).Error; err != nil { return nil, err }
-	names := make(map[uint]string, len(users))
-	avatars := make(map[uint]string, len(users))
-	for _, account := range users { names[account.Id] = account.Username; avatars[account.Id] = account.AvatarURL() }
+	names := make(map[uint]string)
+	avatars := make(map[uint]string)
+	loadOwners := func(ownerIDs []uint) error {
+		if len(ownerIDs) == 0 { return nil }
+		var users []model.User
+		if err := DB.Select("id, username, avatar").Where("id IN ?", ownerIDs).Find(&users).Error; err != nil { return err }
+		for _, account := range users {
+			names[account.Id] = account.Username
+			avatars[account.Id] = account.AvatarURL()
+		}
+		return nil
+	}
 
 	var sortField, sortDir string
 	if len(sortArgs)>=2 { sortField=sortArgs[0];sortDir=strings.ToLower(sortArgs[1]) }
@@ -122,16 +130,14 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 	if sortValid&&sortField=="owner_username" {
 		query=query.Joins("LEFT JOIN users AS owners ON owners.id = peers.user_id").Select("peers.*")
 	}
-	if search := strings.TrimSpace(filter); search != "" {
-		search = "%" + search + "%"
-		query = query.Where("(peers.id LIKE ? OR peers.hostname LIKE ? OR peers.alias LIKE ?)", search, search, search)
-	}
+	query = directoryPeerKeyword(query, filter, "peers.")
 	if err := query.Count(&result.Total).Error; err != nil { return nil, err }
 	ordered:=query.Order("peers.last_online_time DESC, peers.row_id DESC")
 	if sortValid&&sortField=="owner_username" {
 		ApplyComputedSort(ordered,"LOWER(owners.username)",nil,sortDir,"peers.row_id")
 	}
 	if sortValid&&sortField=="sources" {
+		if err := loadOwners(ids); err != nil { return nil, err }
 		var sql strings.Builder
 		sql.WriteString("CASE peers.user_id")
 		params:=make([]interface{},0,len(ids)*2)
@@ -151,8 +157,18 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 		ApplyComputedSort(ordered,sql.String(),params,sortDir,"peers.row_id")
 	}
 	var peers []model.Peer
-	if err := ordered.Scopes(SortScope(sortArgs...)).
-		Offset(int((page-1)*size)).Limit(int(size)).Find(&peers).Error; err != nil { return nil, err }
+	if err := ordered.Scopes(Paginate(page, size), SortScope(sortArgs...)).Find(&peers).Error; err != nil { return nil, err }
+	if !(sortValid && sortField == "sources") {
+		pageOwners := make([]uint, 0, len(peers))
+		seen := make(map[uint]bool, len(peers))
+		for _, peer := range peers {
+			if !seen[peer.UserId] {
+				seen[peer.UserId] = true
+				pageOwners = append(pageOwners, peer.UserId)
+			}
+		}
+		if err := loadOwners(pageOwners); err != nil { return nil, err }
+	}
 	for _, peer := range peers {
 		sources := owners[peer.UserId]
 		for i := range sources {

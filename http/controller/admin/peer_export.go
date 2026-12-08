@@ -36,11 +36,7 @@ func (ct *Peer) ExportCSV(c *gin.Context) {
 	if ownerID > 0 {
 		query = query.Where("user_id = ?", ownerID)
 	}
-	if search != "" {
-		pattern := "%" + search + "%"
-		query = query.Where("(id LIKE ? OR hostname LIKE ? OR alias LIKE ?)",
-			pattern, pattern, pattern)
-	}
+	query = service.DirectoryPeerKeyword(query, search)
 	if value, exists := c.Get("adminRoleScope"); exists {
 		scope, ok := value.(service.AdminRoleAccess)
 		if !ok || (!scope.Global && len(scope.UserIDs) == 0) {
