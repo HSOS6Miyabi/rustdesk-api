@@ -179,12 +179,14 @@ func (gs *GroupService) ReplaceAnchors(groupId uint, ids []uint) error {
 		if err := tx.Where("group_id = ?", groupId).Delete(&model.GroupAnchor{}).Error; err != nil {
 			return err
 		}
-		for _, userId := range ids {
-			if err := tx.Create(&model.GroupAnchor{GroupId: groupId, UserId: userId}).Error; err != nil {
-				return err
-			}
+		anchors := make([]model.GroupAnchor, 0, len(ids))
+		for _, userID := range ids {
+			anchors = append(anchors, model.GroupAnchor{GroupId: groupId, UserId: userID})
 		}
-		return nil
+		if len(anchors) == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(&anchors, 200).Error
 	})
 }
 
@@ -249,13 +251,14 @@ func (gs *GroupService) ChangeMembers(groupId uint, ids []uint, action string) e
 		var additional []uint
 		if err := tx.Model(&model.User{}).Where("id IN ? AND group_id <> ?", ids, groupId).
 			Pluck("id", &additional).Error; err != nil { return err }
+		memberships := make([]model.GroupMembership, 0, len(additional))
 		for _, id := range additional {
-			row := &model.GroupMembership{GroupId: groupId, UserId: id}
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error; err != nil {
-				return err
-			}
+			memberships = append(memberships, model.GroupMembership{GroupId: groupId, UserId: id})
 		}
-		return nil
+		if len(memberships) == 0 {
+			return nil
+		}
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&memberships, 200).Error
 	})
 }
 

@@ -399,17 +399,27 @@ func (us *UserService) FlushTokenByUuids(uuids []string) error {
 
 // UpdatePassword 更新密码
 func (us *UserService) UpdatePassword(u *model.User, password string) error {
-	var err error
-	u.Password, err = utils.EncryptPassword(password)
+	if u == nil || u.Id == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	hashed, err := utils.EncryptPassword(password)
 	if err != nil {
 		return err
 	}
-	err = DB.Model(u).Update("password", u.Password).Error
-	if err != nil {
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&model.User{}).Where("id = ?", u.Id).Update("password", hashed)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
+	}); err != nil {
 		return err
 	}
-	err = us.FlushToken(u)
-	return err
+	u.Password = hashed
+	return nil
 }
 
 var ErrCurrentPasswordIncorrect = errors.New("current password is incorrect")

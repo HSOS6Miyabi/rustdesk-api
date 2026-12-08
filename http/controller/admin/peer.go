@@ -99,35 +99,19 @@ func (ct *Peer) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	if scopeAny,ok:=c.Get("adminRoleScope");ok {
-		scope,valid:=scopeAny.(service.AdminRoleAccess)
-		if !valid||(!scope.Global&&len(scope.UserIDs)==0){
-			response.Fail(c,403,"当前账户无权查看该记录")
-			return
-		}
-		if !scope.Global{
-			records:=&model.PeerList{}
-			records.Page=int64(query.Page)
-			records.PageSize=int64(query.PageSize)
-			tx:=service.DB.Model(&model.Peer{}).Where("user_id IN ?",scope.UserIDs)
-			tx=service.DirectoryPeerKeyword(tx,query.Keyword)
-			if query.Id!=""{tx=tx.Where("id LIKE ?","%"+query.Id+"%")}
-			if query.Hostname!=""{tx=tx.Where("hostname LIKE ?","%"+query.Hostname+"%")}
-			if query.Username!=""{tx=tx.Where("username LIKE ?","%"+query.Username+"%")}
-			if query.Ip!=""{tx=tx.Where("last_online_ip LIKE ?","%"+query.Ip+"%")}
-			if query.Alias!=""{tx=tx.Where("alias LIKE ?","%"+query.Alias+"%")}
-			tx = service.DirectoryPeerTime(tx, query.TimeAgo, time.Now().Unix())
-			if query.Uuids!=""{
-				tx = service.DirectoryPeerUUIDs(tx, query.Uuids)
-			}
-			if err:=tx.Count(&records.Total).Error;err!=nil{response.Error(c,err.Error());return}
-			if err:=tx.Order("row_id ASC").Scopes(service.Paginate(query.Page,query.PageSize), service.SortScope(query.SortBy,query.SortDir)).
-				Find(&records.Peers).Error;err!=nil{response.Error(c,err.Error());return}
-			response.Success(c,records)
+	scope := service.AdminRoleAccess{Global: true}
+	if value, exists := c.Get("adminRoleScope"); exists {
+		var valid bool
+		scope, valid = value.(service.AdminRoleAccess)
+		if !valid || (!scope.Global && len(scope.UserIDs) == 0) {
+			response.Fail(c, 403, "当前账户无权查看该记录")
 			return
 		}
 	}
 	res, err := service.AllService.PeerService.ListWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
+		if !scope.Global {
+			tx.Where("user_id IN ?", scope.UserIDs)
+		}
 		service.DirectoryPeerKeyword(tx,query.Keyword)
 		service.DirectoryPeerTime(tx, query.TimeAgo, time.Now().Unix())
 		if query.Id != "" {

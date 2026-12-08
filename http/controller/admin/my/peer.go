@@ -52,6 +52,15 @@ func (ct *Peer) List(c *gin.Context) {
 		if query.Uuids != "" {
 			service.DirectoryPeerUUIDs(tx, query.Uuids)
 		}
+		if query.Username != "" {
+			tx.Where("username LIKE ?", "%"+query.Username+"%")
+		}
+		if query.Ip != "" {
+			tx.Where("last_online_ip LIKE ?", "%"+query.Ip+"%")
+		}
+		if query.Alias != "" {
+			tx.Where("alias LIKE ?", "%"+query.Alias+"%")
+		}
 	},query.SortBy,query.SortDir)
 	if err != nil { response.Error(c, "数据库查询失败"); return }
 	response.Success(c, res)
@@ -59,32 +68,59 @@ func (ct *Peer) List(c *gin.Context) {
 
 func (ct *Peer) Update(c *gin.Context) {
 	var input struct {
-		RowId uint `json:"row_id"`
-		Alias string `json:"alias"`
-		Note string `json:"note"`
+		RowId uint    `json:"row_id"`
+		Alias *string `json:"alias"`
+		Note  *string `json:"note"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil || input.RowId == 0 {
 		response.Fail(c, 101, "请填写有效的设备记录编号")
 		return
 	}
-	input.Alias = strings.TrimSpace(input.Alias)
-	input.Note = strings.TrimSpace(input.Note)
-	if utf8.RuneCountInString(input.Alias) > 128 || utf8.RuneCountInString(input.Note) > 4096 {
-		response.Fail(c, 101, "设备备注的长度超出限制")
+	updates := make(map[string]interface{}, 2)
+	for _, field := range []struct {
+		column string
+		value  *string
+		limit  int
+	}{
+		{"alias", input.Alias, 128},
+		{"note", input.Note, 4096},
+	} {
+		if field.value == nil {
+			continue
+		}
+		value := strings.TrimSpace(*field.value)
+		if utf8.RuneCountInString(value) > field.limit {
+			response.Fail(c, 101, "设备备注的长度超出限制")
+			return
+		}
+		updates[field.column] = value
+	}
+	if len(updates) == 0 {
+		response.Fail(c, 101, "请提交需要修改的设备别名或备注")
 		return
 	}
 	user := service.AllService.UserService.CurUser(c)
-	result := service.DB.Model(&model.Peer{}).Where("row_id = ? AND user_id = ?",input.RowId,user.Id).
-		Updates(map[string]interface{}{"alias":input.Alias,"note":input.Note})
+	result := service.DB.Model(&model.Peer{}).
+		Where("row_id = ? AND user_id = ?", input.RowId, user.Id).
+		Updates(updates)
 	if result.Error != nil {
-		response.Error(c,result.Error.Error())
+		response.Error(c, result.Error.Error())
 		return
 	}
 	if result.RowsAffected == 0 {
-		response.Fail(c,403,"您没有修改该设备的权限")
-		return
+		// Some databases report zero affected rows for an unchanged value.
+		var count int64
+		if err := service.DB.Model(&model.Peer{}).
+			Where("row_id = ? AND user_id = ?", input.RowId, user.Id).Count(&count).Error; err != nil {
+			response.Error(c, err.Error())
+			return
+		}
+		if count == 0 {
+			response.Fail(c, 403, "您没有修改该设备的权限")
+			return
+		}
 	}
-	response.Success(c,nil)
+	response.Success(c, nil)
 }
 
 func (ct *Peer) Delete(c *gin.Context) {
