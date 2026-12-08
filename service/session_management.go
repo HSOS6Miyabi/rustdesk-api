@@ -145,6 +145,8 @@ func invalidateIdleSession(id string) {
 const activeSessionWriteInterval = 12 * time.Second
 
 type activeSessionSnapshot struct {
+	rowID uint
+	uuid string
 	keys []int32
 	written time.Time
 }
@@ -154,15 +156,15 @@ var activeSessionSnapshots = struct {
 	values map[string]activeSessionSnapshot
 }{values: make(map[string]activeSessionSnapshot)}
 
-func sessionSnapshotMatches(deviceID string, keys []int32, now time.Time) bool {
+func sessionSnapshotMatches(peer *model.Peer, keys []int32, now time.Time) bool {
 	activeSessionSnapshots.Lock()
 	defer activeSessionSnapshots.Unlock()
 	if activeSessionSnapshots.db != DB {
 		activeSessionSnapshots.db = DB
 		activeSessionSnapshots.values = make(map[string]activeSessionSnapshot)
 	}
-	old, ok := activeSessionSnapshots.values[deviceID]
-	if !ok || now.Sub(old.written) >= activeSessionWriteInterval || len(old.keys) != len(keys) {
+	old, ok := activeSessionSnapshots.values[peer.Id]
+	if !ok || old.rowID != peer.RowId || old.uuid != peer.Uuid || now.Sub(old.written) >= activeSessionWriteInterval || len(old.keys) != len(keys) {
 		return false
 	}
 	for i := range keys {
@@ -171,7 +173,7 @@ func sessionSnapshotMatches(deviceID string, keys []int32, now time.Time) bool {
 	return true
 }
 
-func rememberSessionSnapshot(deviceID string, keys []int32) {
+func rememberSessionSnapshot(peer *model.Peer, keys []int32) {
 	activeSessionSnapshots.Lock()
 	defer activeSessionSnapshots.Unlock()
 	if activeSessionSnapshots.db != DB {
@@ -189,7 +191,8 @@ func rememberSessionSnapshot(deviceID string, keys []int32) {
 			delete(activeSessionSnapshots.values, id)
 		}
 	}
-	activeSessionSnapshots.values[deviceID] = activeSessionSnapshot{
+	activeSessionSnapshots.values[peer.Id] = activeSessionSnapshot{
+		rowID: peer.RowId, uuid: peer.Uuid,
 		keys: append([]int32(nil), keys...), written: time.Now(),
 	}
 }
@@ -241,7 +244,7 @@ func SynchronizeDeviceSessions(peer *model.Peer, connections []int32) ([]int32,e
 	if len(keys)>0 {
 		invalidateIdleSession(peer.Id)
 	}
-	writeConnections := len(keys) > 0 && (shared || !sessionSnapshotMatches(peer.Id, keys, time.Now()))
+	writeConnections := len(keys) > 0 && (shared || !sessionSnapshotMatches(peer, keys, time.Now()))
 	hasRequest := shared
 	if !shared {
 		var requestErr error
@@ -304,7 +307,7 @@ func SynchronizeDeviceSessions(peer *model.Peer, connections []int32) ([]int32,e
 		recordIdleSession(peer.Id)
 		forgetSessionSnapshot(peer.Id)
 	} else if writeConnections {
-		rememberSessionSnapshot(peer.Id, keys)
+		rememberSessionSnapshot(peer, keys)
 		markPersistedSessionActive()
 		wakeSessionMaintenance()
 	}

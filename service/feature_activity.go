@@ -353,6 +353,7 @@ func hasAdministrativeNotification(event string) bool {
 }
 
 type heartbeatPolicyEntry struct {
+	deviceID string
 	userID uint
 	groupID uint
 	expires time.Time
@@ -393,7 +394,7 @@ func resolveHeartbeatPolicy(peer *model.Peer) (*ResolvedPolicy, error) {
 		heartbeatPolicyCache.entries = make(map[uint]heartbeatPolicyEntry)
 	}
 	entry, exists := heartbeatPolicyCache.entries[peer.RowId]
-	if exists && entry.userID == peer.UserId && entry.groupID == peer.GroupId &&
+	if exists && entry.deviceID == peer.Id && entry.userID == peer.UserId && entry.groupID == peer.GroupId &&
 		now.Before(entry.expires) {
 		heartbeatPolicyCache.Unlock()
 		return entry.value, nil
@@ -408,7 +409,7 @@ func resolveHeartbeatPolicy(peer *model.Peer) (*ResolvedPolicy, error) {
 	if heartbeatPolicyCache.db == DB && heartbeatPolicyCache.generation == generation {
 		trimHeartbeatPolicyEntries(time.Now())
 		heartbeatPolicyCache.entries[peer.RowId] = heartbeatPolicyEntry{
-			userID: peer.UserId, groupID: peer.GroupId,
+			deviceID: peer.Id, userID: peer.UserId, groupID: peer.GroupId,
 			expires: time.Now().Add(featureCacheRefreshInterval()), value: value,
 		}
 	}

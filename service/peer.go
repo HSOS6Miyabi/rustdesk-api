@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
@@ -112,10 +113,27 @@ func (ps *PeerService) ListFilterByUserId(page, pageSize uint, where func(tx *go
 }
 
 // Create 创建
+func validatePeerIdentifier(tx *gorm.DB, id string, except uint) error {
+	if id == "" || id != strings.TrimSpace(id) || len(id) > 253 {
+		return errors.New("请输入有效的设备 ID")
+	}
+	query := tx.Model(&model.Peer{}).Where("id = ?", id)
+	if except != 0 { query = query.Where("row_id <> ?", except) }
+	var count int64
+	if err := query.Count(&count).Error; err != nil { return err }
+	if count != 0 { return errors.New("设备 ID 已存在") }
+	return nil
+}
+
 func (ps *PeerService) Create(u *model.Peer) error {
 	if u == nil { return gorm.ErrInvalidData }
+	u.Id = strings.TrimSpace(u.Id)
+	u.RowId = 0
+	unlock := lockDeviceSession(u.Id)
+	defer unlock()
 	return DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockDeviceGroup(tx, u.GroupId); err != nil { return err }
+		if err := validatePeerIdentifier(tx, u.Id, 0); err != nil { return err }
 		return tx.Create(u).Error
 	})
 }
@@ -186,6 +204,10 @@ func (ps *PeerService) updateInScope(u *model.Peer, scope AdminRoleAccess, expli
 			}
 		}
 		if explicit && len(fields) == 0 { return nil }
+		if selected("id","Id") && (len(fields) > 0 || u.Id != "") && u.Id != current.Id {
+			u.Id = strings.TrimSpace(u.Id)
+			if err := validatePeerIdentifier(tx, u.Id, current.RowId); err != nil { return err }
+		}
 		query := tx.Model(&model.Peer{}).Where("row_id = ?", u.RowId)
 		if !scope.Global { query = query.Where("user_id = ?",current.UserId) }
 		if len(fields) > 0 { query = query.Select(fields) }
