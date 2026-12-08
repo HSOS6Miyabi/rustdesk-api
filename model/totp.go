@@ -26,6 +26,7 @@ type TOTPLoginChallenge struct {
 	IdModel
 	UserId uint `json:"user_id" gorm:"not null;index"`
 	TokenHash string `json:"-" gorm:"not null;uniqueIndex;size:64"`
+	AccountState string `json:"-" gorm:"size:64;not null;default:''"`
 	ExpiresAt int64 `json:"expires_at" gorm:"not null;index"`
 	UsedAt int64 `json:"used_at" gorm:"not null;default:0"`
 	Attempts int `json:"attempts" gorm:"not null;default:0"`

@@ -70,7 +70,7 @@ func TestEmailLoginEnrollmentAndVerification(t *testing.T){
 		t.Fatalf("confirmed email verification status incorrect: %+v %v",status,err)
 	}
 	received=setUpEmailSMTP(t)
-	loginSecret,err:=BeginEmailLogin(user.Id)
+	loginSecret,err:=BeginEmailLogin(user)
 	if err!=nil{t.Fatal(err)}
 	loginCode:=oneTimeEmailCode(t,received)
 	if _,err:=CompleteSecondFactorLogin(loginSecret,user.Username,"abcdef");err==nil{
@@ -85,7 +85,7 @@ func TestEmailLoginEnrollmentAndVerification(t *testing.T){
 	if enabled,err:=EmailLoginEnabled(user.Id,user.Email);err!=nil||enabled{
 		t.Fatal("email verification could not be disabled")
 	}
-	if _,err:=BeginEmailLogin(user.Id);err==nil{
+	if _,err:=BeginEmailLogin(user);err==nil{
 		t.Fatal("email login challenge was issued after disabling")
 	}
 }
@@ -117,7 +117,7 @@ func TestEmailLoginRespectsAccountEmailChangesAndRateLimits(t *testing.T) {
 		}
 		if err:=DB.Create(row).Error;err!=nil{t.Fatal(err)}
 	}
-	if _,err:=BeginEmailLogin(user.Id);err==nil{
+	if _,err:=BeginEmailLogin(user);err==nil{
 		t.Fatal("email verification issue limit ignored")
 	}
 }
@@ -129,7 +129,7 @@ func TestEmailCodeChallengeAttemptLimit(t *testing.T) {
 	secret:=strings.Repeat("a",43)
 	row:=&model.EmailCodeChallenge{
 		UserId:user.Id,Email:user.Email,Purpose:"login",
-		TokenHash:passwordResetHash(secret),CodeHash:emailCodeHash(secret,"123456"),
+		TokenHash:passwordResetHash(secret),AccountState:accountCredentialState(user,passwordResetHash(secret)),CodeHash:emailCodeHash(secret,"123456"),
 		IssuedAt:now,ExpiresAt:now+600,
 	}
 	if err:=DB.Create(row).Error;err!=nil{t.Fatal(err)}
@@ -143,5 +143,29 @@ func TestEmailCodeChallengeAttemptLimit(t *testing.T) {
 	}
 	if _,err:=CompleteEmailLogin(secret,user.Username,"123456");err==nil{
 		t.Fatal("verification request allowed more than five attempts")
+	}
+}
+
+func TestEmailLoginChallengesRequireCurrentAccountCredentials(t *testing.T) {
+	user, cleanup := prepareEmailVerification(t)
+	defer cleanup()
+	received := setUpEmailSMTP(t)
+	if err := DB.Create(&model.EmailLoginSetting{UserId:user.Id,VerifiedEmail:user.Email,Enabled:true}).Error; err != nil { t.Fatal(err) }
+	old, err := BeginEmailLogin(user)
+	if err != nil { t.Fatal(err) }
+	code := oneTimeEmailCode(t,received)
+	if err := DB.Model(&model.User{}).Where("id = ?",user.Id).Update("password","changed-password-hash").Error; err != nil { t.Fatal(err) }
+	if _, err := CompleteEmailLogin(old,user.Username,code); err == nil {
+		t.Fatal("previous password challenge remained valid")
+	}
+	if _, err := BeginEmailLogin(user); err == nil {
+		t.Fatal("stale password authentication could issue a challenge")
+	}
+	current := (&UserService{}).InfoById(user.Id)
+	fresh, err := BeginEmailLogin(current)
+	if err != nil { t.Fatal(err) }
+	code = oneTimeEmailCode(t,received)
+	if verified, err := CompleteEmailLogin(fresh,current.Username,code); err != nil || verified.Id != user.Id {
+		t.Fatalf("current email challenge rejected: %v",err)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const passwordResetLifetimeSeconds int64 = 900
@@ -50,8 +51,9 @@ func RequestPasswordReset(email string)error{
 	secret:=make([]byte,32)
 	if _,err:=rand.Read(secret);err!=nil{return err}
 	raw:=base64.RawURLEncoding.EncodeToString(secret)
+	tokenHash:=passwordResetHash(raw)
 	record:=&model.PasswordResetToken{
-		UserId:user.Id,TokenHash:passwordResetHash(raw),
+		UserId:user.Id,TokenHash:tokenHash,AccountState:accountCredentialState(&user,tokenHash),
 		RequestedAt:now,ExpiresAt:now+passwordResetLifetimeSeconds,
 	}
 	if err:=DB.Create(record).Error;err!=nil{return err}
@@ -80,8 +82,11 @@ func CompletePasswordReset(raw,password string)error{
 			return errors.New("recovery token is expired or already used")
 		}
 		var user model.User
-		if err:=tx.Where("id = ? AND status = ?",token.UserId,model.COMMON_STATUS_ENABLE).
+		if err:=tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ? AND status = ?",token.UserId,model.COMMON_STATUS_ENABLE).
 			First(&user).Error;err!=nil{return errors.New("account is no longer available")}
+		if token.AccountState != accountCredentialState(&user,token.TokenHash) {
+			return errors.New("account credentials have changed")
+		}
 		changed:=tx.Model(&model.PasswordResetToken{}).
 			Where("id = ? AND used_at = 0 AND expires_at > ?",token.Id,now).
 			Update("used_at",now)

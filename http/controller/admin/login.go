@@ -118,7 +118,7 @@ func (ct *Login) Login(c *gin.Context) {
 	totpEnabled,err:=service.TOTPEnabled(u.Id)
 	if err!=nil{response.Fail(c,101,"无法读取双重认证设置");return}
 	if totpEnabled {
-		challenge,err:=service.StartTOTPLoginChallenge(u.Id)
+		challenge,err:=service.StartTOTPLoginChallenge(u)
 		if err!=nil{response.Fail(c,101,"无法创建双重认证请求");return}
 		loginLimiter.RemoveAttempts(clientIp)
 		response.Success(c,gin.H{
@@ -132,7 +132,7 @@ func (ct *Login) Login(c *gin.Context) {
 	emailEnabled,err:=service.EmailLoginEnabled(u.Id,u.Email)
 	if err!=nil{response.Fail(c,101,"无法读取邮箱验证设置");return}
 	if emailEnabled{
-		challenge,err:=service.BeginEmailLogin(u.Id)
+		challenge,err:=service.BeginEmailLogin(u)
 		if err!=nil{response.Fail(c,101,"无法发送邮箱登录验证码");return}
 		loginLimiter.RemoveAttempts(clientIp)
 		response.Success(c,gin.H{

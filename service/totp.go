@@ -242,8 +242,11 @@ func TOTPEnabled(userID uint)(bool,error){
 	return account!=nil&&account.Enabled,nil
 }
 
-func StartTOTPLoginChallenge(userID uint)(string,error){
-	if enabled,err:=TOTPEnabled(userID);err!=nil{return "",err}else if !enabled{
+func StartTOTPLoginChallenge(user *model.User)(string,error){
+	if user == nil || user.Id == 0 || user.Status != model.COMMON_STATUS_ENABLE {
+		return "",errors.New("account is unavailable")
+	}
+	if enabled,err:=TOTPEnabled(user.Id);err!=nil{return "",err}else if !enabled{
 		return "",errors.New("TOTP is not enabled")
 	}
 	random:=make([]byte,32)
@@ -251,8 +254,9 @@ func StartTOTPLoginChallenge(userID uint)(string,error){
 	raw:=base64.RawURLEncoding.EncodeToString(random)
 	hash:=sha256.Sum256([]byte(raw))
 	now:=time.Now().Unix()
+	tokenHash:=hex.EncodeToString(hash[:])
 	return raw,DB.Create(&model.TOTPLoginChallenge{
-		UserId:userID,TokenHash:hex.EncodeToString(hash[:]),
+		UserId:user.Id,TokenHash:tokenHash,AccountState:accountCredentialState(user,tokenHash),
 		ExpiresAt:now+totpChallengeSeconds,
 	}).Error
 }
@@ -276,6 +280,9 @@ func CompleteTOTPLoginChallenge(raw,username,code string) (*model.User,error){
 		if err:=tx.Where("id = ? AND username = ? AND status = ?",
 			challenge.UserId,username,model.COMMON_STATUS_ENABLE).First(u).Error;err!=nil{
 			return errors.New("user account is unavailable")
+		}
+		if challenge.AccountState != accountCredentialState(u,challenge.TokenHash) {
+			return errors.New("account credentials have changed")
 		}
 		if err:=verifyAndConsumeTOTP(tx,account,code);err!=nil{
 			// Count wrong attempts without committing a verified session.

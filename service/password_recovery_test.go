@@ -61,3 +61,32 @@ func TestPasswordRecoveryRequiresConfiguredMail(t *testing.T){
 		t.Fatal("email recovery succeeded without configured SMTP")
 	}
 }
+
+func TestPasswordRecoveryTokensAreBoundToCurrentAccount(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.PasswordResetToken{},&model.UserToken{}); err != nil { t.Fatal(err) }
+	user := &model.User{Username:"recover-bound",Email:"previous@example.test",Status:model.COMMON_STATUS_ENABLE,Password:"original-hash"}
+	if err := DB.Create(user).Error; err != nil { t.Fatal(err) }
+	svc := &UserService{}
+	issue := func(raw string, account *model.User, bound bool) {
+		t.Helper()
+		hash := passwordResetHash(raw)
+		token := model.PasswordResetToken{UserId:account.Id,TokenHash:hash,RequestedAt:time.Now().Unix(),ExpiresAt:time.Now().Add(time.Minute).Unix()}
+		if bound { token.AccountState = accountCredentialState(account,hash) }
+		if err := DB.Create(&token).Error; err != nil { t.Fatal(err) }
+	}
+	oldEmail := strings.Repeat("a",43)
+	issue(oldEmail,user,true)
+	if err := DB.Model(&model.User{}).Where("id = ?",user.Id).Update("email","current@example.test").Error; err != nil { t.Fatal(err) }
+	if err := CompletePasswordReset(oldEmail,"NewPassword456"); err == nil { t.Fatal("old email recovery token was accepted") }
+	current := svc.InfoById(user.Id)
+	first, second, legacy := strings.Repeat("b",43), strings.Repeat("c",43), strings.Repeat("d",43)
+	issue(first,current,true)
+	issue(second,current,true)
+	issue(legacy,current,false)
+	if err := CompletePasswordReset(legacy,"NewPassword456"); err == nil { t.Fatal("unbound recovery token was accepted") }
+	if err := CompletePasswordReset(first,"NewPassword456"); err != nil { t.Fatal(err) }
+	if err := CompletePasswordReset(second,"AnotherPassword789"); err == nil { t.Fatal("another outstanding link reset the changed password") }
+	stored := svc.InfoById(user.Id)
+	if ok,_,err := utils.VerifyPassword(stored.Password,"NewPassword456"); err != nil || !ok { t.Fatal("successful password reset was overwritten") }
+}

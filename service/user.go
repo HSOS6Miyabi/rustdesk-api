@@ -55,18 +55,21 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 		ok, newHash, verifyErr := utils.VerifyPassword(u.Password, password)
 		if verifyErr == nil && ok {
 			if newHash != "" {
-				DB.Model(u).Update("password", newHash)
+				result := DB.Model(&model.User{}).Where("id = ? AND password = ?", u.Id, u.Password).Update("password", newHash)
+				if result.Error != nil || result.RowsAffected != 1 {
+					return &model.User{}
+				}
 				u.Password = newHash
 			}
 			return u
 		}
 	}
-	if Config.Ldap.Enable {
+	if Config != nil && Config.Ldap.Enable {
 		ldapUser, err := AllService.LdapService.Authenticate(username, password)
 		if err == nil {
 			return ldapUser
 		}
-		Logger.WithError(err).Warn("LDAP authentication failed; local password did not match")
+		if Logger != nil { Logger.WithError(err).Warn("LDAP authentication failed; local password did not match") }
 	}
 	return &model.User{}
 }
@@ -143,8 +146,9 @@ func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserTok
 	}
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		var account model.User
-		if err := tx.Select("id", "status").Where("id = ?", u.Id).Take(&account).Error; err != nil { return err }
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "username", "email", "password").Where("id = ?", u.Id).Take(&account).Error; err != nil { return err }
 		if !us.CheckUserEnable(&account) { return errors.New("account disabled") }
+		if !sameAccountCredentials(u, &account) { return errors.New("account credentials have changed") }
 		if err := tx.Create(ut).Error; err != nil { return err }
 		llog.UserId = u.Id
 		llog.UserTokenId = ut.Id
@@ -217,11 +221,14 @@ func (us *UserService) CheckUserEnable(u *model.User) bool {
 
 // Create 创建
 func (us *UserService) Create(u *model.User) error {
-	// The initial username should be formatted, and the username should be unique
+	if u == nil { return gorm.ErrInvalidData }
+	u.Username = us.formatUsername(u.Username)
+	if len([]rune(u.Username)) < 2 || len([]rune(u.Username)) > 32 {
+		return errors.New("username must contain 2 to 32 characters")
+	}
 	if us.IsUsernameExists(u.Username) {
 		return errors.New("UsernameExists")
 	}
-	u.Username = us.formatUsername(u.Username)
 	var err error
 	u.Password, err = utils.EncryptPassword(u.Password)
 	if err != nil {
