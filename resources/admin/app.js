@@ -1262,6 +1262,7 @@
     }
     if(state.page==="activeSessions"&&!canPageAction("activeSessions","edit"))return "";
     if(["activeSessions","myactiveSessions"].includes(state.page))return '<button type="button" class="btn btn-sm btn-danger" data-action="session-disconnect" data-id="'+esc(row.conn_id)+'" data-device="'+esc(row.device_id)+'">结束连接</button>';
+    if(state.page==="sessions"&&row.owner_is_admin&&!state.isAdmin)return "";
     if(["sessions","mysessions"].includes(state.page))return '<button type="button" class="btn btn-sm btn-danger" data-action="session-revoke" data-id="'+esc(row.id)+'">结束登录</button>';
     if(state.page==="deployed"&&!canPageAction("deployed","edit"))return "";
     if(state.page==="deployed")return '<button type="button" class="btn btn-sm" data-action="deployment-toggle" data-id="'+esc(row.id)+'">'+(row.status==="approved"?"撤销部署":"恢复部署")+"</button>";

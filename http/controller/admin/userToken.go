@@ -2,11 +2,12 @@ package admin
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/lejianwen/rustdesk-api/v2/global"
+	"errors"
 	"github.com/lejianwen/rustdesk-api/v2/http/request/admin"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
+	"gorm.io/gorm"
 )
 
 type UserToken struct {
@@ -35,7 +36,8 @@ func (ct *UserToken) List(c *gin.Context) {
     if page==0 {page=1}
     if size==0 {size=20}
     if size>100 {size=100}
-    rows,total,err:=service.ListLoginSessions(0,true,c.GetHeader("api-token"),page,size,query.SortBy,query.SortDir)
+    if query.UserId < 0 { response.Fail(c,101,"用户编号无效"); return }
+    rows,total,err:=service.ListLoginSessions(uint(query.UserId),query.UserId==0,c.GetHeader("api-token"),page,size,query.SortBy,query.SortDir)
     if err!=nil {response.Fail(c,101,err.Error());return}
     response.Success(c,gin.H{"list":rows,"total":total,"page":page,"page_size":size})
 
@@ -54,32 +56,11 @@ func (ct *UserToken) List(c *gin.Context) {
 // @Security token
 func (ct *UserToken) Delete(c *gin.Context) {
 	f := &model.UserToken{}
-	if err := c.ShouldBindJSON(f); err != nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+	if err := c.ShouldBindJSON(f); err != nil || f.Id == 0 {
+		response.Fail(c, 101, "请选择有效的登录会话")
 		return
 	}
-	id := f.Id
-	errList := global.Validator.ValidVar(c, id, "required,gt=0")
-	if len(errList) > 0 {
-		response.Fail(c, 101, errList[0])
-		return
-	}
-	l := service.AllService.UserService.TokenInfoById(f.Id)
-	u := service.AllService.UserService.CurUser(c)
-	if !service.AllService.UserService.IsAdmin(u) && l.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-		return
-	}
-	if l.Id > 0 {
-		err := service.AllService.UserService.DeleteToken(l)
-		if err == nil {
-			response.Success(c, nil)
-			return
-		}
-		response.Fail(c, 101, err.Error())
-		return
-	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	ct.revokeSessions(c, []uint{f.Id})
 }
 
 // BatchDelete 批量删除
@@ -96,18 +77,24 @@ func (ct *UserToken) Delete(c *gin.Context) {
 func (ct *UserToken) BatchDelete(c *gin.Context) {
 	f := &admin.UserTokenBatchDeleteForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		response.Fail(c, 101, "请选择有效的登录会话")
 		return
 	}
-	ids := f.Ids
-	if len(ids) == 0 {
-		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+	ct.revokeSessions(c, f.Ids)
+}
+
+func (ct *UserToken) revokeSessions(c *gin.Context, ids []uint) {
+	userService := service.AllService.UserService
+	user := userService.CurUser(c)
+	if user == nil || user.Id == 0 {
+		response.Fail(c, 403, "请先登录")
 		return
 	}
-	err := service.AllService.UserService.BatchDeleteUserToken(ids)
-	if err == nil {
-		response.Success(c, nil)
+	err := service.RevokeManagedLoginSessions(ids, userService.IsAdmin(user))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Fail(c, 403, "部分登录会话不存在或当前账户无权结束")
 		return
 	}
-	response.Fail(c, 101, err.Error())
+	if err != nil { response.Fail(c,101,err.Error()); return }
+	response.Success(c,nil)
 }

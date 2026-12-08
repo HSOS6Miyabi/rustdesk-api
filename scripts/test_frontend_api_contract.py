@@ -350,6 +350,9 @@ def verify_personal_session_contract(admin, account, other, username, password, 
     admin_sessions = admin.success("GET", "/user_token/list?page=1&page_size=100")
     check(admin_sessions["list"] and all("token" not in x for x in admin_sessions["list"]),
           "The administrator login-session API disclosed an access credential")
+    filtered = admin.success("GET", f"/user_token/list?user_id={user_id}&page=1&page_size=100")
+    check(filtered["list"] and all(row["user_id"] == user_id for row in filtered["list"]),
+          "Administrator session user filter was ignored")
     stranger_sessions = other.success("GET", "/my/user_token/list?page=1&page_size=20")
     check(all(row["user_id"] != user_id for row in stranger_sessions["list"]),
           "Another user can read personal authentication records")

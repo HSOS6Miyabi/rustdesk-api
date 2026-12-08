@@ -1844,3 +1844,28 @@ test("shared device data and sources load without waiting for each other",async(
   await app.settle();await app.settle();
   assert.equal(app.hooks.state.loading,false);
 });
+
+test("delegated account editors show only permitted account and session operations",async()=>{
+  const app=createConsole();
+  app.fixtures["/user/current"].route_names=["users.view","users.create","users.edit","users.delete","users.force_logout"];
+  app.fixtures["/user/list"]={list:[
+    {id:11,username:"system-admin",is_admin:true,group_id:1,status:1},
+    {id:12,username:"member",is_admin:false,group_id:1,status:1}
+  ],total:2};
+  await app.settle();await app.open("users");
+  assert.doesNotMatch(app.root.innerHTML,/data-action="(?:edit|delete)" data-id="11"/);
+  assert.match(app.root.innerHTML,/data-action="edit" data-id="12"/);
+  await app.action("edit",11);
+  assert.doesNotMatch(app.root.innerHTML,/id="edit-form"/);
+  await app.action("edit",12);
+  assert.match(app.root.innerHTML,/id="edit-form"/);
+  assert.doesNotMatch(app.root.innerHTML,/name="is_admin"/);
+  await app.action("close-modal");
+  app.fixtures["/user_token/list"]={list:[
+    {id:31,username:"system-admin",owner_is_admin:true,active:true},
+    {id:32,username:"member",owner_is_admin:false,active:true}
+  ],total:2};
+  await app.open("sessions");
+  assert.doesNotMatch(app.root.innerHTML,/data-action="session-revoke" data-id="31"/);
+  assert.match(app.root.innerHTML,/data-action="session-revoke" data-id="32"/);
+});

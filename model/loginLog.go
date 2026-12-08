@@ -2,14 +2,14 @@ package model
 
 type LoginLog struct {
 	IdModel
-	UserId      uint   `json:"user_id" gorm:"default:0;not null;"`
+	UserId      uint   `json:"user_id" gorm:"default:0;not null;index:idx_login_logs_user;index:idx_login_logs_token_user,priority:2"`
 	Client      string `json:"client"` //webadmin,webclient,app,
 	DeviceId    string `json:"device_id"`
 	Uuid        string `json:"uuid"`
 	Ip          string `json:"ip"`
 	Type        string `json:"type"`     //account,oauth
 	Platform    string `json:"platform"` //windows,linux,mac,android,ios
-	UserTokenId uint   `json:"user_token_id" gorm:"default:0;not null;"`
+	UserTokenId uint   `json:"user_token_id" gorm:"default:0;not null;index:idx_login_logs_token_user,priority:1"`
 	IsDeleted   uint   `json:"is_deleted" gorm:"default:0;not null;"`
 	TimeModel
 }
