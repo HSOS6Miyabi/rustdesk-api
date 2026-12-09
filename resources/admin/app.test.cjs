@@ -2360,12 +2360,12 @@ test("device CSV export reports application errors even with HTTP 200",async()=>
 });
 
 test("audit CSV export retains filters, prevents duplicate requests and permits retry",async()=>{
-  const app=createConsole(true);await app.settle();await app.open("auditConn");
+  const app=createConsole(true);await app.settle();await app.open("connections");
   await app.action("audit-export","audit_conn");
   const from={value:"2026-01-01",disabled:false},to={value:"2026-01-31",disabled:false};
-  const button={disabled:false},close={disabled:false},messages=[];
+  const button={disabled:false},close={disabled:false},unavailable={disabled:true},messages=[];
   const get=app.document.getElementById.bind(app.document);
-  app.document.getElementById=id=>id==="audit-filter-from_date"?from:id==="audit-filter-to_date"?to:id==="modal-overlay"?{querySelectorAll:()=>[from,to,close]}:get(id);
+  app.document.getElementById=id=>id==="audit-filter-from_date"?from:id==="audit-filter-to_date"?to:id==="modal-overlay"?{querySelectorAll:()=>[from,to,close,unavailable]}:get(id);
   app.document.querySelector=selector=>selector==='[data-action="audit-export-submit"]'?button:null;
   app.document.createElement=()=>({append(node){messages.push(node.textContent);},remove(){},textContent:""});
   let finish,started;
@@ -2389,6 +2389,7 @@ test("audit CSV export retains filters, prevents duplicate requests and permits 
   assert.equal(modal.saving,false);
   assert.equal(button.disabled,false);
   assert.equal(from.disabled,false);
+  assert.equal(unavailable.disabled,true);
   assert.equal(from.value,"2026-01-01");
   assert.equal(to.value,"2026-01-31");
   assert.ok(messages.includes("Audit export unavailable"),messages.join(", "));

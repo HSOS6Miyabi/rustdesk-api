@@ -4206,17 +4206,25 @@
         toast("开始日期不能晚于结束日期",true);return;
       }
       const current=()=>epoch===accountEpoch&&state.modal===m;
-      const updateControls=()=>{
+      const controls=Array.from(document.getElementById("modal-overlay")?.querySelectorAll('[data-action="close-modal"],.drawer-body input,.drawer-body select,.drawer-body button')||[],control=>[control,control.disabled]);
+      const updateSubmit=()=>{
         const button=document.querySelector('[data-action="audit-export-submit"]');
         if(button){button.disabled=m.saving;button.textContent=m.saving?"正在生成…":"下载 CSV";}
-        document.getElementById("modal-overlay")?.querySelectorAll('[data-action="close-modal"],.drawer-body input,.drawer-body select,.drawer-body button').forEach(control=>{control.disabled=m.saving;});
       };
-      m.saving=true;updateControls();
+      m.saving=true;
+      for(const [control] of controls)control.disabled=true;
+      updateSubmit();
       try{
         if(await exportAudit(m.kindName,filters,current)&&current()){
           state.modal=null;render();
         }
-      }finally{m.saving=false;if(current())updateControls();}
+      }finally{
+        m.saving=false;
+        if(current()){
+          for(const [control,disabled] of controls)control.disabled=disabled;
+          updateSubmit();
+        }
+      }
       return;
     }
     if(a==="captcha"){await captcha();render();return;}
