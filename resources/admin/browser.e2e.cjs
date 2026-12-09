@@ -3489,3 +3489,25 @@ test("administrator CSV dialog identifies the account and uses the full drawer w
     }finally{await context.close();}
   }
 });
+
+test("object picker controls remain reachable in short viewports",async()=>{
+  const page=await browser.newPage();
+  try{
+    const style=fs.readFileSync(path.join(__dirname,"style.css"),"utf8");
+    for(const viewport of [{width:320,height:280},{width:667,height:240}]){
+      await page.setViewportSize(viewport);
+      await page.setContent('<style>'+style+'</style><div class="picker-overlay"><section class="picker-dialog">'+
+        '<header class="picker-dialog-head"><div><h2>选择账户</h2><p>输入名称或编号搜索账户并选择匹配结果。</p></div><button class="btn btn-sm">关闭</button></header>'+
+        '<div class="picker-dialog-body"><div class="picker-dialog-toolbar"><input class="picker-query" type="search"><button class="btn btn-primary">搜索</button></div>'+
+        '<div class="picker-results">'+Array.from({length:30},(_,i)=>'<div class="picker-result-row"><button class="picker-result"><strong>账户 '+i+'</strong><span>编号 '+i+'</span></button></div>').join('')+'</div></div>'+
+        '<footer class="picker-dialog-footer"><span>选择结果后将显示名称和编号</span><button class="btn">完成</button></footer></section></div>');
+      const dialog=page.locator(".picker-dialog");
+      assert.ok(await dialog.evaluate(node=>node.scrollHeight>node.clientHeight&&getComputedStyle(node).overflowY==="auto"));
+      await page.locator(".picker-query").fill("账户");
+      await page.locator(".picker-dialog-toolbar button").click();
+      await page.locator(".picker-result").last().click();
+      await page.locator(".picker-dialog-footer button").click();
+      assert.ok(await dialog.evaluate(node=>node.getBoundingClientRect().bottom<=innerHeight&&node.getBoundingClientRect().top>=0));
+    }
+  }finally{await page.close();}
+});

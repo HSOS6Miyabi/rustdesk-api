@@ -186,6 +186,12 @@ label.field:has(>input[type=checkbox])>span{font-size:13px;font-weight:700}
 .picker-empty{margin:10px 12px;font-size:12px;color:var(--muted)}
 .picker-dialog-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding:14px 24px}
 .picker-dialog-footer span{font-size:12px;color:var(--muted)}
+@media(max-height:420px){
+ .picker-dialog{max-height:calc(100dvh - 30px);overflow-y:auto}
+ .picker-dialog-head,.picker-dialog-body,.picker-dialog-footer{flex-shrink:0}
+ .picker-dialog-body{overflow:visible}
+ .picker-dialog .picker-results{max-height:min(40dvh,450px)}
+}
 @media(max-width:520px){.picker-dialog-head{padding:17px 15px}.picker-dialog-body{padding:14px 12px}.picker-dialog-footer{padding:13px 14px}.picker-dialog-toolbar{flex-wrap:wrap}.picker-dialog-toolbar .btn{flex:1 1 90px}.picker-dialog-toolbar>.picker-query{flex:3 1 160px}}
 .color-picker{display:flex;flex-direction:column;gap:12px}
 .field .color-picker>input[type=color]{padding:3px;width:92px;min-height:46px;cursor:pointer}

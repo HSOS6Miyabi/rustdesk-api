@@ -68,3 +68,18 @@ func TestAddressBookCSVOutputByteLimit(t *testing.T) {
 		t.Fatalf("overflow changed output length to %d", output.buffer.Len())
 	}
 }
+
+func TestAddressBookCSVSpreadsheetValueRoundTrip(t *testing.T) {
+	for _, value := range []string{
+		"", "Office", "'Office", "'+Office", "''+Office",
+		"+Office", "'  +Office", "  +Office", "'-Office", "'@Office",
+	} {
+		encoded := escapeSpreadsheetValue(value)
+		if decoded := decodeSpreadsheetValue(encoded); decoded != value {
+			t.Errorf("round trip %q: encoded %q, decoded %q", value, encoded, decoded)
+		}
+	}
+	if got := decodeSpreadsheetValue("'+Office"); got != "+Office" {
+		t.Fatalf("legacy escaped value: %q", got)
+	}
+}

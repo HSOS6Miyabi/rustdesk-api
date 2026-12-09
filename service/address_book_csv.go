@@ -81,12 +81,12 @@ func ImportAddressBookCSV(ownerID uint, reader io.Reader) (AddressBookImportResu
 		return result, err
 	}
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		var ownerCount int64
-		if err := tx.Model(&model.User{}).Where("id = ?", ownerID).Count(&ownerCount).Error; err != nil {
+		// Serialize imports with other address book writes for the same owner.
+		if err := lockAddressBookOwner(tx, ownerID, 0); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.New("account does not exist")
+			}
 			return err
-		}
-		if ownerCount != 1 {
-			return errors.New("account does not exist")
 		}
 		collectionIDs := make([]uint, 0)
 		collections := make(map[uint]bool)

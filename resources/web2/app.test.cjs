@@ -978,3 +978,38 @@ test("WebClient expands missing server settings when the connection form is subm
   const html=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
   assert.match(html,/<form id="connect-form" novalidate>/);
 });
+
+test("shared devices and search results render before optional status requests complete",async()=>{
+  let deferred,delay=false;
+  const app=fixture({token:"session-token",beforeRequest(endpoint){
+    if(endpoint==="/geoip/lookup"&&delay)return new Promise(resolve=>{deferred=resolve;});
+  }});
+  await app.settle();
+  delay=true;
+  const loading=app.hooks.loadDevices();
+  await app.settle();
+  assert.equal(typeof deferred,"function");
+  const card=app.elements.get("shared-items").children[0];
+  assert.ok(card);
+  const dot=card.children[0].children[0].children[0];
+  assert.equal(dot.className,"device-status-dot unknown");
+  deferred(responseData({device_status:{"123456789":true}}));
+  await loading;
+  assert.equal(app.elements.get("shared-items").children[0],card);
+  assert.equal(dot.className,"device-status-dot online");
+
+  deferred=null;
+  app.elements.get("v2-device-query").value="office";
+  const searching=app.elements.get("v2-search-device").listeners.click();
+  await app.settle();
+  assert.equal(typeof deferred,"function");
+  const results=app.elements.get("v2-device-results");
+  assert.equal(results.children.length,2);
+  const first=results.children[0];
+  const indicator=first.children[0].children[0].children[0];
+  assert.equal(indicator.className,"device-status-dot unknown");
+  deferred(responseData({device_status:{"owned-01":true}}));
+  await searching;
+  assert.equal(results.children[0],first);
+  assert.equal(indicator.className,"device-status-dot online");
+});

@@ -42,7 +42,8 @@ type addressBookImportRow struct {
 }
 
 func escapeSpreadsheetValue(value string) string {
-	check := strings.TrimLeft(value, " \t\r\n")
+	// Quote prefixes that would otherwise be consumed by the CSV decoder.
+	check := strings.TrimLeft(strings.TrimLeft(value, "'"), " \t\r\n")
 	if len(check) > 0 && strings.ContainsRune("=+-@", rune(check[0])) {
 		return "'" + value
 	}

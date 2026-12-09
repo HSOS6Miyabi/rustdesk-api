@@ -726,6 +726,24 @@
     }
     if(!initialDeviceId&&!config.host.value.trim())serverSettings.open=true;
   }
+  function setDeviceStatus(dot,online){
+    const label=online===true?"在线":online===false?"离线":"状态暂不可用";
+    dot.className="device-status-dot "+(online===true?"online":online===false?"offline":"unknown");
+    dot.setAttribute("role","img");
+    dot.setAttribute("aria-label",label);
+    dot.title=label;
+  }
+  async function enrichDeviceStatuses(indicators,current){
+    if(!indicators.length)return;
+    try{
+      const details=await request("/geoip/lookup","POST",{
+        device_ids:[...new Set(indicators.map(item=>item.id).filter(Boolean))].slice(0,256)
+      });
+      if(!current())return;
+      const statuses=details.device_status||{};
+      for(const {id,dot} of indicators)setDeviceStatus(dot,statuses[id]);
+    }catch{/* Device lists remain usable when status lookup is unavailable. */}
+  }
   let deviceLoadSequence=0,sharedPage=1,sharedTotal=0,sharedLoading=false;
   function syncSharedPager(){
     const pager=el("v2-shared-pager"),prev=el("v2-shared-prev"),next=el("v2-shared-next"),label=el("v2-shared-page");
@@ -753,18 +771,7 @@
       const last=Math.max(1,Math.ceil(sharedTotal/100));if(sharedPage>last){sharedPage=last;return loadDevices();}
       syncSharedPager();login.hidden=true;
       const devices=result.list||[];
-      let statuses={};
-      if(devices.length){
-        try{
-          const details=await request("/geoip/lookup","POST",{
-            device_ids:[...new Set(devices.map(item=>String(item.id||"")).filter(Boolean))].slice(0,256)
-          });
-          statuses=details.device_status||{};
-        }catch{
-          statuses={};
-        }
-      }
-      if(!current())return;
+      const indicators=[];
       list.replaceChildren();
       info.textContent=result.total?"共 "+result.total+" 台共享设备":"暂无共享设备";
       for(const item of devices){
@@ -775,11 +782,8 @@
         title.title="查看设备信息";
         title.className="device-details-link";
         const dot=document.createElement("span");
-        const online=statuses[item.id];
-        dot.className="device-status-dot "+(online===true?"online":online===false?"offline":"unknown");
-        dot.setAttribute("role","img");
-        dot.setAttribute("aria-label",online===true?"在线":online===false?"离线":"状态暂不可用");
-        dot.title=online===true?"在线":online===false?"离线":"状态暂不可用";
+        setDeviceStatus(dot,undefined);
+        indicators.push({id:String(item.id||""),dot});
         title.append(dot,document.createTextNode(item.alias||item.hostname||item.id||"未命名设备"));
         const sub=document.createElement("small");
         const sources=(item.sources||[]).map(x=>(x.type==="contact"?"联系人":"群组")+"："+x.name).join(" · ");
@@ -799,6 +803,9 @@
         card.append(left,connect);
         list.append(card);
       }
+      sharedLoading=false;
+      syncSharedPager();
+      await enrichDeviceStatuses(indicators,current);
     }catch(e){
       if(!current())return;
       if(e.apiCode===403||[401,403].includes(e.httpStatus)){
@@ -946,14 +953,7 @@
         if(peer.id&&!devices.has(String(peer.id)))devices.set(String(peer.id),peer);
       }
       const found=[...devices.values()];
-      let statuses={};
-      if(found.length){
-        try{
-          const data=await request("/geoip/lookup","POST",{device_ids:found.map(device=>String(device.id))});
-          statuses=data.device_status||{};
-        }catch{}
-      }
-      if(sequence!==lookupSequence||token!==state.token)return;
+      const indicators=[];
       target.replaceChildren();
       if(!found.length){target.textContent="没有找到匹配的设备，请尝试其他信息。";return;}
       for(const peer of found){
@@ -963,10 +963,8 @@
         detail.className="webclient-search-detail";
         detail.title="查看设备信息";
         const indicator=document.createElement("span");
-        const status=statuses[peer.id];
-        indicator.className="device-status-dot "+(status===true?"online":status===false?"offline":"unknown");
-        indicator.setAttribute("role","img");
-        indicator.setAttribute("aria-label",status===true?"在线":status===false?"离线":"状态暂不可用");
+        setDeviceStatus(indicator,undefined);
+        indicators.push({id:String(peer.id),dot:indicator});
         detail.append(indicator,document.createTextNode(peer.alias||peer.hostname||peer.id));
         const meta=document.createElement("small");
         meta.textContent=[peer.id,peer.hostname,peer.os].filter(Boolean).join(" · ");
@@ -977,6 +975,7 @@
         choose.addEventListener("click",()=>useDevice(peer.id,peer.alias||peer.hostname||""));
         row.append(label,choose);target.append(row);
       }
+      await enrichDeviceStatuses(indicators,()=>sequence===lookupSequence&&token===state.token);
     }catch(error){
       if(sequence===lookupSequence&&token===state.token)target.textContent="设备搜索失败："+error.message;
     }
