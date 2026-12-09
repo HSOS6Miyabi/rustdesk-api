@@ -2968,12 +2968,12 @@
         '<small>管理员可以指定需要管理的用户账户。</small></div>':"";
       const upload=importing?'<div class="field"><label for="csv-file">选择 UTF-8 CSV 文件</label>'+
         '<input id="csv-file" type="file" accept=".csv,text/csv" required>'+
-        '<small>最多 4 MB、5000 条设备。根据设备 ID 和地址簿编号更新同一条目，保留原有连接密码。</small></div>':
+        '<small>最多 4 MB、5000 条设备。根据设备 ID 和地址簿编号更新同一条目，未列出的字段及原有连接密码保持不变。</small></div>':
         '<p>将导出设备 ID、别名、主机名、系统、标签、备注等字段。连接密码和认证信息不包含在导出文件中。</p>';
       const body='<div class="form-grid">'+ownerInput+upload+'</div>';
       return modal(importing?"导入地址簿 CSV":"导出地址簿 CSV","仅处理指定账户的地址簿条目。",body,
         '<button class="btn" data-action="close-modal">取消</button>'+
-        '<button class="btn btn-primary" data-action="csv-submit">'+(importing?"导入 CSV":"下载 CSV")+'</button>');
+        '<button type="button" class="btn btn-primary" data-action="csv-submit"'+(m.saving?' disabled':'')+'>'+(importing?"导入 CSV":"下载 CSV")+'</button>');
     }
     if(m.kind==="email-verification"){
       const body='<p>验证码已发送到当前账户邮箱，有效期为 10 分钟。</p>'+
@@ -3246,8 +3246,8 @@
     finally{m.saving=false;for(const button of buttons)button.disabled=false;}
   }
   async function transferAddressBookCSV(){
-    const operation=state.modal?.operation;
-    if(state.modal?.kind!=="csv"||!["import","export"].includes(operation))return;
+    const m=state.modal,operation=m?.operation;
+    if(m?.kind!=="csv"||m.saving||!["import","export"].includes(operation))return;
     const ownerField=document.getElementById("csv-owner");
     const owner=ownerField?Number(ownerField.value):null;
     if(ownerField&&(!Number.isSafeInteger(owner)||owner<=0)){toast("请填写有效的所属账户 ID",true);return;}
@@ -3258,24 +3258,41 @@
       const file=document.getElementById("csv-file")?.files?.[0];
       if(!file){toast("请选择 CSV 文件",true);return;}
       if(file.size>4*1024*1024){toast("CSV 文件不能超过 4 MB",true);return;}
-      body=await file.text();
+      // Submit the original bytes so that the server can validate UTF-8 and size.
+      body=file;
       headers["Content-Type"]="text/csv; charset=utf-8";
     }
+    const epoch=accountEpoch,current=()=>epoch===accountEpoch&&state.modal===m;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),120000);
+    m.saving=true;
+    const updateButton=()=>{
+      const button=document.querySelector('[data-action="csv-submit"]');
+      if(button)button.disabled=m.saving;
+    };
+    updateButton();
     try{
       const reply=await fetch(API+path,{
         method:operation==="import"?"POST":"GET",headers,body,
-        cache:"no-store",credentials:"same-origin"
+        cache:"no-store",credentials:"same-origin",signal:controller.signal
       });
+      if(!current())return;
       if(operation==="import"){
         const res=await reply.json();
+        if(!current())return;
         if(!reply.ok||res.code!==0)throw Error(res.error||res.message||"地址簿导入失败");
         const result=res.data||{};
         state.modal=null;
         toast("CSV 导入完成：新增 "+(result.created||0)+" 条，更新 "+(result.updated||0)+" 条");
         await load();
       }else{
-        if(!reply.ok)throw Error("地址簿导出失败，HTTP "+reply.status);
-        const blob=await reply.blob(),url=URL.createObjectURL(blob);
+        const contentType=String(reply.headers.get("Content-Type")||"").split(";")[0].trim().toLowerCase();
+        if(!reply.ok||contentType!=="text/csv"){
+          const error=contentType==="application/json"?await reply.json().catch(()=>({})):{};
+          throw Error(error.error||error.message||"地址簿导出失败，HTTP "+reply.status);
+        }
+        const blob=await reply.blob();
+        if(!current())return;
+        const url=URL.createObjectURL(blob);
         try{
           const link=document.createElement("a");
           link.href=url;link.download="rustdesk-addressbook.csv";
@@ -3283,7 +3300,8 @@
         }finally{URL.revokeObjectURL(url);}
         state.modal=null;render();toast("CSV 文件已生成");
       }
-    }catch(err){toast(err.message,true);}
+    }catch(err){if(current())toast(err.name==="AbortError"?"请求超时，请检查地址簿后再重试":err.message,true);}
+    finally{clearTimeout(timer);m.saving=false;if(current())updateButton();}
   }
 
   function isValidIP(value){

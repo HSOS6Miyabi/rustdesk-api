@@ -3401,3 +3401,54 @@ test("device and address book editors submit the selected ID and keep the row id
     await editor.waitFor({state:"detached"});
   }finally{await personal.context.close();}
 });
+
+test("CSV dialogs preserve the selected file and block duplicate submissions",async()=>{
+  for(const width of [390,1360]){
+    const {context,page}=await pageForViewport(width,850,false);
+    try{
+      await page.evaluate(()=>{
+        const previous=window.fetch;
+        window.csvTest={requests:0,mode:"fail",bytes:[]};
+        window.fetch=async(path,options={})=>{
+          if(String(path).endsWith("/my/address_book/import")){
+            const state=window.csvTest;
+            state.requests++;
+            state.bytes=Array.from(new Uint8Array(await options.body.arrayBuffer()));
+            if(state.mode==="fail")return new Promise(resolve=>{
+              state.finish=()=>resolve(new Response(JSON.stringify({error:"CSV import temporarily unavailable"}),{status:503,headers:{"Content-Type":"application/json"}}));
+            });
+            return new Response(JSON.stringify({code:0,data:{created:1,updated:0}}),{status:200,headers:{"Content-Type":"application/json"}});
+          }
+          if(String(path).endsWith("/my/address_book/export"))return new Response(JSON.stringify({code:101,message:"CSV export temporarily unavailable"}),{status:200,headers:{"Content-Type":"application/json"}});
+          return previous(path,options);
+        };
+      });
+      if(await page.locator('button[data-action="mobile-open"]').isVisible())await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav button[data-view="addressbooks"]').click();
+      await page.locator('button[data-action="csv-import"]').click();
+      const file=page.locator('#csv-file'),submit=page.locator('[data-action="csv-submit"]');
+      const bytes=Buffer.from("\ufeffid,alias\ndesk-123,测试设备\n");
+      await file.setInputFiles({name:"devices.csv",mimeType:"text/csv",buffer:bytes});
+      await submit.click();
+      await page.waitForFunction(()=>typeof window.csvTest.finish==="function");
+      assert.equal(await submit.isDisabled(),true);
+      await submit.evaluate(button=>button.click());
+      assert.equal(await page.evaluate(()=>window.csvTest.requests),1);
+      assert.deepEqual(await page.evaluate(()=>window.csvTest.bytes),Array.from(bytes));
+      await page.evaluate(()=>window.csvTest.finish());
+      await page.getByText("CSV import temporarily unavailable",{exact:true}).waitFor();
+      await page.waitForFunction(()=>!document.querySelector('[data-action="csv-submit"]')?.disabled);
+      assert.equal(await file.evaluate(input=>input.files[0]?.name),"devices.csv");
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+      await page.evaluate(()=>{window.csvTest.mode="success";});
+      await submit.click();
+      await page.getByText(/CSV 导入完成：新增 1 条/).waitFor();
+      await page.locator('#csv-file').waitFor({state:"detached"});
+      await page.locator('button[data-action="csv-export"]').click();
+      await submit.click();
+      await page.getByText("CSV export temporarily unavailable",{exact:true}).waitFor();
+      assert.equal(await submit.isDisabled(),false);
+      assert.ok(await page.locator('#modal-overlay').isVisible());
+    }finally{await context.close();}
+  }
+});

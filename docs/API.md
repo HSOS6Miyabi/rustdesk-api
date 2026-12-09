@@ -453,7 +453,7 @@ id,alias,hostname,username,platform,collection_id,tags,note,force_always_relay
 desk-123456,办公室电脑,office-pc,staff,Windows,0,work;remote,远程协助,true
 ```
 
-`id` 必填，`collection_id` 默认为 0，标签使用分号分隔。CSV 不能超过 4 MB，最多 5000 条。已有的相同设备 ID 和地址簿编号会更新常用信息，同时保留连接密码、认证信息及其他客户端设置。
+`id` 必填，`collection_id` 默认为 0，标签使用分号分隔。CSV 不能超过 4 MB，最多 5000 条。如果已存在设备 ID 和地址簿编号均相同的条目，则只更新 CSV 标题中列出的字段；空白字段会清除对应信息或关闭对应开关。未列出的字段、连接密码、认证信息及其他客户端设置保持不变。
 
 导入成功返回 `data.created` 和 `data.updated`。如果有格式错误或地址簿不属于指定账户，全部导入操作取消。
 
