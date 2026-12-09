@@ -33,6 +33,99 @@ var addressBookCSVColumns = []string{
 	"collection_id", "tags", "note", "force_always_relay",
 }
 
+const addressBookCSVTagsJSONColumn = "tags_json"
+
+// encodeAddressBookCSVTags keeps simple labels readable and uses a JSON array
+// for labels that cannot be represented losslessly with a semicolon separator.
+func encodeAddressBookCSVTags(tags []string) (string, string, error) {
+	structured := false
+	for _, tag := range tags {
+		if tag == "" || strings.TrimSpace(tag) != tag || strings.ContainsAny(tag, ";\r\n") {
+			structured = true
+		}
+	}
+	if !structured {
+		return strings.Join(tags, ";"), "", nil
+	}
+	encoded, err := json.Marshal(tags)
+	return "", string(encoded), err
+}
+
+// writeAddressBookCSVRows accepts the standard fields followed by the optional
+// JSON tags field. Keep the original header when no row needs the extra field.
+func writeAddressBookCSVRows(writer io.Writer, rows [][]string) error {
+	includeJSONTags := false
+	for _, row := range rows {
+		if len(row) != len(addressBookCSVColumns)+1 {
+			return errors.New("invalid CSV export row")
+		}
+		if row[len(addressBookCSVColumns)] != "" {
+			includeJSONTags = true
+		}
+	}
+	columns := append([]string(nil), addressBookCSVColumns...)
+	if includeJSONTags {
+		columns = append(columns, addressBookCSVTagsJSONColumn)
+	}
+	var output addressBookCSVOutput
+	if _, err := io.WriteString(&output, "\ufeff"); err != nil {
+		return err
+	}
+	csvWriter := csv.NewWriter(&output)
+	if err := csvWriter.Write(columns); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		values := make([]string, len(columns))
+		for i := range values {
+			values[i] = escapeSpreadsheetValue(row[i])
+		}
+		if err := csvWriter.Write(values); err != nil {
+			return err
+		}
+	}
+	csvWriter.Flush()
+	if err := csvWriter.Error(); err != nil {
+		return err
+	}
+	_, err := output.buffer.WriteTo(writer)
+	return err
+}
+
+func decodeAddressBookCSVTags(legacy, structured string) ([]string, error) {
+	tags := []string{}
+	if strings.TrimSpace(structured) != "" {
+		if strings.TrimSpace(legacy) != "" {
+			return nil, errors.New("specify either tags or tags_json")
+		}
+		var values []*string
+		if err := json.Unmarshal([]byte(structured), &values); err != nil || values == nil {
+			return nil, errors.New("tags_json must be a JSON array of strings")
+		}
+		for _, value := range values {
+			if value == nil {
+				return nil, errors.New("tags_json must be a JSON array of strings")
+			}
+			tags = append(tags, *value)
+		}
+	} else {
+		for _, part := range strings.Split(legacy, ";") {
+			if tag := strings.TrimSpace(part); tag != "" {
+				tags = append(tags, tag)
+			}
+		}
+	}
+	if len(tags) > 32 {
+		return nil, errors.New("too many tags")
+	}
+	for _, tag := range tags {
+		if !validCSVField(tag, 80) {
+			return nil, errors.New("invalid tag")
+		}
+	}
+	return tags, nil
+}
+
 type addressBookImportRow struct {
 	ID, Alias, Hostname, Username, Platform, Note string
 	CollectionID                                  uint
@@ -42,7 +135,8 @@ type addressBookImportRow struct {
 }
 
 func escapeSpreadsheetValue(value string) string {
-	check := strings.TrimLeft(value, " \t\r\n")
+	// Quote prefixes that would otherwise be consumed by the CSV decoder.
+	check := strings.TrimLeft(strings.TrimLeft(value, "'"), " \t\r\n")
 	if len(check) > 0 && strings.ContainsRune("=+-@", rune(check[0])) {
 		return "'" + value
 	}
@@ -88,6 +182,7 @@ func parseAddressBookCSV(reader io.Reader) ([]addressBookImportRow, error) {
 	for _, key := range addressBookCSVColumns {
 		allowed[key] = true
 	}
+	allowed[addressBookCSVTagsJSONColumn] = true
 	for i, item := range header {
 		name := strings.ToLower(strings.TrimSpace(item))
 		if !allowed[name] || columns[name] != 0 {
@@ -134,7 +229,7 @@ func parseAddressBookCSV(reader io.Reader) ([]addressBookImportRow, error) {
 			strings.ContainsAny(row.ID, "\r\n\t") ||
 			!validCSVField(row.Alias, 256) || !validCSVField(row.Hostname, 256) ||
 			!validCSVField(row.Username, 256) || !validCSVField(row.Platform, 128) ||
-			!validCSVField(row.Note, 2048) {
+			(utf8.RuneCountInString(row.Note) > 4096 || strings.ContainsRune(row.Note, 0)) {
 			return nil, fmt.Errorf("invalid field in CSV row %d", len(data)+2)
 		}
 		if value := strings.TrimSpace(get("collection_id")); value != "" {
@@ -144,21 +239,9 @@ func parseAddressBookCSV(reader io.Reader) ([]addressBookImportRow, error) {
 			}
 			row.CollectionID = uint(n)
 		}
-		if raw := get("tags"); raw != "" {
-			for _, part := range strings.Split(raw, ";") {
-				tag := strings.TrimSpace(part)
-				if tag != "" {
-					row.Tags = append(row.Tags, tag)
-				}
-			}
-			if len(row.Tags) > 32 {
-				return nil, fmt.Errorf("too many tags in row %d", len(data)+2)
-			}
-			for _, tag := range row.Tags {
-				if !validCSVField(tag, 80) {
-					return nil, fmt.Errorf("invalid tag in row %d", len(data)+2)
-				}
-			}
+		row.Tags, err = decodeAddressBookCSVTags(get("tags"), get(addressBookCSVTagsJSONColumn))
+		if err != nil {
+			return nil, fmt.Errorf("invalid tags in CSV row %d: %w", len(data)+2, err)
 		}
 		if value := strings.TrimSpace(get("force_always_relay")); value != "" {
 			enabled, err := strconv.ParseBool(value)
@@ -186,7 +269,7 @@ func (row addressBookImportRow) updateValues() (map[string]interface{}, error) {
 		"alias": row.Alias, "hostname": row.Hostname, "username": row.Username,
 		"platform": row.Platform, "note": row.Note, "force_always_relay": row.ForceRelay,
 	}
-	if row.columns["tags"] != 0 {
+	if row.columns["tags"] != 0 || row.columns[addressBookCSVTagsJSONColumn] != 0 {
 		encoded, err := json.Marshal(row.Tags)
 		if err != nil {
 			return nil, err
@@ -194,7 +277,7 @@ func (row addressBookImportRow) updateValues() (map[string]interface{}, error) {
 		values["tags"] = string(encoded)
 	}
 	for key := range values {
-		if row.columns[key] == 0 {
+		if row.columns[key] == 0 && !(key == "tags" && row.columns[addressBookCSVTagsJSONColumn] != 0) {
 			delete(values, key)
 		}
 	}

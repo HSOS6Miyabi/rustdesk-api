@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"reflect"
 	"strings"
 	"testing"
@@ -66,5 +67,85 @@ func TestAddressBookCSVOutputByteLimit(t *testing.T) {
 	}
 	if output.buffer.Len() != AddressBookCSVMaxBytes {
 		t.Fatalf("overflow changed output length to %d", output.buffer.Len())
+	}
+}
+
+func TestAddressBookCSVSpreadsheetValueRoundTrip(t *testing.T) {
+	for _, value := range []string{
+		"", "Office", "'Office", "'+Office", "''+Office",
+		"+Office", "'  +Office", "  +Office", "'-Office", "'@Office",
+	} {
+		encoded := escapeSpreadsheetValue(value)
+		if decoded := decodeSpreadsheetValue(encoded); decoded != value {
+			t.Errorf("round trip %q: encoded %q, decoded %q", value, encoded, decoded)
+		}
+	}
+	if got := decodeSpreadsheetValue("'+Office"); got != "+Office" {
+		t.Fatalf("legacy escaped value: %q", got)
+	}
+}
+
+func TestAddressBookCSVPreservesComplexTagsAndLongNotes(t *testing.T) {
+	tags := []string{"work;remote", " 前后空格 ", "", "line\r\nbreak", "普通标签"}
+	note := strings.Repeat("设备备注", 1024)
+	legacy, structured, err := encodeAddressBookCSVTags(tags)
+	if err != nil || legacy != "" || structured == "" {
+		t.Fatalf("complex tags: %q %q %v", legacy, structured, err)
+	}
+	var output bytes.Buffer
+	rows := [][]string{
+		{"desk-1", "", "", "", "", "0", legacy, note, "false", structured},
+		{"desk-2", "", "", "", "", "0", "work;remote", "", "true", ""},
+	}
+	if err := writeAddressBookCSVRows(&output, rows); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := parseAddressBookCSV(&output)
+	if err != nil || len(parsed) != 2 {
+		t.Fatalf("export/import: %+v %v", parsed, err)
+	}
+	if !reflect.DeepEqual(parsed[0].Tags, tags) || parsed[0].Note != note || !reflect.DeepEqual(parsed[1].Tags, []string{"work", "remote"}) {
+		t.Fatal("export/import changed tags or note")
+	}
+	legacy, structured, err = encodeAddressBookCSVTags([]string{"work", "remote"})
+	if err != nil || legacy != "work;remote" || structured != "" {
+		t.Fatalf("simple tags: %q %q %v", legacy, structured, err)
+	}
+	output.Reset()
+	if err := writeAddressBookCSVRows(&output, [][]string{rows[1]}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.SplitN(output.String(), "\n", 2)[0], addressBookCSVTagsJSONColumn) {
+		t.Fatal("simple export changed the original CSV header")
+	}
+}
+
+func TestAddressBookCSVJSONTagsColumnUpdatesAndValidation(t *testing.T) {
+	rows, err := parseAddressBookCSV(strings.NewReader("id,tags_json\ndesk-1,\"[\"\"work;remote\"\"]\"\n"))
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("JSON-only tags: %+v %v", rows, err)
+	}
+	updates, err := rows[0].updateValues()
+	if err != nil || !reflect.DeepEqual(updates, map[string]interface{}{"tags": `["work;remote"]`}) {
+		t.Fatalf("JSON-only updates: %v %v", updates, err)
+	}
+	rows, err = parseAddressBookCSV(strings.NewReader("id,tags_json\ndesk-1,[]\n"))
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("empty array: %+v %v", rows, err)
+	}
+	updates, err = rows[0].updateValues()
+	if err != nil || updates["tags"] != "[]" {
+		t.Fatalf("clear tags: %v %v", updates, err)
+	}
+	for _, input := range []string{
+		"id,tags_json\ndesk-1,null\n",
+		"id,tags_json\ndesk-1,[1]\n",
+		"id,tags_json\ndesk-1,[null]\n",
+		"id,tags,tags_json\ndesk-1,work,[]\n",
+		"id,note\ndesk-1," + strings.Repeat("字", 4097) + "\n",
+	} {
+		if _, err := parseAddressBookCSV(strings.NewReader(input)); err == nil {
+			t.Fatalf("invalid CSV accepted (length %d)", len(input))
+		}
 	}
 }

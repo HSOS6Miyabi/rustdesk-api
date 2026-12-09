@@ -238,3 +238,40 @@ func TestAddressBookCSVCollectionValidationUsesBatches(t *testing.T) {
 		t.Fatalf("collection validation executed %d queries, want 2", queries)
 	}
 }
+
+func TestAddressBookCSVDatabaseRoundTripWithComplexTags(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.AddressBook{}, &model.AddressBookCollection{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := seedGroups(t)["member"]
+	tags, err := json.Marshal([]string{"研发;测试", " 有空格 ", "line\r\nbreak"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := model.AddressBook{
+		UserId: owner.Id, Id: "desk-complex", Tags: tags,
+		Note: strings.Repeat("设备备注", 1024),
+	}
+	if err := DB.Create(&entry).Error; err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := ExportAddressBookCSV(owner.Id, &output); err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.Delete(&entry).Error; err != nil {
+		t.Fatal(err)
+	}
+	result, err := ImportAddressBookCSV(owner.Id, &output)
+	if err != nil || result.Created != 1 {
+		t.Fatalf("import result: %+v %v", result, err)
+	}
+	var restored model.AddressBook
+	if err := DB.Where("user_id = ? AND id = ?", owner.Id, entry.Id).First(&restored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if string(restored.Tags) != string(tags) || restored.Note != entry.Note {
+		t.Fatal("address book round trip changed tags or note")
+	}
+}

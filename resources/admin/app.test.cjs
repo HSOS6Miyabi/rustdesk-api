@@ -2457,3 +2457,62 @@ test("a delayed connection note save leaves the next dialog open",async()=>{
   assert.equal(app.hooks.state.modal,modal);
   assert.equal(modal.kind,"audit-export");
 });
+
+test("picker invalidates an in-flight lookup immediately and waits for text composition",async()=>{
+  let timerID=0;
+  const timers=new Map();
+  const app=createConsole(true,{}, {}, {
+    setTimeout(fn,ms){const id=++timerID;timers.set(id,{fn,ms});return id;},
+    clearTimeout(id){timers.delete(id);}
+  });
+  await app.settle();await app.settle();
+  let resolveOld;
+  app.behavior.beforeRequest=(endpoint,_options,url)=>{
+    if(endpoint!=="/group/list")return;
+    if(!resolveOld)return new Promise(resolve=>{resolveOld=resolve;});
+    return responseData({list:[{id:42,name:"New group"}],total:1});
+  };
+  const picker=pickerFor("user_group","Old");
+  const input={value:"Old",classList:{contains:name=>name==="picker-query"},closest:selector=>selector===".picker-dialog"?picker:null};
+  picker.querySelector=selector=>selector===".picker-query"?input:picker.results;
+  const old=app.hooks.lookupPicker(picker);
+  await app.settle();assert.equal(typeof resolveOld,"function");
+  const sequence=Number(picker.dataset.sequence);
+  input.value="Ne";
+  app.events.input({target:input,isComposing:true});
+  assert.ok(Number(picker.dataset.sequence)>sequence);
+  assert.equal(picker.results.textContent,"正在搜索…");
+  assert.equal([...timers.values()].filter(timer=>timer.ms===250).length,0);
+  resolveOld(responseData({list:[{id:41,name:"Old group"}],total:1}));
+  await old;
+  assert.doesNotMatch(picker.results.innerHTML||"",/Old group/);
+  input.value="New";
+  app.events.compositionend({target:input});
+  const pending=[...timers.entries()].filter(([,timer])=>timer.ms===250);
+  assert.equal(pending.length,1);
+  for(const [id,timer] of pending){timers.delete(id);timer.fn();}
+  await app.settle();await app.settle();
+  assert.match(picker.results.innerHTML,/data-id="42"/);
+  assert.doesNotMatch(picker.results.innerHTML,/data-id="41"/);
+  input.value="Next";
+  app.events.input({target:input,isComposing:false});
+  picker.isConnected=false;
+  const count=app.calls.length;
+  for(const [id,timer] of [...timers.entries()].filter(([,timer])=>timer.ms===250)){timers.delete(id);timer.fn();}
+  await app.settle();assert.equal(app.calls.length,count);
+});
+
+test("collection picker delegates keyword filtering to the paginated API",async()=>{
+  const app=createConsole(true);await app.settle();
+  app.behavior.beforeRequest=(endpoint,_options,url)=>{
+    if(endpoint!=="/address_book_collection/list")return;
+    if(url.searchParams.get("keyword")==="Remote collection")return responseData({list:[{id:901,name:"Remote collection"}],total:1});
+    return responseData({list:[],total:901});
+  };
+  const picker=pickerFor("collection","Remote collection");
+  await app.hooks.lookupPicker(picker);
+  assert.match(picker.results.innerHTML,/data-id="901"/);
+  const calls=app.calls.filter(call=>call.endpoint==="/address_book_collection/list");
+  assert.equal(calls.length,1);
+  assert.equal(new URLSearchParams(calls[0].query).get("keyword"),"Remote collection");
+});
