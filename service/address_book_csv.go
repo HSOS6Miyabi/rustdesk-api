@@ -24,7 +24,8 @@ func ExportAddressBookCSV(ownerID uint, writer io.Writer) error {
 		return errors.New("account ID is required")
 	}
 	var entries []model.AddressBook
-	if err := DB.Where("user_id = ?", ownerID).
+	if err := DB.Select("row_id,id,alias,hostname,username,platform,collection_id,tags,note,force_always_relay").
+		Where("user_id = ?", ownerID).
 		Order("collection_id ASC, id ASC, row_id ASC").
 		Limit(AddressBookCSVMaxEntries + 1).Find(&entries).Error; err != nil {
 		return err
@@ -33,10 +34,11 @@ func ExportAddressBookCSV(ownerID uint, writer io.Writer) error {
 		return fmt.Errorf("one CSV export supports at most %d address book entries", AddressBookCSVMaxEntries)
 	}
 	// UTF-8 BOM enables Microsoft Excel to recognize Chinese text.
-	if _, err := io.WriteString(writer, "\ufeff"); err != nil {
+	var output addressBookCSVOutput
+	if _, err := io.WriteString(&output, "\ufeff"); err != nil {
 		return err
 	}
-	csvWriter := csv.NewWriter(writer)
+	csvWriter := csv.NewWriter(&output)
 	if err := csvWriter.Write(addressBookCSVColumns); err != nil {
 		return err
 	}
@@ -60,7 +62,11 @@ func ExportAddressBookCSV(ownerID uint, writer io.Writer) error {
 		}
 	}
 	csvWriter.Flush()
-	return csvWriter.Error()
+	if err := csvWriter.Error(); err != nil {
+		return err
+	}
+	_, err := output.buffer.WriteTo(writer)
+	return err
 }
 
 // ImportAddressBookCSV validates every row before saving. Existing passwords,
@@ -82,26 +88,42 @@ func ImportAddressBookCSV(ownerID uint, reader io.Reader) (AddressBookImportResu
 		if ownerCount != 1 {
 			return errors.New("account does not exist")
 		}
+		collectionIDs := make([]uint, 0)
 		collections := make(map[uint]bool)
 		for _, row := range rows {
-			if row.CollectionID == 0 || collections[row.CollectionID] {
-				continue
+			if row.CollectionID != 0 && !collections[row.CollectionID] {
+				collectionIDs = append(collectionIDs, row.CollectionID)
+				collections[row.CollectionID] = true
 			}
-			var count int64
+		}
+		const collectionBatchSize = 200
+		for start := 0; start < len(collectionIDs); start += collectionBatchSize {
+			end := start + collectionBatchSize
+			if end > len(collectionIDs) {
+				end = len(collectionIDs)
+			}
+			batch := collectionIDs[start:end]
+			var found []uint
 			if err := tx.Model(&model.AddressBookCollection{}).
-				Where("id = ? AND user_id = ?", row.CollectionID, ownerID).
-				Count(&count).Error; err != nil {
+				Where("user_id = ? AND id IN ?", ownerID, batch).
+				Pluck("id", &found).Error; err != nil {
 				return err
 			}
-			if count != 1 {
-				return fmt.Errorf("address book collection %d does not belong to this account", row.CollectionID)
+			valid := make(map[uint]bool, len(found))
+			for _, id := range found {
+				valid[id] = true
 			}
-			collections[row.CollectionID] = true
+			for _, id := range batch {
+				if !valid[id] {
+					return fmt.Errorf("address book collection %d does not belong to this account", id)
+				}
+			}
 		}
 		for _, row := range rows {
 			var existing model.AddressBook
-			err := tx.Where("user_id = ? AND collection_id = ? AND id = ?",
-				ownerID, row.CollectionID, row.ID).First(&existing).Error
+			err := tx.Select("row_id,alias,hostname,username,platform,note,tags,force_always_relay").
+				Where("user_id = ? AND collection_id = ? AND id = ?",
+					ownerID, row.CollectionID, row.ID).First(&existing).Error
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
@@ -124,6 +146,16 @@ func ImportAddressBookCSV(ownerID uint, reader io.Reader) (AddressBookImportResu
 				updates, err := row.updateValues()
 				if err != nil {
 					return err
+				}
+				current := map[string]interface{}{
+					"alias": existing.Alias, "hostname": existing.Hostname, "username": existing.Username,
+					"platform": existing.Platform, "note": existing.Note,
+					"force_always_relay": existing.ForceAlwaysRelay, "tags": string(existing.Tags),
+				}
+				for key, value := range updates {
+					if current[key] == value {
+						delete(updates, key)
+					}
 				}
 				if len(updates) != 0 {
 					if err := tx.Model(&existing).Updates(updates).Error; err != nil {

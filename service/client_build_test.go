@@ -217,3 +217,34 @@ func TestInterruptedClientInstallerTasksCanBeRetried(t *testing.T){
 		t.Fatalf("interrupted installer was not returned to the queue: %+v",oldTask)
 	}
 }
+
+func TestClientBuildServerAddresses(t *testing.T) {
+	for _, address := range []string{
+		"desk", "desk.example.test.", "desk.example.test:21116", "192.0.2.1",
+		"2001:db8::1", "::1", "[2001:db8::1]", "[2001:db8::1]:21116",
+	} {
+		if !validateClientHost(address) {
+			t.Errorf("valid server address rejected: %q", address)
+		}
+	}
+	for _, address := range []string{
+		"desk.example.test:0", "desk.example.test:65536", "desk.example.test:abc",
+		"desk.example.test:", "desk..test", "-desk.test", "desk-.test",
+		"[2001:db8::1]:", "[2001:db8::1]:abc", "[2001:db8::1]:65536",
+		"[2001:db8::1", "[192.0.2.1]", "2001:db8::zz",
+	} {
+		if validateClientHost(address) {
+			t.Errorf("invalid server address accepted: %q", address)
+		}
+	}
+	for _, address := range []string{"https://desk.example.test:65536", "http://desk.example.test:0", "https://desk.example.test:"} {
+		if validateClientAPI(address) {
+			t.Errorf("invalid API address accepted: %q", address)
+		}
+	}
+	for _, address := range []string{"https://desk.example.test", "http://[2001:db8::1]:21114"} {
+		if !validateClientAPI(address) {
+			t.Errorf("valid API address rejected: %q", address)
+		}
+	}
+}

@@ -943,3 +943,38 @@ test("clearing the target device clears the login link return parameters",async(
   assert.equal(link.href,"/_admin/#/login?return=webclient2");
   assert.equal(app.sessionStorage.getItem("rustdesk.console.return"),"/webclient2/");
 });
+
+
+test("WebClient coalesces concurrent login-options requests and refreshes options on demand",async()=>{
+  const app=fixture();await app.settle();
+  const count=()=>app.apiCalls.filter(path=>path==="/login-options").length;
+  assert.equal(count(),1);
+  await app.elements.get("v2-captcha-refresh").listeners.click();
+  assert.equal(count(),2);
+});
+
+test("WebClient search retains matches from both device directories",async()=>{
+  const app=fixture({token:"session-token",beforeRequest(endpoint,_options,url){
+    if(!url.searchParams.has("keyword")&&!url.searchParams.has("search"))return;
+    if(endpoint==="/my/peer/list"||endpoint==="/shared_devices/list"){
+      const prefix=endpoint==="/my/peer/list"?"owned":"shared";
+      return responseData({total:30,list:Array.from({length:30},(_,i)=>({id:prefix+"-"+i}))});
+    }
+  }});
+  await app.settle();
+  app.elements.get("v2-device-query").value="device";
+  await app.elements.get("v2-search-device").listeners.click();
+  assert.equal(app.elements.get("v2-device-results").children.length,60);
+});
+
+test("WebClient expands missing server settings when the connection form is submitted",async()=>{
+  const app=fixture({token:"session-token",failServerConfig:true,search:"?id=464956471"});
+  await app.settle();
+  const settings=app.elements.get("v2-server-settings");
+  assert.equal(settings.open,false);
+  app.elements.get("connect-form").listeners.submit({preventDefault(){}});
+  assert.equal(settings.open,true);
+  assert.match(app.elements.get("v2-message").textContent,/请填写服务器和设备 ID/);
+  const html=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
+  assert.match(html,/<form id="connect-form" novalidate>/);
+});

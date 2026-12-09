@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"container/list"
 	"fmt"
 	"strings"
 	"testing"
@@ -103,4 +104,54 @@ func TestMemoryCacheSerializationDoesNotBlockOtherKeys(t *testing.T) {
 	if err := <-written; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestMemoryCacheWakesOnlyForChangedExpirationDeadline(t *testing.T) {
+	// Leave the eviction worker unstarted so its wake notifications can be observed.
+	c := &MemoryCache{
+		data: make(map[string]*CacheItem),
+		ll:   list.New(),
+		wake: make(chan struct{}, 1),
+	}
+	checkWake := func(want bool) {
+		t.Helper()
+		select {
+		case <-c.wake:
+			if !want {
+				t.Fatal("unchanged expiration deadline woke the eviction worker")
+			}
+		default:
+			if want {
+				t.Fatal("changed expiration deadline did not wake the eviction worker")
+			}
+		}
+	}
+	set := func(key string, expiry int, wantWake bool) {
+		t.Helper()
+		if err := c.Set(key, "value", expiry); err != nil {
+			t.Fatal(err)
+		}
+		checkWake(wantWake)
+	}
+	set("earliest", 60, true)
+	set("later", 120, false)
+	set("later", 180, false)
+	if err := c.Delete("later"); err != nil {
+		t.Fatal(err)
+	}
+	checkWake(false)
+	set("earliest", 240, true)
+	set("new-earliest", 30, true)
+	if err := c.Delete("new-earliest"); err != nil {
+		t.Fatal(err)
+	}
+	checkWake(true)
+	if err := c.Gc(); err != nil {
+		t.Fatal(err)
+	}
+	checkWake(true)
+	if err := c.Gc(); err != nil {
+		t.Fatal(err)
+	}
+	checkWake(false)
 }

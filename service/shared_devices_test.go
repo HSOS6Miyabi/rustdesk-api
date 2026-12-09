@@ -22,10 +22,10 @@ func TestSharedDeviceSearchAndPagination(t *testing.T) {
 		}
 	}
 	peers := []model.Peer{
-		{Id: "desk_A", UserId: users["other"].Id, Os: "Linux_Prod", LastOnlineTime: 30},
+		{Id: "desk_A", UserId: users["other"].Id, Os: "Linux_Prod", LastOnlineTime: 30, Note: "Warehouse backup"},
 		{Id: "deskB", UserId: users["contact"].Id, Os: "LinuxXProd", LastOnlineTime: 20},
 		{Id: "anchor", UserId: users["anchor"].Id, LastOnlineTime: 10},
-		{Id: "hidden", UserId: users["admin"].Id, Os: "Linux_Prod", LastOnlineTime: 40},
+		{Id: "hidden", UserId: users["admin"].Id, Os: "Linux_Prod", LastOnlineTime: 40, Note: "Warehouse backup"},
 	}
 	if err := DB.Create(&peers).Error; err != nil {
 		t.Fatal(err)
@@ -39,6 +39,7 @@ func TestSharedDeviceSearchAndPagination(t *testing.T) {
 		{"%", nil},
 		{"linux_prod", []string{"desk_A"}},
 		{"LINUX", []string{"desk_A", "deskB"}},
+		{"warehouse BACKUP", []string{"desk_A"}},
 	} {
 		result, err := AllService.PeerService.SharedDeviceList(viewer, 1, 20, tc.keyword, "all", 0)
 		if err != nil {

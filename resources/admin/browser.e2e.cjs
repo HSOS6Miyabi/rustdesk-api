@@ -3075,6 +3075,9 @@ test("WebClient2 device links show compact server settings and WebRTC checked",a
       await page.locator("#v2-id").waitFor();
       assert.equal(await page.locator("#v2-id").inputValue(),"shared-device-123");
       assert.equal(await page.locator("#v2-webrtc").isChecked(),true);
+      const checkbox=await page.locator("#v2-webrtc").boundingBox();
+      assert.ok(checkbox&&Math.abs(checkbox.width-18)<=1&&Math.abs(checkbox.height-18)<=1,
+        "WebRTC checkbox should have equal 18px dimensions: "+JSON.stringify(checkbox));
       assert.equal(await page.locator("#v2-server-settings").evaluate(el=>el.open),false);
       if(width<600)await page.locator("#v2-server-settings").scrollIntoViewIfNeeded();
       await captureManagementScreenshot(page,"webclient2-linked-settings-"+width+".png");
@@ -3115,6 +3118,10 @@ test("linked WebClient settings stay closed when the server configuration reques
     await page.reload({waitUntil:"networkidle"});
     assert.equal(await settings.evaluate(el=>el.open),false,
       "reloaded deep links must keep server settings collapsed");
+    await page.locator("#v2-connect").click();
+    assert.equal(await settings.evaluate(el=>el.open),true);
+    assert.equal(await page.locator("#v2-host").evaluate(el=>el===document.activeElement),true);
+    assert.match(await page.locator("#v2-message").textContent(),/请填写服务器和设备 ID/);
     await page.goto(baseUrl+"/webclient2/",{waitUntil:"networkidle"});
     assert.equal(await settings.evaluate(el=>el.open),true,
       "manually opening WebClient2 should show server configuration");

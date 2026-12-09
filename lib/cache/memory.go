@@ -71,8 +71,9 @@ func (m *MemoryCache) Get(key string, value interface{}) error {
 	var encoded string
 	if item, ok := m.data[key]; ok {
 		if item.Expiration <= time.Now().UnixNano() {
+			previousDeadline := m.nextExpirationLocked()
 			m.deleteItem(item)
-			m.signalEviction()
+			m.signalDeadlineChangeLocked(previousDeadline)
 			m.mu.Unlock()
 			return nil
 		}
@@ -107,6 +108,7 @@ func (m *MemoryCache) Set(key string, value interface{}, exp int) error {
 		exp = MaxTimeOut
 	}
 	expiration := time.Now().Add(time.Duration(exp) * time.Second).UnixNano()
+	previousDeadline := m.nextExpirationLocked()
 	item, exists := m.data[key]
 	if exists {
 		m.usedBytes -= int64(len(item.Key) + len(item.Value))
@@ -131,15 +133,16 @@ func (m *MemoryCache) Set(key string, value interface{}, exp int) error {
 	if m.maxBytes != 0 && m.usedBytes > m.maxBytes {
 		m.removeOldestLocked()
 	}
-	m.signalEviction()
+	m.signalDeadlineChangeLocked(previousDeadline)
 	return nil
 }
 
 func (m *MemoryCache) RemoveOldest() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	previousDeadline := m.nextExpirationLocked()
 	m.removeOldestLocked()
-	m.signalEviction()
+	m.signalDeadlineChangeLocked(previousDeadline)
 }
 
 func (m *MemoryCache) removeOldestLocked() {
@@ -164,6 +167,20 @@ func (m *MemoryCache) evictExpiredItems() {
 			break
 		}
 		m.deleteItem(item)
+	}
+}
+
+// nextExpirationLocked returns zero when the expiration queue is empty.
+func (m *MemoryCache) nextExpirationLocked() int64 {
+	if len(m.pq) == 0 {
+		return 0
+	}
+	return m.pq[0].Expiration
+}
+
+func (m *MemoryCache) signalDeadlineChangeLocked(previous int64) {
+	if m.nextExpirationLocked() != previous {
+		m.signalEviction()
 	}
 }
 
@@ -216,8 +233,9 @@ func (m *MemoryCache) Delete(key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if item, found := m.data[key]; found {
+		previousDeadline := m.nextExpirationLocked()
 		m.deleteItem(item)
-		m.signalEviction()
+		m.signalDeadlineChangeLocked(previousDeadline)
 	}
 	return nil
 }
@@ -225,12 +243,13 @@ func (m *MemoryCache) Delete(key string) error {
 func (m *MemoryCache) Gc() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	previousDeadline := m.nextExpirationLocked()
 	m.data = make(map[string]*CacheItem)
 	m.ll = list.New()
 	m.pq = make(PriorityQueue, 0)
 	heap.Init(&m.pq)
 	m.usedBytes = 0
-	m.signalEviction()
+	m.signalDeadlineChangeLocked(previousDeadline)
 	return nil
 }
 

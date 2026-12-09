@@ -67,8 +67,13 @@ export class NativeVideoDecoder {
 
   startDecoder(){
     const decoder=new this.Decoder({
-      output:frame=>this.output(frame),
-      error:error=>this.decoderFailed(error)
+      output:frame=>{
+        if(this.decoder===decoder)this.output(frame);
+        else frame.close();
+      },
+      error:error=>{
+        if(this.decoder===decoder)this.decoderFailed(error);
+      }
     });
     try{
       decoder.configure({...this.config,
@@ -187,8 +192,9 @@ export class NativeVideoDecoder {
     if(this.closed||this.failed)return;
     this.releasePending();
     if(this.decoder){
-      try{this.decoder.close()}catch{}
+      const decoder=this.decoder;
       this.decoder=null;
+      try{decoder.close()}catch{}
     }
     this.waitingForKey=true;
     this.keyRequested=false;

@@ -20,6 +20,7 @@ test("clipboard sync is disabled until explicit authorization",async()=>{
   assert.equal(bridge.fromRemote("remote"),true);
   assert.deepEqual(received,["remote"]);
   assert.equal(bridge.sendLocal("remote"),false);
+  assert.equal(bridge.fromRemote("local"),true);
   assert.equal(bridge.fromRemote("local"),false);
   assert.equal(bridge.sendLocal("changed"),true);
   bridge.setEnabled(false);
@@ -50,4 +51,19 @@ test("clipboard sending can be refused when the remote session disallows it",asy
   allowed=true;
   assert.equal(bridge.sendLocal("unavailable"),true);
   assert.deepEqual(sent,["unavailable"]);
+});
+
+test("clipboard synchronizes previously used text after either side changes it",async()=>{
+  const C=await load(),sent=[],received=[];
+  const bridge=new C({send:text=>sent.push(text),receive:text=>received.push(text)});
+  bridge.setEnabled(true);
+  assert.equal(bridge.sendLocal("first"),true);
+  assert.equal(bridge.fromRemote("first"),false);
+  assert.equal(bridge.fromRemote("second"),true);
+  assert.equal(bridge.sendLocal("second"),false);
+  assert.equal(bridge.sendLocal("first"),true);
+  assert.equal(bridge.fromRemote("first"),false);
+  assert.equal(bridge.fromRemote("second"),true);
+  assert.deepEqual(sent,["first","first"]);
+  assert.deepEqual(received,["second","second"]);
 });

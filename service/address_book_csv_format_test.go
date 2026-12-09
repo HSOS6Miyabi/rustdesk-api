@@ -54,3 +54,17 @@ func TestAddressBookCSVQuotedHeaderWithUTF8BOM(t *testing.T) {
 		t.Fatalf("quoted CSV header: %+v (%v)", rows, err)
 	}
 }
+
+func TestAddressBookCSVOutputByteLimit(t *testing.T) {
+	var output addressBookCSVOutput
+	payload := []byte(strings.Repeat("x", AddressBookCSVMaxBytes))
+	if n, err := output.Write(payload); err != nil || n != len(payload) {
+		t.Fatalf("exact limit: %d %v", n, err)
+	}
+	if n, err := output.Write([]byte("x")); err == nil || n != 0 {
+		t.Fatalf("overflow: %d %v", n, err)
+	}
+	if output.buffer.Len() != AddressBookCSVMaxBytes {
+		t.Fatalf("overflow changed output length to %d", output.buffer.Len())
+	}
+}

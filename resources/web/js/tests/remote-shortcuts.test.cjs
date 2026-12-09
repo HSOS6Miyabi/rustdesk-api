@@ -140,3 +140,27 @@ test("direct non-ASCII keyboard characters use text input instead of physical ke
   assert.deepEqual(typed,["中"]);
   assert.deepEqual(keys,[]);
 });
+
+test("repeated Unicode keypresses remain text input and never leave a physical key held",async()=>{
+  const listeners={},typed=[],keys=[];
+  const {installRemoteShortcutCapture}=await load();
+  installRemoteShortcutCapture({
+    target:{addEventListener(name,fn){listeners[name]=fn;},removeEventListener(){}},
+    isActive:()=>true,send:(...args)=>keys.push(args),sendText:value=>typed.push(value),paste(){}
+  });
+  listeners.keydown(key("中","Unidentified"));
+  listeners.keydown(key("中","Unidentified",{repeat:true}));
+  listeners.beforeinput({inputType:"insertText",data:"中",preventDefault(){},stopImmediatePropagation(){}});
+  listeners.keyup(key("中","Unidentified"));
+  assert.deepEqual(typed,["中","中"]);
+  assert.deepEqual(keys,[]);
+});
+
+test("repeating a captured paste key never forwards an unmatched physical key",async()=>{
+  const c=capture();await c.install();
+  c.listeners.keydown(key("v","KeyV",{ctrlKey:true}));
+  c.listeners.keydown(key("v","KeyV",{repeat:true}));
+  c.listeners.keyup(key("v","KeyV"));
+  assert.deepEqual(c.pastes,["KeyV"]);
+  assert.deepEqual(c.sends,[]);
+});

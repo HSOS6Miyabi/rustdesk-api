@@ -45,7 +45,7 @@ func DirectoryPeerKeyword(tx *gorm.DB, value string) *gorm.DB {
 
 func directoryPeerKeyword(tx *gorm.DB, value, prefix string) *gorm.DB {
 	return directoryKeyword(tx, value, prefix+"user_id", prefix+"id", prefix+"alias",
-		prefix+"hostname", prefix+"username", prefix+"os", prefix+"last_online_ip")
+		prefix+"hostname", prefix+"username", prefix+"os", prefix+"last_online_ip", prefix+"note")
 }
 
 // DirectoryPeerTime filters older devices for positive intervals and recent devices for negative ones.
