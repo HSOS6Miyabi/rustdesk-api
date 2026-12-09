@@ -223,3 +223,46 @@ test("clipboard descriptors and local files enforce the 512 MiB boundary",async(
   ]),/memory limit/);
   clipboard.close();
 });
+
+test("waiting for a clipboard file list is cancellable and prevents a second download",async()=>{
+  const {BrowserFileClipboard}=await lib();
+  const {clipboard,sent}=mock(BrowserFileClipboard);
+  clipboard.enable();
+  const waiting=clipboard.download();
+  const rejected=assert.rejects(waiting,/取消/);
+  assert.equal(clipboard.downloading,true);
+  await assert.rejects(clipboard.download(),/已有/);
+  assert.equal(clipboard.cancelDownload(),true);
+  assert.equal(clipboard.remoteFormatWaiters.size,0);
+  await rejected;
+  assert.equal(clipboard.downloading,false);
+  await clipboard.handle({format_list:{formats:[{id:49334,format:"FileGroupDescriptorW"}]}});
+  assert.equal(sent.some(item=>item.cliprdr.format_data_request),false);
+  const retry=clipboard.download();
+  const retryRejected=assert.rejects(retry,/取消/);
+  assert.equal(sent.filter(item=>item.cliprdr.format_data_request).length,1);
+  assert.equal(clipboard.cancelDownload(),true);
+  await retryRejected;
+  clipboard.close();
+});
+
+test("clipboard requests rejected by the transport clear their pending replies",async()=>{
+  const {BrowserFileClipboard}=await lib();
+  for(const throws of [false,true]){
+    const clipboard=new BrowserFileClipboard({send:message=>{
+      if(message.cliprdr.format_data_request||message.cliprdr.file_contents_request){
+        if(throws)throw new Error("transport unavailable");
+        return false;
+      }
+      return true;
+    }});
+    clipboard.enable();
+    await clipboard.handle({format_list:{formats:[{id:49334,format:"FileGroupDescriptorW"}]}});
+    await assert.rejects(clipboard.download(),/could not be sent|transport unavailable/);
+    assert.equal(clipboard.downloading,false);
+    assert.equal(clipboard.pendingFormat.size,0);
+    await assert.rejects(clipboard.requestContents(0,0,1),/could not be sent|transport unavailable/);
+    assert.equal(clipboard.pendingData.size,0);
+    clipboard.close();
+  }
+});

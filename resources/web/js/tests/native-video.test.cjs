@@ -153,3 +153,24 @@ test("disconnect during video acknowledgement does not prevent decoder cleanup",
   assert.doesNotThrow(()=>decoder.close());
   assert.equal(fixture.instances[0].closed,true);
 });
+
+test("late callbacks from a replaced hardware decoder do not interrupt software decoding",async()=>{
+  const {NativeVideoDecoder}=await load();
+  const fixture=createDecoder(),failures=[];
+  const decoder=new NativeVideoDecoder({...fixture.options,onFailure:error=>failures.push(error)});
+  decoder.decode([{key:true,data:Uint8Array.of(1)}]);
+  const hardware=fixture.instances[0];
+  hardware.callbacks.error(new Error("hardware failure"));
+  const software=fixture.instances[1];
+  decoder.decode([{key:true,data:Uint8Array.of(2)}]);
+  hardware.callbacks.error(new Error("late hardware callback"));
+  const late=hardware.emit(1);
+  assert.equal(late.closed,1);
+  assert.equal(failures.length,0);
+  assert.equal(software.closed,false);
+  const frame=software.emit(2);
+  assert.equal(fixture.acks.length,2);
+  await fixture.paintCallbacks.shift()();
+  assert.deepEqual(fixture.renders,[frame]);
+  decoder.close();
+});
