@@ -423,7 +423,8 @@
   }
   function referenceText(kind,id){
     if(id===undefined||id===null||String(id)===""||String(id)==="0")return "未设置";
-    const name=state.referenceNames[kind]?.[String(id)];
+    const ownUser=kind==="user"&&String(state.user?.id)===String(id)?state.user.nickname||state.user.username:"";
+    const name=state.referenceNames[kind]?.[String(id)]||ownUser;
     return name?name+"（编号 "+id+"）":"编号 "+id;
   }
   async function loadPageReferences(page){
@@ -2966,14 +2967,15 @@
       const ownerInput=state.isAdmin?'<div class="field"><label>所属账户</label>'+
         pickerField("user_id",state.user?.id||1,true,{},"csv-owner")+
         '<small>管理员可以指定需要管理的用户账户。</small></div>':"";
-      const upload=importing?'<div class="field"><label for="csv-file">选择 UTF-8 CSV 文件</label>'+
-        '<input id="csv-file" type="file" accept=".csv,text/csv" required>'+
-        '<small>最多 4 MB、5000 条设备。根据设备 ID 和地址簿编号更新同一条目，未列出的字段及原有连接密码保持不变。</small></div>':
-        '<p>将导出设备 ID、别名、主机名、系统、标签、备注等字段。连接密码和认证信息不包含在导出文件中。</p>';
-      const body='<div class="form-grid">'+ownerInput+upload+'</div>';
+      const upload=importing?'<div class="field full"><label for="csv-file">选择 UTF-8 CSV 文件</label>'+
+        '<input id="csv-file" type="file" accept=".csv,text/csv" aria-describedby="csv-file-help" required>'+
+        '<small id="csv-file-help">最多 4 MB、5000 条设备。根据设备 ID 和地址簿编号更新同一条目，未列出的字段及原有连接密码保持不变。</small></div>':
+        '<div class="field full"><p>将导出设备 ID、别名、主机名、系统、标签、备注等字段。连接密码和认证信息不包含在导出文件中。</p></div>';
+      const body='<div class="form-grid">'+ownerInput+upload+'</div>'+
+        '<p id="csv-transfer-status" role="status" class="subtitle"'+(m.saving?'':' hidden')+'>'+(importing?"正在导入地址簿，请勿关闭此窗口。":"正在生成 CSV 文件，请稍候。")+'</p>';
       return modal(importing?"导入地址簿 CSV":"导出地址簿 CSV","仅处理指定账户的地址簿条目。",body,
         '<button class="btn" data-action="close-modal">取消</button>'+
-        '<button type="button" class="btn btn-primary" data-action="csv-submit"'+(m.saving?' disabled':'')+'>'+(importing?"导入 CSV":"下载 CSV")+'</button>');
+        '<button type="button" class="btn btn-primary" data-action="csv-submit"'+(m.saving?' disabled':'')+'>'+(m.saving?(importing?"正在导入…":"正在生成…"):(importing?"导入 CSV":"下载 CSV"))+'</button>');
     }
     if(m.kind==="email-verification"){
       const body='<p>验证码已发送到当前账户邮箱，有效期为 10 分钟。</p>'+
@@ -3265,11 +3267,18 @@
     const epoch=accountEpoch,current=()=>epoch===accountEpoch&&state.modal===m;
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),120000);
     m.saving=true;
-    const updateButton=()=>{
+    const updateControls=()=>{
       const button=document.querySelector('[data-action="csv-submit"]');
-      if(button)button.disabled=m.saving;
+      if(button){
+        button.disabled=m.saving;
+        button.textContent=m.saving?(operation==="import"?"正在导入…":"正在生成…"):(operation==="import"?"导入 CSV":"下载 CSV");
+      }
+      const dialog=document.getElementById("modal-overlay");
+      dialog?.querySelectorAll('#csv-file,[data-action="close-modal"],.entity-picker button').forEach(control=>{control.disabled=m.saving;});
+      const status=document.getElementById("csv-transfer-status");
+      if(status)status.hidden=!m.saving;
     };
-    updateButton();
+    updateControls();
     try{
       const reply=await fetch(API+path,{
         method:operation==="import"?"POST":"GET",headers,body,
@@ -3301,7 +3310,7 @@
         state.modal=null;render();toast("CSV 文件已生成");
       }
     }catch(err){if(current())toast(err.name==="AbortError"?"请求超时，请检查地址簿后再重试":err.message,true);}
-    finally{clearTimeout(timer);m.saving=false;if(current())updateButton();}
+    finally{clearTimeout(timer);m.saving=false;if(current())updateControls();}
   }
 
   function isValidIP(value){

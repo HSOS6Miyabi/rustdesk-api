@@ -2263,9 +2263,9 @@ test("overview requests the latest five active devices for administrators and pe
 test("CSV import submits the original file once and retries after a request failure",async()=>{
   const app=createConsole();await app.settle();await app.open("addressbooks");await app.action("csv-import");
   const selected=new Blob([new Uint8Array([105,100,10,255,10])],{type:"text/csv"});
-  const input={files:[selected]},button={disabled:false};
+  const input={files:[selected],disabled:false},button={disabled:false},close={disabled:false},status={hidden:true};
   const get=app.document.getElementById.bind(app.document);
-  app.document.getElementById=id=>id==="csv-file"?input:get(id);
+  app.document.getElementById=id=>id==="csv-file"?input:id==="modal-overlay"?{querySelectorAll:()=>[input,close]}:id==="csv-transfer-status"?status:get(id);
   app.document.querySelector=selector=>selector==='[data-action="csv-submit"]'?button:null;
   const endpoint="/my/address_book/import";
   let reject,started,submittedBody;
@@ -2278,12 +2278,20 @@ test("CSV import submits the original file once and retries after a request fail
   const pending=app.action("csv-submit");await waiting;
   assert.equal(submittedBody,selected);
   assert.equal(button.disabled,true);
+  assert.equal(input.disabled,true);
+  assert.equal(close.disabled,true);
+  assert.equal(status.hidden,false);
+  assert.equal(button.textContent,"正在导入…");
   await app.action("csv-submit");
   assert.equal(app.calls.filter(c=>c.endpoint===endpoint).length,1);
   await app.action("close-modal");
   assert.equal(app.hooks.state.modal.kind,"csv");
   reject(Error("File read failed"));await pending;
   assert.equal(button.disabled,false);
+  assert.equal(input.disabled,false);
+  assert.equal(close.disabled,false);
+  assert.equal(status.hidden,true);
+  assert.equal(button.textContent,"导入 CSV");
   assert.equal(app.hooks.state.modal.saving,false);
   assert.equal(app.hooks.state.modal.kind,"csv");
   app.behavior.beforeRequest=undefined;
@@ -2324,4 +2332,15 @@ test("CSV export reports a non-CSV server response without downloading it",async
   assert.equal(downloaded,false);
   assert.equal(app.hooks.state.modal.kind,"csv");
   assert.equal(app.hooks.state.modal.saving,false);
+});
+
+test("CSV dialogs use full-width fields and show the current account name",async()=>{
+  const app=createConsole(true,{}, {},{fixtures:{"/user/current":{id:1,username:"admin",nickname:"Administrator",route_names:["*"],token:"example-session"}}});
+  await app.settle();await app.open("addressbooks");await app.action("csv-import");
+  assert.match(app.root.innerHTML,/Administrator（编号 1）/);
+  assert.match(app.root.innerHTML,/<div class="field full"><label for="csv-file">/);
+  assert.match(app.root.innerHTML,/aria-describedby="csv-file-help"/);
+  assert.match(app.root.innerHTML,/id="csv-transfer-status" role="status" class="subtitle" hidden/);
+  await app.action("close-modal");await app.action("csv-export");
+  assert.match(app.root.innerHTML,/<div class="field full"><p>将导出设备 ID/);
 });

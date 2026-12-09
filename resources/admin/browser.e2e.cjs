@@ -3427,11 +3427,17 @@ test("CSV dialogs preserve the selected file and block duplicate submissions",as
       await page.locator('nav button[data-view="addressbooks"]').click();
       await page.locator('button[data-action="csv-import"]').click();
       const file=page.locator('#csv-file'),submit=page.locator('[data-action="csv-submit"]');
+      const status=page.locator('#csv-transfer-status');
+      assert.ok(Math.abs((await file.boundingBox()).width-(await page.locator('.drawer .form-grid').boundingBox()).width)<2);
       const bytes=Buffer.from("\ufeffid,alias\ndesk-123,测试设备\n");
       await file.setInputFiles({name:"devices.csv",mimeType:"text/csv",buffer:bytes});
       await submit.click();
       await page.waitForFunction(()=>typeof window.csvTest.finish==="function");
       assert.equal(await submit.isDisabled(),true);
+      assert.equal(await file.isDisabled(),true);
+      assert.equal(await status.isVisible(),true);
+      assert.equal(await submit.textContent(),"正在导入…");
+      assert.ok((await page.locator('.drawer [data-action="close-modal"]').evaluateAll(buttons=>buttons.map(button=>button.disabled))).every(Boolean));
       await submit.evaluate(button=>button.click());
       assert.equal(await page.evaluate(()=>window.csvTest.requests),1);
       assert.deepEqual(await page.evaluate(()=>window.csvTest.bytes),Array.from(bytes));
@@ -3439,6 +3445,9 @@ test("CSV dialogs preserve the selected file and block duplicate submissions",as
       await page.getByText("CSV import temporarily unavailable",{exact:true}).waitFor();
       await page.waitForFunction(()=>!document.querySelector('[data-action="csv-submit"]')?.disabled);
       assert.equal(await file.evaluate(input=>input.files[0]?.name),"devices.csv");
+      assert.equal(await file.isDisabled(),false);
+      assert.equal(await status.isVisible(),false);
+      assert.equal(await submit.textContent(),"导入 CSV");
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
       await page.evaluate(()=>{window.csvTest.mode="success";});
       await submit.click();
@@ -3449,6 +3458,27 @@ test("CSV dialogs preserve the selected file and block duplicate submissions",as
       await page.getByText("CSV export temporarily unavailable",{exact:true}).waitFor();
       assert.equal(await submit.isDisabled(),false);
       assert.ok(await page.locator('#modal-overlay').isVisible());
+    }finally{await context.close();}
+  }
+});
+
+test("administrator CSV dialog identifies the account and uses the full drawer width",async()=>{
+  for(const width of [320,768,1360]){
+    const {context,page}=await pageForViewport(width,900,true);
+    try{
+      if(await page.locator('button[data-action="mobile-open"]').isVisible())await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav button[data-view="addressbooks"]').click();
+      await page.locator('button[data-action="csv-import"]').click();
+      const drawer=page.locator('.drawer');
+      assert.match(await drawer.locator('.picker-trigger-label').innerText(),/Administrator.*编号 1/);
+      const field=drawer.locator('#csv-file'),grid=drawer.locator('.form-grid');
+      assert.ok(Math.abs((await field.boundingBox()).width-(await grid.boundingBox()).width)<2);
+      await field.setInputFiles({name:"设备地址簿-"+("长期设备管理资料".repeat(8))+".csv",mimeType:"text/csv",buffer:Buffer.from("id\ndesk-123\n")});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+      await captureManagementScreenshot(page,"csv-admin-"+width+".png");
+      await drawer.locator('button[data-action="close-modal"]').first().click();
+      await page.locator('button[data-action="csv-export"]').click();
+      assert.ok(Math.abs((await drawer.locator('.field.full').boundingBox()).width-(await drawer.locator('.form-grid').boundingBox()).width)<2);
     }finally{await context.close();}
   }
 });
