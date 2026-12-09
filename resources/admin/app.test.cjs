@@ -2407,3 +2407,53 @@ test("audit CSV export retains filters, prevents duplicate requests and permits 
   assert.equal(app.hooks.state.modal,modal);
   assert.equal(button.disabled,false);
 });
+
+test("connection note saving preserves edits on failure and rejects duplicate submissions",async()=>{
+  const app=createConsole(true);await app.settle();await app.open("connections");await app.action("audit-note",21);
+  const input={value:"现场支持备注",disabled:false},button={disabled:false},close={disabled:false};
+  const get=app.document.getElementById.bind(app.document);
+  app.document.getElementById=id=>id==="audit-note-input"?input:id==="modal-overlay"?{querySelectorAll:()=>[input,close]}:get(id);
+  app.document.querySelector=selector=>selector==='[data-action="audit-note-save"]'?button:null;
+  let finish,started;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  app.behavior.beforeRequest=route=>{
+    if(route==="/audit_conn/note"){started();return new Promise(resolve=>{finish=resolve;});}
+  };
+  const modal=app.hooks.state.modal,pending=app.action("audit-note-save");await waiting;
+  assert.equal(button.disabled,true);
+  assert.equal(input.disabled,true);
+  assert.equal(close.disabled,true);
+  await app.action("audit-note-save");await app.action("close-modal");
+  assert.equal(app.calls.filter(c=>c.endpoint==="/audit_conn/note").length,1);
+  assert.equal(app.hooks.state.modal,modal);
+  finish({ok:false,status:503,async json(){return {error:"Save unavailable"};}});
+  await pending;
+  assert.equal(app.hooks.state.modal,modal);
+  assert.equal(modal.saving,false);
+  assert.equal(button.disabled,false);
+  assert.equal(input.disabled,false);
+  assert.equal(input.value,"现场支持备注");
+  app.behavior.beforeRequest=undefined;
+  app.fixtures["/audit_conn/note"]={};
+  await app.action("audit-note-save");
+  assert.equal(app.hooks.state.modal,null);
+  assert.deepEqual(app.calls.filter(c=>c.endpoint==="/audit_conn/note").map(c=>c.body),[{id:21,note:"现场支持备注"},{id:21,note:"现场支持备注"}]);
+});
+
+test("a delayed connection note save leaves the next dialog open",async()=>{
+  const app=createConsole(true);await app.settle();await app.open("connections");await app.action("audit-note",21);
+  const get=app.document.getElementById.bind(app.document);
+  app.document.getElementById=id=>id==="audit-note-input"?{value:"Saved note"}:get(id);
+  let finish,started;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  app.behavior.beforeRequest=route=>{
+    if(route==="/audit_conn/note"){started();return new Promise(resolve=>{finish=resolve;});}
+  };
+  const pending=app.action("audit-note-save");await waiting;
+  await app.open("devices");await app.open("connections");await app.action("audit-export","audit_conn");
+  const modal=app.hooks.state.modal;
+  finish({ok:true,status:200,async json(){return {code:0,data:{}};}});
+  await pending;
+  assert.equal(app.hooks.state.modal,modal);
+  assert.equal(modal.kind,"audit-export");
+});

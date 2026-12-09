@@ -3035,7 +3035,7 @@
         '<small>最多 2000 字。内容将显示在连接记录中，并可随 CSV 导出。</small></div></form>';
       return modal("编辑连接备注","连接编号："+m.data.id,body,
         '<button type="button" class="btn" data-action="close-modal">取消</button>'+
-        '<button type="button" class="btn btn-primary" data-action="audit-note-save">保存备注</button>');
+        '<button type="button" class="btn btn-primary" data-action="audit-note-save"'+(m.saving?' disabled':'')+'>'+(m.saving?"正在保存…":"保存备注")+'</button>');
     }
     if(m.kind==="created-api-token"){
       const body='<div class="field"><label for="api-token-secret">请保存以下令牌</label>'+
@@ -3990,12 +3990,31 @@
       return;
     }
     if(a==="audit-note-save"){
-      if(state.modal?.kind!=="audit-note")return;
-      const note=document.getElementById("audit-note-input")?.value;
+      const m=state.modal,epoch=accountEpoch;
+      if(m?.kind!=="audit-note"||m.saving)return;
+      const input=document.getElementById("audit-note-input");
+      if(!input)return;
+      const note=input.value,current=()=>epoch===accountEpoch&&state.modal===m;
+      const controls=Array.from(document.getElementById("modal-overlay")?.querySelectorAll('[data-action="close-modal"],#audit-note-input')||[],control=>[control,control.disabled]);
+      const updateSubmit=()=>{
+        const button=document.querySelector('[data-action="audit-note-save"]');
+        if(button){button.disabled=m.saving;button.textContent=m.saving?"正在保存…":"保存备注";}
+      };
+      m.saving=true;
+      for(const [control] of controls)control.disabled=true;
+      updateSubmit();
       try{
-        await request("/audit_conn/note","POST",{id:Number(state.modal.data.id),note});
+        await request("/audit_conn/note","POST",{id:Number(m.data.id),note});
+        if(!current())return;
         state.modal=null;toast("连接备注已保存");await load();
-      }catch(err){toast(err.message,true);}
+      }catch(err){if(current())toast(err.message,true);}
+      finally{
+        m.saving=false;
+        if(current()){
+          for(const [control,disabled] of controls)control.disabled=disabled;
+          updateSubmit();
+        }
+      }
       return;
     }
     if(a==="invitation-revoke"){
