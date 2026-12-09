@@ -988,7 +988,7 @@
   }
   for(const link of [el("sso-login-link"),el("v2-console-login")])link?.addEventListener("click",()=>{
     const target=loginReturnPath();sessionStorage.setItem("rustdesk.console.return",target);
-    if(target.includes("?"))link.href="/_admin/#/login?return=webclient2&"+target.split("?")[1];
+    link.href="/_admin/#/login?return=webclient2"+(target.includes("?")?"&"+target.split("?")[1]:"");
   });
   function setMfa(pending){
     state.pendingMfa=pending;

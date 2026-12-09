@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -8,6 +9,7 @@ import (
 // parseRustdeskReply translates hbbs and hbbr console replies into structured values.
 func parseRustdeskReply(target, command, option, output string) map[string]interface{} {
 	output = strings.TrimSpace(strings.ReplaceAll(output, "\r\n", "\n"))
+	option = strings.TrimSpace(option)
 	result := map[string]interface{}{
 		"kind": "notice", "summary": "服务器已接收操作请求",
 		"target": target, "command": command,
@@ -114,7 +116,7 @@ func parseRustdeskReply(target, command, option, output string) map[string]inter
 				unit = "秒"
 			}
 			number := strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(raw, "Mb/s"), "s"))
-			if value, err := strconv.ParseFloat(number, 64); err == nil {
+			if value, err := strconv.ParseFloat(number, 64); err == nil && !math.IsNaN(value) && !math.IsInf(value, 0) {
 				result["kind"] = "metric"
 				result["value"] = value
 				result["unit"] = unit

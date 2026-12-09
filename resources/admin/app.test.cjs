@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "app.js"), "utf8")
-  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker}; bootstrap().catch");
+  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker,sendCommand,isValidIP,loadPageReferences}; bootstrap().catch");
 
 function storage(initial = {}) {
   const entries = new Map(Object.entries(initial));
@@ -164,7 +164,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
   const mockWindow = {
     open(url,target){const tab={opener:{}};opened.push({url,target,tab});return tab;},
     addEventListener(name,handler) { windowEvents[name]=handler; },
-    confirm() { return true; },
+    confirm(message) { return behavior.confirm?behavior.confirm(message):true; },
     history: {pushState(_state,_title,url){
       pushed.push(url);
       browserLocation.hash=new URL(url,"https://example.test").hash;
@@ -2002,5 +2002,260 @@ test("address book search requests matching entries and collections across pages
     assert.equal(app.hooks.state.rows[0].id,2);
     assert.match(app.root.innerHTML,/新增地址簿分类/);
     assert.ok(app.calls.some(call=>call.endpoint===prefix+"/address_book_collection/list"&&new URLSearchParams(call.query).get("keyword")==="Remote office"));
+  }
+});
+
+test("switching to a manual server command clears a pending automatic query",async()=>{
+  let release;
+  const delayed=new Promise(resolve=>{release=resolve;});
+  const app=createConsole(true,{}, {},{beforeRequest:async(endpoint,options)=>{
+    if(endpoint==="/rustdesk/execute"&&JSON.parse(options.body).cmd==="relay-servers"){
+      await delayed;
+      return {ok:true,status:200,async json(){return {code:0,data:{kind:"list",rows:[{address:"old-result"}]}};}};
+    }
+  }});
+  await app.settle();await app.open("server");
+  const pending=app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  await app.settle();
+  assert.equal(app.hooks.state.serverBusy,true);
+  await app.action("server-select","id-reload-geo");
+  assert.equal(app.hooks.state.serverBusy,false);
+  assert.doesNotMatch(app.root.innerHTML,/正在读取服务器状态/);
+  release();await pending;
+  assert.equal(app.hooks.state.serverBusy,false);
+  assert.equal(app.hooks.state.serverResults["id-relay-read"],undefined);
+  assert.equal(app.hooks.state.commandSelected,"id-reload-geo");
+});
+
+test("manual server commands are serialized across navigation and update only their own result",async()=>{
+  let release;
+  const delayed=new Promise(resolve=>{release=resolve;});
+  const app=createConsole(true,{}, {},{beforeRequest:async(endpoint,options)=>{
+    if(endpoint!=="/rustdesk/execute")return;
+    const body=JSON.parse(options.body);
+    if(body.cmd==="reload-geo"){
+      await delayed;
+      return {ok:true,status:200,async json(){return {code:0,data:{kind:"notice",summary:"Geo database updated"}};}};
+    }
+  }});
+  await app.settle();await app.open("server");
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  await app.action("server-select","id-reload-geo");
+  const form={elements:{}};
+  const pending=app.hooks.sendCommand(form);
+  await app.settle();
+  await app.hooks.sendCommand(form);
+  await app.action("server-select","id-geo");
+  await app.action("server-select","id-reload-geo");
+  await app.hooks.sendCommand(form);
+  assert.equal(app.calls.filter(call=>call.endpoint==="/rustdesk/execute"&&call.body.cmd==="reload-geo").length,1);
+  await app.action("server-select","id-geo");
+  release();await pending;
+  assert.equal(app.hooks.state.serverBusy,false);
+  assert.equal(app.hooks.state.serverPendingCommand,"");
+  assert.equal(app.hooks.state.serverResults["id-reload-geo"].summary,"Geo database updated");
+  assert.doesNotMatch(app.root.innerHTML,/Geo database updated/);
+});
+
+test("server result pagination resets when switching servers and refreshing data",async()=>{
+  const rows=Array.from({length:201},(_,i)=>({address:"relay-"+i}));
+  const app=createConsole(true,{}, {},{fixtures:{"/rustdesk/execute":{kind:"list",rows}}});
+  await app.settle();await app.open("server");
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  app.hooks.state.serverResultPage=3;
+  app.fixtures["/rustdesk/execute"]={kind:"list",rows:[{address:"new-relay"}]};
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"relay"}})}});
+  assert.equal(app.hooks.state.serverResultPage,1);
+  assert.match(app.root.innerHTML,/new-relay/);
+});
+
+test("an older device presence lookup cannot overwrite a newer refresh",async()=>{
+  let release,started;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  const delayed=new Promise(resolve=>{release=resolve;});
+  let lookups=0;
+  const app=createConsole(true,{}, {},{beforeRequest:async(endpoint,options)=>{
+    if(endpoint!=="/geoip/lookup"||!JSON.parse(options.body).device_ids.includes("race-device"))return;
+    const first=++lookups===1;
+    if(first){started();await delayed;}
+    return {ok:true,status:200,async json(){return {code:0,data:{device_status:{"race-device":!first},device_names:{"race-device":first?"Old name":"New name"}}};}};
+  }});
+  await app.settle();await app.settle();
+  app.fixtures["/peer/list"]={list:[{row_id:1,id:"race-device"}],total:1};
+  await app.events.click({target:{closest:()=>({dataset:{view:"devices"}})}});
+  await waiting;
+  await app.hooks.load();
+  release();await app.settle();await app.settle();
+  assert.equal(app.hooks.state.devicePresence["race-device"],true);
+  assert.equal(app.hooks.state.deviceNames["race-device"],"New name");
+});
+
+test("server editor form submission executes its combined save operation",async()=>{
+  const app=createConsole(true);
+  await app.settle();await app.open("server");
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  const form={getAttribute:()=>"command-form",elements:{option:{value:"relay.example.test:21117"}}};
+  await app.events.submit({target:form,preventDefault(){}});
+  const requests=app.calls.filter(call=>call.endpoint==="/rustdesk/execute");
+  assert.equal(requests.at(-2).body.cmd,"relay-servers");
+  assert.equal(requests.at(-2).body.option,"relay.example.test:21117");
+  assert.equal(requests.at(-1).body.option,"");
+});
+
+test("automatic policy refresh updates a cached selection but preserves an edited selection",async()=>{
+  let release,started;
+  let delayed=new Promise(resolve=>{release=resolve;});
+  let waiting=new Promise(resolve=>{started=resolve;});
+  let active=false;
+  const app=createConsole(true,{}, {},{beforeRequest:async(endpoint,options)=>{
+    if(endpoint!=="/rustdesk/execute"||JSON.parse(options.body).cmd!=="must-login")return;
+    started();await delayed;
+    return {ok:true,status:200,async json(){return {code:0,data:{kind:"boolean",active}};}};
+  }});
+  await app.settle();await app.open("server");
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  const policy={value:"yes",dataset:{serverValue:"yes"}},result={innerHTML:""},original=app.document.getElementById.bind(app.document);
+  app.document.getElementById=id=>id==="server-policy-value"?policy:id==="server-result"?result:original(id);
+  const query=()=>app.events.click({target:{closest:()=>({dataset:{action:"server-select",id:"id-must-login-read"}})}});
+  let pending=query();await waiting;release();await pending;
+  assert.equal(policy.value,"no");
+  delayed=new Promise(resolve=>{release=resolve;});waiting=new Promise(resolve=>{started=resolve;});
+  active=false;policy.value="no";
+  pending=query();await waiting;policy.value="yes";release();await pending;
+  assert.equal(policy.value,"yes");
+});
+
+
+test("server IP validation matches the accepted IPv4 and IPv6 formats",async()=>{
+  const app=createConsole(true);await app.settle();
+  for(const ip of ["0.0.0.0","192.0.2.1","::","::1","2001:db8::1","1:2:3:4:5:6:7:8","::ffff:192.0.2.1","1:2:3:4:5:6:192.0.2.1"]){
+    assert.equal(app.hooks.isValidIP(ip),true,ip);
+  }
+  for(const ip of ["","192.000.2.1","256.0.0.1",":",":::1","1:2","1:2:3:4:5:6:7:8:9","1:2:3:4:5:6:7:8::","1::2::3","::ffff:192.0.2.256","1:2:3:4:5:6:7:192.0.2.1","fe80::1%eth0"]){
+    assert.equal(app.hooks.isValidIP(ip),false,ip);
+  }
+});
+
+test("geographic address lookup executes without a write confirmation",async()=>{
+  const app=createConsole(true,{}, {},{confirm(){throw Error("Read-only lookup asked for confirmation");}});
+  await app.settle();await app.open("server");
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  await app.action("server-select","id-geo");
+  await app.hooks.sendCommand({elements:{ip1:{value:"192.0.2.1"},ip2:{value:"::ffff:192.0.2.2"}}});
+  const call=app.calls.filter(c=>c.endpoint==="/rustdesk/execute").at(-1);
+  assert.equal(call.body.cmd,"test-geo");
+  assert.equal(call.body.option,"192.0.2.1 ::ffff:192.0.2.2");
+});
+
+test("concurrent page loads await the same directory lookup",async()=>{
+  let finish,started;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  const app=createConsole(true,{}, {},{beforeRequest(endpoint,_opts,url){
+    if(endpoint==="/device_group/list"&&url.searchParams.get("page_size")==="200"){
+      started();return new Promise(resolve=>{finish=resolve;});
+    }
+  }});
+  await app.settle();await app.settle();
+  app.fixtures["/peer/list"]={list:[{row_id:4,id:"workstation",group_id:44}],total:1};
+  await app.events.click({target:{closest:()=>({dataset:{view:"devices"}})}});
+  await waiting;
+  const second=app.hooks.load();await app.settle();
+  assert.equal(app.hooks.state.loading,true);
+  assert.equal(app.calls.filter(c=>c.endpoint==="/device_group/list"&&c.query.includes("page_size=200")).length,1);
+  finish({ok:true,status:200,async json(){return {code:0,data:{list:[{id:44,name:"Engineering group"}],total:1}};}});
+  await second;
+  assert.equal(app.hooks.state.loading,false);
+  assert.equal(app.hooks.state.referenceNames.device_group[44],"Engineering group");
+  await app.action("edit",4);
+  assert.match(app.root.innerHTML,/Engineering group/);
+});
+
+test("refresh invalidates pending reference requests and keeps the new directory result",async()=>{
+  let finish,started;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  let requests=0;
+  const reply=name=>({ok:true,status:200,async json(){return {code:0,data:{list:[{id:44,name}],total:1}};}});
+  const app=createConsole(true,{}, {},{beforeRequest(endpoint,_opts,url){
+    if(endpoint==="/device_group/list"&&url.searchParams.get("page_size")==="200"){
+      if(++requests===1){started();return new Promise(resolve=>{finish=resolve;});}
+      return reply("Renamed group");
+    }
+  }});
+  await app.settle();await app.settle();
+  app.fixtures["/peer/list"]={list:[{row_id:4,id:"workstation",group_id:44}],total:1};
+  await app.events.click({target:{closest:()=>({dataset:{view:"devices"}})}});
+  await waiting;
+  await app.action("refresh");
+  finish(reply("Old group"));await app.settle();await app.settle();
+  assert.equal(app.hooks.state.referenceNames.device_group[44],"Renamed group");
+  await app.action("edit",4);
+  assert.match(app.root.innerHTML,/Renamed group/);
+});
+
+test("a failed shared source lookup preserves the selected filter and supports retry",async()=>{
+  const app=createConsole();await app.settle();
+  app.fixtures["/shared_devices/sources"]={sources:[{type:"group",id:7,name:"Engineering"}]};
+  await app.open("shared");
+  await app.events.change({target:{id:"shared-source-id",value:"group:7",matches:()=>false,classList:{contains:()=>false}}});
+  app.behavior.beforeRequest=endpoint=>{if(endpoint==="/shared_devices/sources")throw Error("Directory unavailable");};
+  await app.action("refresh");
+  assert.equal(app.hooks.state.sourceType,"group");
+  assert.equal(app.hooks.state.sourceId,"7");
+  assert.match(app.root.innerHTML,/value="group:7" selected>群组 · Engineering/);
+  assert.match(app.root.innerHTML,/读取共享来源失败/);
+  assert.match(app.root.innerHTML,/Directory unavailable/);
+  assert.equal(new URLSearchParams(app.calls.filter(c=>c.endpoint==="/shared_devices/list").at(-1).query).get("source_id"),"7");
+  app.behavior.beforeRequest=undefined;
+  app.fixtures["/shared_devices/sources"]={sources:[{type:"group",id:7,name:"Renamed engineering"}]};
+  await app.action("refresh");
+  assert.match(app.root.innerHTML,/value="group:7" selected>群组 · Renamed engineering/);
+  assert.doesNotMatch(app.root.innerHTML,/读取共享来源失败/);
+});
+
+test("an unavailable shared source remains visible as the active filter",async()=>{
+  const app=createConsole();await app.settle();
+  app.fixtures["/shared_devices/sources"]={sources:[{type:"group",id:7,name:"Engineering"}]};
+  await app.open("shared");
+  await app.events.change({target:{id:"shared-source-id",value:"group:7",matches:()=>false,classList:{contains:()=>false}}});
+  app.fixtures["/shared_devices/sources"]={sources:[]};
+  await app.action("refresh");
+  assert.match(app.root.innerHTML,/value="group:7" selected>.*编号 7/);
+  assert.equal(app.hooks.state.sourceId,"7");
+  await app.events.change({target:{id:"shared-source-id",value:"0",matches:()=>false,classList:{contains:()=>false}}});
+  assert.equal(app.hooks.state.sourceId,"0");
+  assert.doesNotMatch(app.root.innerHTML,/value="group:7"/);
+});
+
+test("shared sources remain usable when the device list request fails",async()=>{
+  const app=createConsole();await app.settle();
+  app.fixtures["/shared_devices/sources"]={sources:[{type:"contact",id:8,name:"Alice"}]};
+  app.behavior.beforeRequest=endpoint=>{if(endpoint==="/shared_devices/list")throw Error("Device list unavailable");};
+  await app.open("shared");
+  assert.match(app.root.innerHTML,/value="contact:8"/);
+  assert.match(app.root.innerHTML,/Device list unavailable/);
+  app.behavior.beforeRequest=undefined;
+  await app.events.change({target:{id:"shared-source-id",value:"contact:8",matches:()=>false,classList:{contains:()=>false}}});
+  assert.doesNotMatch(app.root.innerHTML,/Device list unavailable/);
+});
+
+test("overview requests the latest five active devices for administrators and personal accounts",async()=>{
+  for(const isAdmin of [true,false]){
+    const endpoint=isAdmin?"/peer/list":"/my/peer/list";
+    const records=Array.from({length:8},(_,i)=>({row_id:i+1,id:"overview-device-"+(i+1),last_online_time:1700000000+i*60}));
+    const app=createConsole(isAdmin,{}, {},{beforeRequest(route,_options,url){
+      if(route!==endpoint)return;
+      const sorted=records.slice();
+      if(url.searchParams.get("sort_by")==="last_online_time"&&url.searchParams.get("sort_dir")==="desc")sorted.sort((a,b)=>b.last_online_time-a.last_online_time);
+      const size=Number(url.searchParams.get("page_size"));
+      return {ok:true,status:200,async json(){return {code:0,data:{list:sorted.slice(0,size),total:records.length}};}};
+    }});
+    await app.settle();await app.settle();
+    assert.deepEqual(Array.from(app.hooks.state.metrics.recent,row=>row.id),[8,7,6,5,4].map(id=>"overview-device-"+id));
+    assert.equal(app.hooks.state.metrics.devices,8);
+    const query=new URLSearchParams(app.calls.find(call=>call.endpoint===endpoint).query);
+    assert.equal(query.get("page"),"1");
+    assert.equal(query.get("page_size"),"5");
+    assert.equal(query.get("sort_by"),"last_online_time");
+    assert.equal(query.get("sort_dir"),"desc");
   }
 });

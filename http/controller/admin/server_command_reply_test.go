@@ -1,6 +1,9 @@
 package admin
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestParseRustdeskReply(t *testing.T) {
     cases:=[]struct{
@@ -36,4 +39,20 @@ func TestParseRustdeskReply(t *testing.T) {
             if got["summary"]=="" {t.Error("missing user-facing summary")}
         })
     }
+}
+
+func TestRustdeskReplyAlwaysEncodesAsJSON(t *testing.T) {
+	for _, output := range []string{"NaN", "+InfMb/s", "-Infinitys", "1e999"} {
+		result := parseRustdeskReply("21117", "limit-speed", "", output)
+		if result["kind"] == "metric" {
+			t.Fatalf("non-finite metric returned: %v", result)
+		}
+		if _, err := json.Marshal(result); err != nil {
+			t.Fatalf("reply %q cannot be encoded: %v", output, err)
+		}
+	}
+	result := parseRustdeskReply("21115", "must-login", "  ", "MUST_LOGIN: true")
+	if result["kind"] != "boolean" || result["active"] != true {
+		t.Fatalf("whitespace-only option must be a query: %v", result)
+	}
 }

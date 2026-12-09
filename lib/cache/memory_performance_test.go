@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -56,4 +57,50 @@ func TestMemoryCacheEvictsAtNextDeadline(t *testing.T) {
 		time.Sleep(20*time.Millisecond)
 	}
 	t.Fatal("expired cache item was not removed")
+}
+
+type blockingCacheValue struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (v blockingCacheValue) MarshalJSON() ([]byte, error) {
+	close(v.started)
+	<-v.release
+	return []byte(`"slow"`), nil
+}
+
+func TestMemoryCacheSerializationDoesNotBlockOtherKeys(t *testing.T) {
+	cache := NewMemoryCache(0)
+	defer cache.Close()
+	if err := cache.Set("ready", "value", 60); err != nil {
+		t.Fatal(err)
+	}
+	value := blockingCacheValue{started: make(chan struct{}), release: make(chan struct{})}
+	written := make(chan error, 1)
+	go func() { written <- cache.Set("slow", value, 60) }()
+	<-value.started
+	read := make(chan error, 1)
+	go func() {
+		var actual string
+		err := cache.Get("ready", &actual)
+		if err == nil && actual != "value" {
+			err = fmt.Errorf("unexpected value %q", actual)
+		}
+		read <- err
+	}()
+	select {
+	case err := <-read:
+		close(value.release)
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		close(value.release)
+		<-written
+		t.Fatal("serialization blocked an unrelated cache read")
+	}
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
 }
