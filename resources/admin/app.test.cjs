@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "app.js"), "utf8")
-  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker,sendCommand}; bootstrap().catch");
+  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker,sendCommand,isValidIP,loadPageReferences}; bootstrap().catch");
 
 function storage(initial = {}) {
   const entries = new Map(Object.entries(initial));
@@ -164,7 +164,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
   const mockWindow = {
     open(url,target){const tab={opener:{}};opened.push({url,target,tab});return tab;},
     addEventListener(name,handler) { windowEvents[name]=handler; },
-    confirm() { return true; },
+    confirm(message) { return behavior.confirm?behavior.confirm(message):true; },
     history: {pushState(_state,_title,url){
       pushed.push(url);
       browserLocation.hash=new URL(url,"https://example.test").hash;
@@ -2114,7 +2114,7 @@ test("automatic policy refresh updates a cached selection but preserves an edite
   }});
   await app.settle();await app.open("server");
   await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
-  const policy={value:"yes"},result={innerHTML:""},original=app.document.getElementById.bind(app.document);
+  const policy={value:"yes",dataset:{serverValue:"yes"}},result={innerHTML:""},original=app.document.getElementById.bind(app.document);
   app.document.getElementById=id=>id==="server-policy-value"?policy:id==="server-result"?result:original(id);
   const query=()=>app.events.click({target:{closest:()=>({dataset:{action:"server-select",id:"id-must-login-read"}})}});
   let pending=query();await waiting;release();await pending;
@@ -2123,4 +2123,71 @@ test("automatic policy refresh updates a cached selection but preserves an edite
   active=false;policy.value="no";
   pending=query();await waiting;policy.value="yes";release();await pending;
   assert.equal(policy.value,"yes");
+});
+
+
+test("server IP validation matches the accepted IPv4 and IPv6 formats",async()=>{
+  const app=createConsole(true);await app.settle();
+  for(const ip of ["0.0.0.0","192.0.2.1","::","::1","2001:db8::1","1:2:3:4:5:6:7:8","::ffff:192.0.2.1","1:2:3:4:5:6:192.0.2.1"]){
+    assert.equal(app.hooks.isValidIP(ip),true,ip);
+  }
+  for(const ip of ["","192.000.2.1","256.0.0.1",":",":::1","1:2","1:2:3:4:5:6:7:8:9","1:2:3:4:5:6:7:8::","1::2::3","::ffff:192.0.2.256","1:2:3:4:5:6:7:192.0.2.1","fe80::1%eth0"]){
+    assert.equal(app.hooks.isValidIP(ip),false,ip);
+  }
+});
+
+test("geographic address lookup executes without a write confirmation",async()=>{
+  const app=createConsole(true,{}, {},{confirm(){throw Error("Read-only lookup asked for confirmation");}});
+  await app.settle();await app.open("server");
+  await app.events.click({target:{closest:()=>({dataset:{action:"server-tab",tab:"id"}})}});
+  await app.action("server-select","id-geo");
+  await app.hooks.sendCommand({elements:{ip1:{value:"192.0.2.1"},ip2:{value:"::ffff:192.0.2.2"}}});
+  const call=app.calls.filter(c=>c.endpoint==="/rustdesk/execute").at(-1);
+  assert.equal(call.body.cmd,"test-geo");
+  assert.equal(call.body.option,"192.0.2.1 ::ffff:192.0.2.2");
+});
+
+test("concurrent page loads await the same directory lookup",async()=>{
+  let finish,started;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  const app=createConsole(true,{}, {},{beforeRequest(endpoint,_opts,url){
+    if(endpoint==="/device_group/list"&&url.searchParams.get("page_size")==="200"){
+      started();return new Promise(resolve=>{finish=resolve;});
+    }
+  }});
+  await app.settle();await app.settle();
+  app.fixtures["/peer/list"]={list:[{row_id:4,id:"workstation",group_id:44}],total:1};
+  await app.events.click({target:{closest:()=>({dataset:{view:"devices"}})}});
+  await waiting;
+  const second=app.hooks.load();await app.settle();
+  assert.equal(app.hooks.state.loading,true);
+  assert.equal(app.calls.filter(c=>c.endpoint==="/device_group/list"&&c.query.includes("page_size=200")).length,1);
+  finish({ok:true,status:200,async json(){return {code:0,data:{list:[{id:44,name:"Engineering group"}],total:1}};}});
+  await second;
+  assert.equal(app.hooks.state.loading,false);
+  assert.equal(app.hooks.state.referenceNames.device_group[44],"Engineering group");
+  await app.action("edit",4);
+  assert.match(app.root.innerHTML,/Engineering group/);
+});
+
+test("refresh invalidates pending reference requests and keeps the new directory result",async()=>{
+  let finish,started;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  let requests=0;
+  const reply=name=>({ok:true,status:200,async json(){return {code:0,data:{list:[{id:44,name}],total:1}};}});
+  const app=createConsole(true,{}, {},{beforeRequest(endpoint,_opts,url){
+    if(endpoint==="/device_group/list"&&url.searchParams.get("page_size")==="200"){
+      if(++requests===1){started();return new Promise(resolve=>{finish=resolve;});}
+      return reply("Renamed group");
+    }
+  }});
+  await app.settle();await app.settle();
+  app.fixtures["/peer/list"]={list:[{row_id:4,id:"workstation",group_id:44}],total:1};
+  await app.events.click({target:{closest:()=>({dataset:{view:"devices"}})}});
+  await waiting;
+  await app.action("refresh");
+  finish(reply("Old group"));await app.settle();await app.settle();
+  assert.equal(app.hooks.state.referenceNames.device_group[44],"Renamed group");
+  await app.action("edit",4);
+  assert.match(app.root.innerHTML,/Renamed group/);
 });

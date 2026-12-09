@@ -51,3 +51,26 @@ func TestValidateRustdeskCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeValidatedRustdeskCommandOption(t *testing.T) {
+	for _, tc := range []struct{ target, command, input, want string }{
+		{"21115", "must-login", "   ", ""},
+		{"21115", "always-use-relay", " y ", "y"},
+		{"21115", "relay-servers", " relay.example.test:21117 , relay2.example.test:21117 ", "relay.example.test:21117,relay2.example.test:21117"},
+		{"21115", "test-geo", " 192.0.2.1   2001:db8::1 ", "192.0.2.1 2001:db8::1"},
+		{"21117", "downgrade-start-check", "12.0", "12"},
+		{"21117", "downgrade-start-check", "1e3", "1000"},
+		{"21117", "limit-speed", " 2.50 ", "2.5"},
+	} {
+		if err := validateRustdeskCommand(tc.target, tc.command, tc.input); err != nil {
+			t.Fatal(err)
+		}
+		got := normalizeRustdeskCommandOption(tc.command, tc.input)
+		if got != tc.want {
+			t.Errorf("%s %q normalized to %q, want %q", tc.command, tc.input, got, tc.want)
+		}
+		if err := validateRustdeskCommand(tc.target, tc.command, got); err != nil {
+			t.Errorf("normalized option rejected: %v", err)
+		}
+	}
+}

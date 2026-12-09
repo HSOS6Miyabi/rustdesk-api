@@ -931,3 +931,15 @@ test("WebClient search discards results after the query changes and respects inp
   await app.settle();
   assert.equal(results.children.length,0);
 });
+
+
+test("clearing the target device clears the login link return parameters",async()=>{
+  const app=fixture();await app.settle();
+  const id=app.elements.get("v2-id"),link=app.elements.get("v2-console-login");
+  id.value="previous-device";app.hooks.state.activeName="Previous device";
+  link.listeners.click();
+  assert.match(link.href,/id=previous-device/);
+  id.value="";link.listeners.click();
+  assert.equal(link.href,"/_admin/#/login?return=webclient2");
+  assert.equal(app.sessionStorage.getItem("rustdesk.console.return"),"/webclient2/");
+});

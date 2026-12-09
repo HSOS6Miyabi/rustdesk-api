@@ -109,6 +109,7 @@ func executeRustdeskCommand(command *RustdeskCmd) (string, error) {
     if err := validateRustdeskCommand(command.Target, command.Cmd, command.Option); err != nil {
         return "", err
     }
+    command.Option = normalizeRustdeskCommandOption(command.Cmd, command.Option)
     port := 0
     switch command.Target {
     case model.ServerCmdTargetIdServer:

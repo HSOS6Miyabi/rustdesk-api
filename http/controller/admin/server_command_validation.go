@@ -112,3 +112,30 @@ func validateRustdeskCommand(target, command, option string) error {
 	}
 	return nil
 }
+
+// normalizeRustdeskCommandOption converts a validated option to the wire format.
+// It keeps the executed argument and the subsequent reply classification consistent.
+func normalizeRustdeskCommandOption(command, option string) string {
+	option = strings.TrimSpace(option)
+	if option == "" {
+		return ""
+	}
+	if command == "relay-servers" {
+		servers := strings.Split(option, ",")
+		for i := range servers {
+			servers[i] = strings.TrimSpace(servers[i])
+		}
+		return strings.Join(servers, ",")
+	}
+	switch command {
+	case "downgrade-start-check":
+		// The server expects an integer number of seconds.
+		value, _ := strconv.ParseFloat(option, 64)
+		return strconv.FormatFloat(value, 'f', 0, 64)
+	case "downgrade-threshold", "limit-speed", "total-bandwidth", "single-bandwidth":
+		value, _ := strconv.ParseFloat(option, 64)
+		return strconv.FormatFloat(value, 'g', -1, 64)
+	default:
+		return strings.Join(strings.Fields(option), " ")
+	}
+}

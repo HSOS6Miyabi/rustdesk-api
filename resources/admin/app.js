@@ -431,27 +431,34 @@
     const fields=[...(page?.columns||[]).map(c=>c[0]),...(page?.fields||[]).map(c=>c[0])];
     const examples=[{},...state.rows.slice(0,200)];
     const kinds=[...new Set(fields.flatMap(key=>examples.map(row=>referenceKind(key,row))).filter(Boolean))];
-    await Promise.all(kinds.filter(kind=>!state.referenceLoaded[kind]).map(async kind=>{
+    const cache=state.referenceLoaded;
+    await Promise.all(kinds.map(kind=>{
+      if(cache[kind])return cache[kind];
       const source=referenceSources[kind];if(!source)return;
       if(kind==="user"&&!canPageAction("users","view"))return;
       const path=kind==="user_group"&&!canPageAction("groups","view")?"/my/group/list":
         kind==="collection"&&!state.isAdmin?"/my/address_book_collection/list":source.path;
-      state.referenceLoaded[kind]=true;
-      try{
-        const data=await request(path+"?page=1&page_size=200");
-        const rows=Array.isArray(data)?data:data?.list||[];
-        if(epoch!==accountEpoch)return;
-        state.referenceRows[kind]=rows;
-        state.referenceNames[kind]=Object.fromEntries(rows.map(row=>[
-          String(row.id),String(row[source.name]||row[source.fallback]||row.username||row.id)
-        ]));
-      }catch{
-        if(epoch!==accountEpoch)return;
-        delete state.referenceLoaded[kind];
-        state.referenceRows[kind]=[];
-        state.referenceNames[kind]={};
-      }
+      const pending=(async()=>{
+        try{
+          const data=await request(path+"?page=1&page_size=200");
+          const rows=Array.isArray(data)?data:data?.list||[];
+          if(epoch!==accountEpoch||cache!==state.referenceLoaded)return;
+          state.referenceRows[kind]=rows;
+          state.referenceNames[kind]={...state.referenceNames[kind],...Object.fromEntries(rows.map(row=>[
+            String(row.id),String(row[source.name]||row[source.fallback]||row.username||row.id)
+          ]))};
+          cache[kind]=true;
+        }catch{
+          if(epoch!==accountEpoch||cache!==state.referenceLoaded)return;
+          delete cache[kind];
+        }
+      })();
+      cache[kind]=pending;
+      return pending;
     }));
+  }
+  function invalidateReferences(){
+    state.referenceLoaded={};state.referenceNames={};state.referenceRows={};
   }
   function colValue(v,k,row){
     if(k==="display_name"&&state.page==="oauth")return esc(String(v||row?.op||"—"));
@@ -755,6 +762,7 @@
     }else render();
   }
   function render(preserveDialog=false){
+    const serverForm=state.page==="server"?document.getElementById("command-form"):null;
     const keptOverlay=preserveDialog&&state.modal?root.querySelector("#modal-overlay"):null;
     const keptPicker=preserveDialog?root.querySelector(".picker-overlay"):null;
     const pickerForm=keptPicker&&!keptOverlay?.contains(state.pickerDialog?.picker)?state.pickerDialog?.picker?.closest("form"):null;
@@ -778,6 +786,11 @@
     root.innerHTML=shell();
     if(keptOverlay)root.querySelector("#modal-overlay")?.replaceWith(keptOverlay);
     if(pickerForm?.id)document.getElementById(pickerForm.id)?.replaceWith(pickerForm);
+    const nextServerForm=serverForm&&document.getElementById("command-form");
+    if(nextServerForm&&nextServerForm!==serverForm&&serverForm.dataset?.commandId===nextServerForm.dataset?.commandId){
+      nextServerForm.replaceWith(serverForm);
+      updateServerActionButtons();
+    }
     if(keptPicker&&state.pickerDialog?.picker?.isConnected)root.append(keptPicker);
     else if(keptPicker)state.pickerDialog=null;
     if(state.page==='clientBuilder'){
@@ -1824,8 +1837,10 @@
     resultNode.innerHTML=state.serverError?
       '<div class="warning">'+esc(state.serverError)+'</div>':renderServerResult(current,cmd);
     const policy=document.getElementById("server-policy-value");
-    if(policy&&!state.serverError&&current?.kind==="boolean"&&(updatePolicy||policy.value==="")){
-      policy.value=current.active?"yes":"no";
+    if(policy&&!state.serverError&&current?.kind==="boolean"){
+      const value=current.active?"yes":"no";
+      if(updatePolicy||policy.value===""||policy.value===policy.dataset.serverValue)policy.value=value;
+      policy.dataset.serverValue=value;
     }
     updateServerActionButtons();
   }
@@ -1835,7 +1850,6 @@
     if(!cmd||cmd.mode!=="none"||cmd.cmd==="reload-geo"){render();return;}
     const sequence=state.serverQuerySequence,epoch=accountEpoch;
     state.serverBusy=true;render();
-    const initialPolicy=document.getElementById("server-policy-value")?.value;
     try{
       const response=await request("/rustdesk/execute","POST",{target:cmd.target,cmd:cmd.cmd,option:""});
       if(!response||typeof response!=="object"||!response.kind)throw Error("服务器返回的数据格式无效");
@@ -1849,8 +1863,7 @@
     }finally{
       if(!isCurrentServerQuery(sequence,epoch,cmd.id))return;
       state.serverBusy=false;
-      const currentPolicy=document.getElementById("server-policy-value")?.value;
-      updateServerResult(cmd,currentPolicy===initialPolicy);
+      updateServerResult(cmd);
     }
   }
   function commandInputs(command){
@@ -1935,7 +1948,7 @@
     if(combined?.enable&&combined?.disable){
       const selectedValue=result?.kind==="boolean"?(result.active?"yes":"no"):"";
       editor='<div class="field"><label for="server-policy-value">'+esc(combined.title)+'</label>'+
-        '<select id="server-policy-value" name="policy" aria-label="'+esc(combined.title)+'">'+
+        '<select id="server-policy-value" name="policy" data-server-value="'+selectedValue+'" aria-label="'+esc(combined.title)+'">'+
         '<option value=""'+(selectedValue===""?" selected":"")+' disabled>请选择设置</option>'+
         '<option value="yes"'+(selectedValue==="yes"?" selected":"")+'>启用</option>'+
         '<option value="no"'+(selectedValue==="no"?" selected":"")+'>关闭</option></select>'+
@@ -1964,7 +1977,7 @@
       '<div class="server-management-workspace"><section class="panel server-editor" id="server-command-panel">'+
       '<div class="panel-header"><div><h2 class="panel-title">'+esc(combined?.title||selected.title)+'</h2>'+
       '<p class="panel-sub">'+esc(selected.description)+'</p></div></div>'+
-      '<form id="command-form" class="server-editor-body">'+editor+'</form></section>'+
+      '<form id="command-form" data-command-id="'+esc(selected.id)+'" class="server-editor-body">'+editor+'</form></section>'+
       '<section class="panel server-result-panel"><div class="panel-header"><div><h2 class="panel-title">当前状态与查询结果</h2>'+
       '<p class="panel-sub">'+esc(combined?.title||selected.title)+'</p></div></div>'+
       '<div class="server-result" id="server-result" role="status">'+
@@ -3152,7 +3165,7 @@
         return;
       }
       state.modal=null;
-      if(["groups","mygroups","devicegroups","users","policies","collections","adminRoles","controlRoles"].includes(state.page))state.referenceLoaded={};
+      if(["groups","mygroups","devicegroups","users","policies","collections","adminRoles","controlRoles"].includes(activeKey()))invalidateReferences();
       await load();
       toast(p.endpoint==="invite"?"邀请邮件已发送":"保存成功");
     }catch(e){toast(e.message,true);}
@@ -3161,8 +3174,13 @@
   async function deleteEntry(id){
     const p=pages[activeKey()],r=state.rows.find(x=>rowIdentifier(x)===id);
     if(!r||!window.confirm("确定删除这条记录吗？"))return;
-    try{await request(endpoint(activeKey())+"/delete","POST",{id:r.id,row_id:r.row_id});toast("已删除");await load();}
-    catch(e){toast(e.message,true);}
+    const epoch=accountEpoch,key=activeKey();
+    try{
+      await request(endpoint(key)+"/delete","POST",{id:r.id,row_id:r.row_id});
+      if(epoch!==accountEpoch)return;
+      if(["groups","mygroups","devicegroups","users","policies","collections","adminRoles","controlRoles"].includes(key))invalidateReferences();
+      toast("已删除");await load();
+    }catch(e){if(epoch===accountEpoch)toast(e.message,true);}
   }
   async function groupMembers(id,anchor){
     const group=state.rows.find(r=>String(r.id)===String(id));
@@ -3259,9 +3277,23 @@
   }
 
   function isValidIP(value){
-    const ip=String(value||"").trim();
-    if(/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip))return ip.split(".").every(part=>Number(part)<=255);
-    return /^[0-9a-fA-F:]+$/.test(ip)&&ip.includes(":")&&ip.length<=45&&!ip.includes(":::")&&ip.split(":").filter(Boolean).every(part=>part.length<=4);
+    let ip=String(value||"").trim();
+    const ipv4=text=>{
+      const parts=text.split(".");
+      return parts.length===4&&parts.every(part=>/^(0|[1-9]\d{0,2})$/.test(part)&&Number(part)<=255);
+    };
+    if(!ip.includes(":"))return ipv4(ip);
+    if(ip.length>45)return false;
+    if(ip.includes(".")){
+      const tail=ip.slice(ip.lastIndexOf(":")+1);
+      if(!ipv4(tail))return false;
+      ip=ip.slice(0,ip.lastIndexOf(":")+1)+"0:0";
+    }
+    const halves=ip.split("::");
+    if(halves.length>2)return false;
+    const groups=halves.flatMap(part=>part===""?[]:part.split(":"));
+    if(!groups.every(part=>/^[0-9a-fA-F]{1,4}$/.test(part)))return false;
+    return halves.length===2?groups.length<8:groups.length===8;
   }
   async function submitServerForm(form){
     const feature=serverCombinedFeatures[state.commandSelected];
@@ -3301,11 +3333,11 @@
       option=entries.join(",");
     }
     if(cmd.mode!=="none"&&!cmd.mode.startsWith("fixed-")&&!option){toast("请填写该操作要求的参数",true);return;}
-    const isRead=cmd.mode==="none"&&cmd.cmd!=="reload-geo"||cmd.mode==="identifier"||
+    const isRead=cmd.mode==="none"&&cmd.cmd!=="reload-geo"||cmd.mode==="identifier"||cmd.mode==="ip-pair"||
       cmd.mode==="ip"&&["blacklist","blocklist","ip-blocker"].includes(cmd.cmd);
     if(!isRead&&!window.confirm("确认执行“"+cmd.title+"”吗？"))return;
     resetServerQuery();
-    const epoch=accountEpoch;
+    const epoch=accountEpoch,submittedPolicy=document.getElementById("server-policy-value")?.value;
     state.serverBusy=true;state.serverPendingCommand=resultKey;
     // Keep the editor values and focus while the request is in progress.
     updateServerActionButtons();
@@ -3342,7 +3374,9 @@
       if(epoch===accountEpoch){
         state.serverPendingCommand="";
         if(isServerCommandSelected(resultKey)){
-          state.serverBusy=false;updateServerResult(serverCommandByID(resultKey),!isRead);
+          state.serverBusy=false;
+          const currentPolicy=document.getElementById("server-policy-value")?.value;
+          updateServerResult(serverCommandByID(resultKey),!isRead&&currentPolicy===submittedPolicy);
         }else{updateServerActionButtons();}
       }
     }
@@ -3441,8 +3475,10 @@
       return;
     }
     if(a==="refresh"){
+      const page=state.page,command=state.commandSelected,sequence=state.serverQuerySequence;
+      invalidateReferences();
       await load();
-      if(state.page==="server"&&state.serverTab!=="overview")await querySelectedServerCommand(serverSelectedCommand());
+      if(page==="server"&&isServerCommandSelected(command)&&sequence===state.serverQuerySequence)await querySelectedServerCommand(serverSelectedCommand());
       return;
     }
     if(a==="server-tab"){

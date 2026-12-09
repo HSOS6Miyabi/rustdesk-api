@@ -1893,6 +1893,38 @@ test("interactive server management presents form explanations",async()=>{
 });
 
 
+test("server editor preserves unsaved values through refresh and theme changes",async()=>{
+  for(const width of [390,1360]){
+    const {context,page}=await pageForViewport(width,850,true);
+    try{
+      if(width<600)await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav button[data-view="server"]').click();
+      await page.locator('.server-tab[data-tab="id"]').click();
+      await page.locator('#server-result .server-result-table').waitFor();
+      const input=page.locator('#command-form [name="option"]');
+      await input.fill("relay-edited.example.test:21117");
+      await page.locator('[data-action="theme"]').click();
+      assert.equal(await input.inputValue(),"relay-edited.example.test:21117");
+      const refreshed=page.waitForResponse(res=>res.url().endsWith("/api/admin/rustdesk/execute")&&res.request().method()==="POST");
+      await page.locator('.top-actions [data-action="refresh"]').click();
+      await refreshed;
+      await page.locator('#server-result .loading-table').waitFor({state:"detached"});
+      assert.equal(await input.inputValue(),"relay-edited.example.test:21117");
+      await page.locator('[data-action="server-select"][data-id="id-relay-state"]').click();
+      const policy=page.locator('#server-policy-value');
+      await page.locator('#server-result .server-bool-state').waitFor();
+      assert.equal(await policy.inputValue(),"yes");
+      await policy.selectOption("no");
+      const refreshedPolicy=page.waitForResponse(res=>res.url().endsWith("/api/admin/rustdesk/execute")&&res.request().method()==="POST");
+      await page.locator('.top-actions [data-action="refresh"]').click();
+      await refreshedPolicy;
+      await page.locator('#server-result .loading-table').waitFor({state:"detached"});
+      assert.equal(await policy.inputValue(),"no");
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2));
+    }finally{await context.close();}
+  }
+});
+
 test("batch management forms resolve records through searchable dialogs",async()=>{
   const {context,page}=await pageForViewport(1360,860,true);
   try{
