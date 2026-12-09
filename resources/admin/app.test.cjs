@@ -132,7 +132,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
   const fetch = async function(url, options) {
     const location = new URL(String(url), "https://example.test");
     const endpoint = location.pathname.replace(/^\/api\/admin/, "");
-    calls.push({ endpoint, method: options?.method || "GET", query:location.search, body:options?.body?JSON.parse(options.body):undefined });
+    calls.push({ endpoint, method: options?.method || "GET", query:location.search, body:options?.body?(typeof options.body==="string"&&options.headers?.["Content-Type"]!=="text/csv; charset=utf-8"?JSON.parse(options.body):options.body):undefined });
     const intercepted=await behavior.beforeRequest?.(endpoint,options,location);
     if(intercepted)return intercepted;
     if(endpoint==="/oidc/auth-query"){
@@ -2258,4 +2258,89 @@ test("overview requests the latest five active devices for administrators and pe
     assert.equal(query.get("sort_by"),"last_online_time");
     assert.equal(query.get("sort_dir"),"desc");
   }
+});
+
+test("CSV import submits the original file once and retries after a request failure",async()=>{
+  const app=createConsole();await app.settle();await app.open("addressbooks");await app.action("csv-import");
+  const selected=new Blob([new Uint8Array([105,100,10,255,10])],{type:"text/csv"});
+  const input={files:[selected],disabled:false},button={disabled:false},close={disabled:false},status={hidden:true};
+  const get=app.document.getElementById.bind(app.document);
+  app.document.getElementById=id=>id==="csv-file"?input:id==="modal-overlay"?{querySelectorAll:()=>[input,close]}:id==="csv-transfer-status"?status:get(id);
+  app.document.querySelector=selector=>selector==='[data-action="csv-submit"]'?button:null;
+  const endpoint="/my/address_book/import";
+  let reject,started,submittedBody;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  app.behavior.beforeRequest=(route,options)=>{
+    if(route!==endpoint)return;
+    submittedBody=options.body;
+    started();return new Promise((_resolve,fail)=>{reject=fail;});
+  };
+  const pending=app.action("csv-submit");await waiting;
+  assert.equal(submittedBody,selected);
+  assert.equal(button.disabled,true);
+  assert.equal(input.disabled,true);
+  assert.equal(close.disabled,true);
+  assert.equal(status.hidden,false);
+  assert.equal(button.textContent,"正在导入…");
+  await app.action("csv-submit");
+  assert.equal(app.calls.filter(c=>c.endpoint===endpoint).length,1);
+  await app.action("close-modal");
+  assert.equal(app.hooks.state.modal.kind,"csv");
+  reject(Error("File read failed"));await pending;
+  assert.equal(button.disabled,false);
+  assert.equal(input.disabled,false);
+  assert.equal(close.disabled,false);
+  assert.equal(status.hidden,true);
+  assert.equal(button.textContent,"导入 CSV");
+  assert.equal(app.hooks.state.modal.saving,false);
+  assert.equal(app.hooks.state.modal.kind,"csv");
+  app.behavior.beforeRequest=undefined;
+  app.fixtures[endpoint]={created:1,updated:0};
+  await app.action("csv-submit");
+  assert.equal(app.calls.filter(c=>c.endpoint===endpoint).length,2);
+  assert.equal(app.hooks.state.modal,null);
+});
+
+test("a delayed CSV import does not close a later dialog",async()=>{
+  const app=createConsole();await app.settle();await app.open("addressbooks");await app.action("csv-import");
+  const get=app.document.getElementById.bind(app.document);
+  app.document.getElementById=id=>id==="csv-file"?{files:[new Blob(["id\ndesk-001\n"],{type:"text/csv"})]}:get(id);
+  let finish,started;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  app.behavior.beforeRequest=route=>{
+    if(route==="/my/address_book/import"){
+      started();return new Promise(resolve=>{finish=resolve;});
+    }
+  };
+  const pending=app.action("csv-submit");await waiting;
+  await app.open("contacts");await app.open("addressbooks");await app.action("csv-export");
+  const modal=app.hooks.state.modal;
+  finish({ok:true,status:200,async json(){return {code:0,data:{created:1,updated:0}};}});
+  await pending;
+  assert.equal(app.hooks.state.modal,modal);
+  assert.equal(modal.operation,"export");
+});
+
+test("CSV export reports a non-CSV server response without downloading it",async()=>{
+  const app=createConsole();await app.settle();await app.open("addressbooks");await app.action("csv-export");
+  let downloaded=false,readError=false;
+  app.behavior.beforeRequest=route=>{
+    if(route==="/my/address_book/export")return {ok:true,status:200,headers:{get:()=>"application/json; charset=utf-8"},async json(){readError=true;return {code:101,message:"Unable to generate CSV"};},async blob(){downloaded=true;return new Blob();}};
+  };
+  await app.action("csv-submit");
+  assert.equal(readError,true);
+  assert.equal(downloaded,false);
+  assert.equal(app.hooks.state.modal.kind,"csv");
+  assert.equal(app.hooks.state.modal.saving,false);
+});
+
+test("CSV dialogs use full-width fields and show the current account name",async()=>{
+  const app=createConsole(true,{}, {},{fixtures:{"/user/current":{id:1,username:"admin",nickname:"Administrator",route_names:["*"],token:"example-session"}}});
+  await app.settle();await app.open("addressbooks");await app.action("csv-import");
+  assert.match(app.root.innerHTML,/Administrator（编号 1）/);
+  assert.match(app.root.innerHTML,/<div class="field full"><label for="csv-file">/);
+  assert.match(app.root.innerHTML,/aria-describedby="csv-file-help"/);
+  assert.match(app.root.innerHTML,/id="csv-transfer-status" role="status" class="subtitle" hidden/);
+  await app.action("close-modal");await app.action("csv-export");
+  assert.match(app.root.innerHTML,/<div class="field full"><p>将导出设备 ID/);
 });
