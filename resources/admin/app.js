@@ -2625,6 +2625,7 @@
         kind==="device"?"选择设备或填写外部设备 ID，留空表示适用于所有设备":"请选择"+object)+'</small></div>';
   }
   function closePickerDialog(){
+    clearTimeout(state.pickerDialog?.dialog?.searchTimer);
     const opener=state.pickerDialog?.picker;
     root.querySelector(".picker-overlay")?.remove();
     state.pickerDialog=null;syncDialogFocus();opener?.querySelector(".picker-trigger")?.focus();
@@ -2648,8 +2649,18 @@
     dialog.querySelector(".picker-query")?.focus();
     await lookupPicker(dialog);
   }
+  function schedulePickerSearch(input,composing=false){
+    const dialog=input.closest(".picker-dialog");
+    if(!dialog)return false;
+    clearTimeout(dialog.searchTimer);
+    dialog.dataset.sequence=String((Number(dialog.dataset.sequence)||0)+1);
+    const results=dialog.querySelector(".picker-results");
+    if(results){results.hidden=false;results.textContent="正在搜索…";}
+    if(!composing)dialog.searchTimer=setTimeout(()=>{if(dialog.isConnected)lookupPicker(dialog);},250);
+    return true;
+  }
   async function lookupPicker(picker,startPage=1,direction=1){
-    if(!picker||picker.dataset.picker==="all")return;
+    if(!picker||!picker.isConnected||picker.dataset.picker==="all")return;
     const epoch=accountEpoch,kind=picker.dataset.picker,q=picker.querySelector(".picker-query")?.value.trim()||"";
     const results=picker.querySelector(".picker-results");
     if(!results)return;
@@ -2675,7 +2686,7 @@
         };
         const path=paths[kind];
         if(!path){results.textContent="无法查询此类对象";return;}
-        const filter=(kind==="user"||kind==="device")?"&keyword="+encodeURIComponent(q):"";
+        const filter=["user","device","collection"].includes(kind)?"&keyword="+encodeURIComponent(q):"";
         const pageSize=100,normalized=q.toLowerCase();
         while(true){
           const data=await request(path+"?page="+page+"&page_size="+pageSize+filter);
@@ -4547,15 +4558,12 @@
   });
   document.addEventListener("compositionend",event=>{
     if(event.target.id==="device-group-query")deviceGroupManager?.handleInput(event.target);
+    else if(event.target.classList.contains("picker-query"))schedulePickerSearch(event.target);
   });
   document.addEventListener("input",event=>{
     const el=event.target;
     if(deviceGroupManager?.handleInput(el,event.isComposing))return;
-    if(el.classList.contains("picker-query")&&el.closest(".picker-dialog")){
-      const dialog=el.closest(".picker-dialog");
-      clearTimeout(dialog.searchTimer);
-      dialog.searchTimer=setTimeout(()=>lookupPicker(dialog),250);
-    }
+    if(el.classList.contains("picker-query")&&schedulePickerSearch(el,event.isComposing))return;
     if(el.id==="settings-search"){state.settingsSearch=el.value;
       document.querySelectorAll("[data-setting-item]").forEach(node=>{
         const item=state.settings?.items?.find(x=>x.key===node.dataset.settingItem);

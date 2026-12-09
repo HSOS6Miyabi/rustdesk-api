@@ -1,13 +1,11 @@
 package service
 
 import (
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/model/custom_types"
@@ -33,15 +31,7 @@ func ExportAddressBookCSV(ownerID uint, writer io.Writer) error {
 	if len(entries) > AddressBookCSVMaxEntries {
 		return fmt.Errorf("one CSV export supports at most %d address book entries", AddressBookCSVMaxEntries)
 	}
-	// UTF-8 BOM enables Microsoft Excel to recognize Chinese text.
-	var output addressBookCSVOutput
-	if _, err := io.WriteString(&output, "\ufeff"); err != nil {
-		return err
-	}
-	csvWriter := csv.NewWriter(&output)
-	if err := csvWriter.Write(addressBookCSVColumns); err != nil {
-		return err
-	}
+	rows := make([][]string, 0, len(entries))
 	for _, item := range entries {
 		var tags []string
 		if len(item.Tags) > 0 {
@@ -49,24 +39,17 @@ func ExportAddressBookCSV(ownerID uint, writer io.Writer) error {
 				return err
 			}
 		}
-		row := []string{
-			item.Id, item.Alias, item.Hostname, item.Username, item.Platform,
-			strconv.FormatUint(uint64(item.CollectionId), 10), strings.Join(tags, ";"),
-			item.Note, strconv.FormatBool(item.ForceAlwaysRelay),
-		}
-		for i := range row {
-			row[i] = escapeSpreadsheetValue(row[i])
-		}
-		if err := csvWriter.Write(row); err != nil {
+		legacy, structured, err := encodeAddressBookCSVTags(tags)
+		if err != nil {
 			return err
 		}
+		rows = append(rows, []string{
+			item.Id, item.Alias, item.Hostname, item.Username, item.Platform,
+			strconv.FormatUint(uint64(item.CollectionId), 10), legacy,
+			item.Note, strconv.FormatBool(item.ForceAlwaysRelay), structured,
+		})
 	}
-	csvWriter.Flush()
-	if err := csvWriter.Error(); err != nil {
-		return err
-	}
-	_, err := output.buffer.WriteTo(writer)
-	return err
+	return writeAddressBookCSVRows(writer, rows)
 }
 
 // ImportAddressBookCSV validates every row before saving. Existing passwords,
