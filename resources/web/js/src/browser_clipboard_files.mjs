@@ -156,7 +156,9 @@ export class BrowserFileClipboard {
       timer=setTimeout(()=>done(false),timeout);
       // An asynchronous Ready triggers a fresh format list on peers that
       // support the Windows file clipboard protocol.
-      if(!this.emit({ready:{}}))done(false);
+      try{
+        if(!this.emit({ready:{}}))done(false);
+      }catch{done(false)}
     });
   }
   hasRemoteFiles(){return this.active&&!this.closed&&this.remoteDescriptorFormat!==null}
@@ -282,7 +284,12 @@ export class BrowserFileClipboard {
     const request={stream_id:stream,list_index:index,dw_flags:2,
       n_position_low:offset>>>0,n_position_high:Math.floor(offset/0x100000000),
       cb_requested:length,have_clip_data_id:false};
-    this.emit({file_contents_request:request});
+    try{
+      if(!this.emit({file_contents_request:request}))
+        throw new Error("Clipboard file request could not be sent");
+    }catch(error){
+      this.pendingData.get(stream)?.reject(error);
+    }
     try{
       const result=await reply;
       if(result.msg_flags!==1)throw new Error("The remote device refused the file request");
@@ -294,6 +301,7 @@ export class BrowserFileClipboard {
   cancelDownload(){
     if(!this.downloading)return false;
     this.generation++;
+    this.resolveRemoteFormatWaiters(false);
     this.cancelPending(new Error("剪贴板文件下载已取消"));
     this.notify("cancelled",{});
     return true;
@@ -301,16 +309,26 @@ export class BrowserFileClipboard {
   async download(){
     if(!this.active||this.closed)throw new Error("请先启用剪贴板共享");
     if(this.downloading)throw new Error("已有剪贴板文件下载任务");
-    if(this.remoteDescriptorFormat===null && !(await this.waitForRemoteFiles()))
-      throw new Error("远程剪贴板中暂无文件。请先在远程资源管理器选中文件并按 Ctrl+C。");
     this.downloading=true;
     const downloadSerial=++this.downloadSerial;
-    const generation=this.generation;
     try{
+      const found=this.remoteDescriptorFormat!==null||await this.waitForRemoteFiles();
+      if(downloadSerial!==this.downloadSerial||!this.active||this.closed)
+        throw new Error("剪贴板文件下载已取消");
+      if(!found||this.remoteDescriptorFormat===null)
+        throw new Error("远程剪贴板中暂无文件。请先在远程资源管理器选中文件并按 Ctrl+C。");
+      const generation=this.generation;
       const wait=waitForReply(this.pendingFormat,20000,"Remote clipboard file list");
-      this.emit({format_data_request:{requested_format_id:this.remoteDescriptorFormat}});
+      try{
+        if(!this.emit({format_data_request:{requested_format_id:this.remoteDescriptorFormat}}))
+          throw new Error("Clipboard file list request could not be sent");
+      }catch(error){
+        this.pendingFormat.get("pending")?.reject(error);
+      }
       const reply=await wait;
       if(reply.msg_flags!==1)throw new Error("无法读取远程剪贴板文件列表");
+      if(downloadSerial!==this.downloadSerial||generation!==this.generation||!this.active)
+        throw new Error("剪贴板文件下载已取消");
       const descriptors=new Uint8Array(reply.format_data||[]);
       const files=parseClipboardDescriptors(descriptors);
       this.remoteListId=fileListId(descriptors);

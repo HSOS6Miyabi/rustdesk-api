@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
@@ -28,21 +29,49 @@ type clientServerSettings struct {
 	Relay string `json:"relay,omitempty"`
 }
 
-var clientHostCharacters = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.\-:\[\]]*$`)
+var clientHostCharacters = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$`)
+var clientPortCharacters = regexp.MustCompile(`^[0-9]{1,5}$`)
+
+func validClientPort(port string) bool {
+	if !clientPortCharacters.MatchString(port) {
+		return false
+	}
+	number, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && number != 0
+}
 
 func validateClientHost(value string) bool {
-	if value == "" || len(value) > 180 || !clientHostCharacters.MatchString(value) {
+	if value == "" || len(value) > 180 || strings.ContainsAny(value, "\r\n\t ,/\\") {
 		return false
 	}
-	if strings.Contains(value,"..") || strings.ContainsAny(value,"\r\n\t ,/\\") {
-		return false
+	if strings.HasPrefix(value, "[") {
+		closing := strings.IndexByte(value, ']')
+		if closing < 0 {
+			return false
+		}
+		address := value[1:closing]
+		if !strings.Contains(address, ":") || net.ParseIP(address) == nil {
+			return false
+		}
+		suffix := value[closing+1:]
+		return suffix == "" || strings.HasPrefix(suffix, ":") && validClientPort(suffix[1:])
 	}
-	if strings.HasPrefix(value,"[") {
-		closing := strings.IndexByte(value,']')
-		if closing < 0 || net.ParseIP(value[1:closing]) == nil { return false }
-		if closing+1 < len(value) && value[closing+1] != ':' { return false }
-	} else if strings.Count(value,":") > 1 && net.ParseIP(value) == nil {
-		return false
+	if net.ParseIP(value) != nil {
+		return true
+	}
+	host := value
+	if strings.Contains(value, ":") {
+		var port string
+		var err error
+		host, port, err = net.SplitHostPort(value)
+		if err != nil || !validClientPort(port) {
+			return false
+		}
+	}
+	for _, label := range strings.Split(strings.TrimSuffix(host, "."), ".") {
+		if len(label) > 63 || !clientHostCharacters.MatchString(label) {
+			return false
+		}
 	}
 	return true
 }
@@ -54,6 +83,10 @@ func validateClientAPI(value string) bool {
 	if err!=nil || (parsed.Scheme!="https" && parsed.Scheme!="http") ||
 		parsed.User!=nil || parsed.Hostname()=="" || parsed.RawQuery!="" ||
 		parsed.Fragment!="" || (parsed.Path!="" && parsed.Path!="/") {
+		return false
+	}
+	if strings.HasSuffix(parsed.Host, ":") || parsed.Port() != "" && !validClientPort(parsed.Port()) ||
+		(strings.Contains(parsed.Hostname(), ":") && !strings.HasPrefix(parsed.Host, "[")) {
 		return false
 	}
 	return true

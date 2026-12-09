@@ -812,10 +812,20 @@
       if(current()){sharedLoading=false;syncSharedPager();}
     }
   }
+  let loginOptionsRequest=null;
+  function fetchLoginOptions(){
+    const epoch=accountEpoch;
+    if(loginOptionsRequest?.epoch===epoch)return loginOptionsRequest.promise;
+    const pending={epoch,promise:request("/login-options")};
+    loginOptionsRequest=pending;
+    const release=()=>{if(loginOptionsRequest===pending)loginOptionsRequest=null;};
+    pending.promise.then(release,release);
+    return pending.promise;
+  }
   async function setupLoginOptions(){
     const epoch=accountEpoch;
     try {
-      const options=await request("/login-options");
+      const options=await fetchLoginOptions();
       if(epoch!==accountEpoch)return;
       const sso=el("sso-login-link");
       sso.hidden=!Array.isArray(options.ops)||options.ops.length===0;
@@ -829,7 +839,7 @@
   async function showCaptcha(){
     const sequence=++captchaSequence;
     try{
-      const options=await request("/login-options");
+      const options=await fetchLoginOptions();
       if(sequence!==captchaSequence)return;
       if(!options.need_captcha){state.captchaId="";el("v2-captcha").hidden=true;el("v2-captcha").querySelector('input[name="captcha_id"]').value="";return;}
       const data=(await request("/captcha")).captcha;
@@ -935,7 +945,7 @@
       for(const peer of [...(owned.list||[]),...(shared.list||[])]){
         if(peer.id&&!devices.has(String(peer.id)))devices.set(String(peer.id),peer);
       }
-      const found=[...devices.values()].slice(0,30);
+      const found=[...devices.values()];
       let statuses={};
       if(found.length){
         try{

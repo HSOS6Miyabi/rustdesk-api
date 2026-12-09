@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"gorm.io/gorm"
 )
 
 func TestAddressBookCSVImportExportAndPreservePasswords(t *testing.T) {
@@ -138,5 +140,101 @@ func TestAddressBookCSVPartialImportPreservesOmittedFields(t *testing.T) {
 	}
 	if updated.Note != "" || string(updated.Tags) != "[]" || updated.ForceAlwaysRelay || updated.Alias != "New name" || updated.Password != "saved-password" {
 		t.Fatalf("explicit values not applied: %+v", updated)
+	}
+}
+
+func TestAddressBookCSVRepeatedImportSkipsUnchangedWrites(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.AddressBook{}, &model.AddressBookCollection{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := seedGroups(t)["member"]
+	source := "id,alias,tags,force_always_relay\ndesk-001,Office,work,true\n"
+	if result, err := ImportAddressBookCSV(owner.Id, strings.NewReader(source)); err != nil || result.Created != 1 {
+		t.Fatalf("initial import: %+v %v", result, err)
+	}
+	updates := 0
+	if err := DB.Callback().Update().Before("gorm:update").Register("test:csv_updates", func(*gorm.DB) {
+		updates++
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer DB.Callback().Update().Remove("test:csv_updates")
+	if result, err := ImportAddressBookCSV(owner.Id, strings.NewReader(source)); err != nil || result.Updated != 1 {
+		t.Fatalf("repeated import: %+v %v", result, err)
+	}
+	if updates != 0 {
+		t.Fatalf("unchanged import executed %d updates", updates)
+	}
+	if _, err := ImportAddressBookCSV(owner.Id, strings.NewReader("id,alias,force_always_relay\ndesk-001,New name,false\n")); err != nil {
+		t.Fatal(err)
+	}
+	if updates != 1 {
+		t.Fatalf("changed import executed %d updates", updates)
+	}
+	var entry model.AddressBook
+	if err := DB.Where("user_id = ? AND id = ?", owner.Id, "desk-001").First(&entry).Error; err != nil {
+		t.Fatal(err)
+	}
+	if entry.Alias != "New name" || entry.ForceAlwaysRelay || string(entry.Tags) != `["work"]` {
+		t.Fatalf("incorrect imported entry: %+v", entry)
+	}
+}
+
+func TestAddressBookCSVExportRejectsOversizedOutput(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.AddressBook{}, &model.AddressBookCollection{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := seedGroups(t)["member"]
+	entries := make([]model.AddressBook, 2100)
+	for i := range entries {
+		entries[i] = model.AddressBook{UserId: owner.Id, Id: fmt.Sprintf("desk-%04d", i), Note: strings.Repeat("x", 2048), Tags: []byte("[]")}
+	}
+	if err := DB.CreateInBatches(&entries, 40).Error; err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := ExportAddressBookCSV(owner.Id, &output); err == nil || !strings.Contains(err.Error(), "4 MB") {
+		t.Fatalf("oversized export returned %d bytes, error: %v", output.Len(), err)
+	}
+	if output.Len() != 0 {
+		t.Fatalf("failed export wrote %d bytes", output.Len())
+	}
+}
+
+func TestAddressBookCSVCollectionValidationUsesBatches(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.AddressBook{}, &model.AddressBookCollection{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := seedGroups(t)["member"]
+	collections := make([]model.AddressBookCollection, 205)
+	for i := range collections {
+		collections[i] = model.AddressBookCollection{UserId: owner.Id, Name: fmt.Sprintf("Collection %d", i)}
+	}
+	if err := DB.CreateInBatches(&collections, 40).Error; err != nil {
+		t.Fatal(err)
+	}
+	var source strings.Builder
+	source.WriteString("id,collection_id\n")
+	for _, collection := range collections {
+		fmt.Fprintf(&source, "desk-001,%d\n", collection.Id)
+	}
+	queries := 0
+	if err := DB.Callback().Query().Before("gorm:query").Register("test:csv_collection_queries", func(tx *gorm.DB) {
+		if tx.Statement.Table == "address_book_collections" {
+			queries++
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer DB.Callback().Query().Remove("test:csv_collection_queries")
+	result, err := ImportAddressBookCSV(owner.Id, strings.NewReader(source.String()))
+	if err != nil || result.Created != len(collections) {
+		t.Fatalf("import result: %+v %v", result, err)
+	}
+	if queries != 2 {
+		t.Fatalf("collection validation executed %d queries, want 2", queries)
 	}
 }

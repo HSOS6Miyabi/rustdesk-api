@@ -6,14 +6,32 @@
 })(typeof globalThis === "object" ? globalThis : undefined, function() {
   const encoder = new TextEncoder();
   const MAX_FILE_SIZE = 100 * 1024 * 1024;
-  const HOST_RE = /^[a-zA-Z0-9][a-zA-Z0-9.\-:\[\]]*$/;
+  const HOST_LABEL_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
+  const PLATFORMS = new Set(["windows-x64","windows-arm64","linux-x64","linux-arm64","macos-x64","macos-arm64"]);
+
+  function validPort(port) {
+    return /^[0-9]{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+  }
+  function isIPv6(value) {
+    if (!value.includes(":") || !/^[0-9a-f:.]+$/i.test(value)) return false;
+    try { return new URL("http://[" + value + "]/").hostname.startsWith("["); }
+    catch (_) { return false; }
+  }
+  function validHost(value) {
+    if (!value || value.length > 180 || /[\s,\/\\]/.test(value)) return false;
+    if (value.startsWith("[")) {
+      const match = /^\[([^\]]+)\](?::([0-9]+))?$/.exec(value);
+      return !!match && isIPv6(match[1]) && (match[2] === undefined || validPort(match[2]));
+    }
+    if (isIPv6(value)) return true;
+    const match = /^([^:]+)(?::([0-9]+))?$/.exec(value);
+    return !!match && (match[2] === undefined || validPort(match[2])) &&
+      match[1].replace(/\.$/, "").split(".").every(label => label.length <= 63 && HOST_LABEL_RE.test(label));
+  }
 
   function assertHost(value, required) {
     if (!value && !required) return;
-    if (!value || value.length > 180 || !HOST_RE.test(value) ||
-        value.includes("..") || /[\s,\/\\]/.test(value)) {
-      throw Error("请填写有效的 RustDesk 服务器地址");
-    }
+    if (!validHost(value)) throw Error("请填写有效的 RustDesk 服务器地址");
   }
   function quote(value) {
     return "'" + String(value).replaceAll("'", "'\\''") + "'";
@@ -21,7 +39,7 @@
   function validateSettings(input) {
     const host = String(input.host || "").trim();
     const key = String(input.public_key || "").trim();
-    const api = String(input.api_server || "").trim().replace(/\/$/, "");
+    const api = String(input.api_server || "").trim().replace(/\/+$/, "");
     const relay = String(input.relay_server || "").trim();
     assertHost(host, true);
     assertHost(relay, false);
@@ -35,7 +53,10 @@
     if (api) {
       let value;
       try { value = new URL(api); } catch (_) { throw Error("API 地址无效"); }
-      if (!["http:", "https:"].includes(value.protocol) || !value.hostname ||
+      const authority = /^https?:\/\/([^/?#\\]+)$/i.exec(api);
+      const port = authority?.[1].match(/(?:\]|[^:]):([0-9]*)$/);
+      if (!authority || /\s/.test(api) || (port && !validPort(port[1])) ||
+          !["http:", "https:"].includes(value.protocol) || !value.hostname ||
           value.username || value.password || value.search || value.hash ||
           (value.pathname !== "/" && value.pathname !== "") || api.length > 200) {
         throw Error("请输入完整且有效的 HTTP 或 HTTPS API 地址");
@@ -50,10 +71,9 @@
     if (file.size < 64 || file.size > MAX_FILE_SIZE) {
       throw Error("本地安装文件大小应为 64 字节至 100 MiB");
     }
+    if (!PLATFORMS.has(platform)) throw Error("不支持所选的客户端平台");
     const suffix = platform.startsWith("windows-") ? ".exe" :
-      platform.startsWith("linux-") ? ".deb" :
-      platform.startsWith("macos-") ? ".dmg" : null;
-    if (!suffix) throw Error("不支持所选的客户端平台");
+      platform.startsWith("linux-") ? ".deb" : ".dmg";
     const name = String(file.name || "");
     if (!name.toLowerCase().endsWith(suffix) ||
         !/^[a-zA-Z0-9][a-zA-Z0-9._+ -]*$/.test(name) ||
@@ -63,7 +83,9 @@
     return {name, suffix};
   }
   function windowsName(settings) {
-    const config = {host:settings.host, key:settings.key, api:settings.api, relay:settings.relay};
+    const config = {key:settings.key, host:settings.host};
+    if (settings.api) config.api = settings.api;
+    if (settings.relay) config.relay = settings.relay;
     const json = JSON.stringify(config);
     const raw = encoder.encode(json);
     let text = "";

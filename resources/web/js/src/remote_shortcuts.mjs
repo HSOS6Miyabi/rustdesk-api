@@ -55,8 +55,12 @@ export function installRemoteShortcutCapture({target,isActive,send,paste,sendTex
     const id=String(event.code||key);
     const isPaste=key.toLowerCase()==="v"&&(event.ctrlKey||event.metaKey)&&!event.altKey;
     cancel(event);
-    if(held.has(id)){
-      if(event.repeat&&!isPaste)send(key,true,event);
+    const previous=held.get(id);
+    if(previous){
+      if(event.repeat){
+        if(previous.forward)send(previous.key,true,event);
+        else if(previous.text)sendText(previous.text);
+      }
       return;
     }
     held.set(id,{key,forward:!isPaste,flags:snapshot(event)});
@@ -67,6 +71,7 @@ export function installRemoteShortcutCapture({target,isActive,send,paste,sendTex
        !/^(F\d+|Numpad\d|LeftArrow|RightArrow|UpArrow|DownArrow|PageUp|PageDown)$/.test(key)&&
        !/^[A-Za-z]+$/.test(key)){
       held.get(id).forward=false;
+      held.get(id).text=key;
       sendText(key);
       return;
     }
@@ -98,7 +103,8 @@ export function installRemoteShortcutCapture({target,isActive,send,paste,sendTex
       cancel(event);
       return;
     }
-    if([...held.values()].some(item=>item.forward&&item.key.toLowerCase()===value.toLowerCase())){
+    if([...held.values()].some(item=>
+      (item.forward||item.text)&&item.key.toLowerCase()===value.toLowerCase())){
       cancel(event);
       return;
     }

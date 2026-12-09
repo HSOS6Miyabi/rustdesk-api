@@ -33,6 +33,7 @@ export class BrowserClipboardSync {
       return false;
     if(this.send(text)===false)return false;
     this.lastLocal=text;
+    this.lastRemote=null;
     return true;
   }
 
@@ -40,6 +41,7 @@ export class BrowserClipboardSync {
     if(!this.enabled||!validText(text)||text===this.lastRemote||text===this.lastLocal)
       return false;
     this.lastRemote=text;
+    this.lastLocal=null;
     this.receive(text);
     return true;
   }
