@@ -72,7 +72,7 @@ sh ./configure-rustdesk.command
 
 创建任务时，服务器会将当时的配置另存至该任务。后来修改或删除配置，已经创建的任务不会改变。任务状态包括 `pending`、`building`、`ready` 和 `failed`。如果处理进程中断，服务器会标记长时间未完成的任务，管理员可以重新提交。
 
-文件默认保存在 `data/client-builds/<任务编号>/`，也可以通过环境变量 `RUSTDESK_CLIENT_BUILD_DIR` 自行指定。
+文件默认保存在 `data/client-builds/<任务编号>/`，也可以通过环境变量 `RUSTDESK_CLIENT_BUILD_DIR` 自行指定。多个 API 实例使用同一个数据库时，应将此目录设置为各实例均可读写的共享存储目录，确保任意实例均能下载已生成的安装包。
 
 - 普通服务器进程运行时，应确保 API 服务账户有权写入该目录，并将其加入备份。
 - Docker 部署默认使用容器内 `/app/data/client-builds`。持久挂载 `/app/data`，在重新创建容器后保留安装文件。

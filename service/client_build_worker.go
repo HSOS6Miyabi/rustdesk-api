@@ -135,7 +135,7 @@ func processClientBuildQueueContext(ctx context.Context,limit int)(int,error){
                 }
             }
         }()
-        source,err:=officialClientBuildSource(task.Platform,task.Version)
+        source,err:=officialClientBuildSourceWithURL(workCtx,officialMetadataClient(),officialRustDeskReleasesURL,task.Platform,task.Version)
         var digest string
         var size int64
         if err==nil{digest,size,err=writeClientPackageContext(workCtx,&task,source,buildClientHTTP())}
@@ -168,8 +168,8 @@ func wakeClientBuildWorker() {
 	}
 }
 
-// An idle builder sleeps until a task is submitted. Interrupted builds are
-// recovered at their persisted deadline even when no new task is submitted.
+// A single-instance idle builder sleeps until a task is submitted.
+// Shared-database deployments also check for tasks submitted by other instances.
 func nextClientBuildDelay() (time.Duration, bool, error) {
 	var pending model.ClientBuildTask
 	err := DB.Select("id").Where("status = ?", "pending").Take(&pending).Error
@@ -182,13 +182,17 @@ func nextClientBuildDelay() (time.Duration, bool, error) {
 	var earliest model.ClientBuildTask
     err = DB.Model(&model.ClientBuildTask{}).Select("id,updated_at").
         Where("status = ?", "building").Order("updated_at ASC").Take(&earliest).Error
-    if errors.Is(err,gorm.ErrRecordNotFound){return 0,false,nil}
+    if errors.Is(err,gorm.ErrRecordNotFound){
+        delay, scheduled := sharedDatabaseDeadline(0, false)
+        return delay, scheduled, nil
+    }
     if err!=nil{return 0,false,err}
     delay:=time.Until(time.Time(earliest.UpdatedAt).Add(601*time.Second))
 	if delay < 0 {
 		delay = 0
 	}
-	return delay, true, nil
+	delay, scheduled := sharedDatabaseDeadline(delay, true)
+	return delay, scheduled, nil
 }
 
 func StartClientBuildWorker(){

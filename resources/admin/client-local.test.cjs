@@ -94,3 +94,30 @@ test("local package generation rejects invalid inputs and does not access the ne
   const short=file("rustdesk.exe",Buffer.from("MZ"));
   await assert.rejects(builder.build(short,"windows-x64",settings));
 });
+
+test("local and server package builders accept valid IPv6 addresses and reject invalid ports",()=>{
+  for(const host of ["desk","desk.example.test.","desk.example.test:21116","192.0.2.1","2001:db8::1","::1","[2001:db8::1]","[2001:db8::1]:21116"]){
+    assert.equal(builder.validateSettings({...settings,host}).host,host);
+  }
+  for(const host of ["desk.example.test:0","desk.example.test:65536","desk.example.test:abc","desk.example.test:","desk..test","-desk.test","desk-.test","[2001:db8::1]:","[2001:db8::1]:abc","[2001:db8::1]:65536","[2001:db8::1","[192.0.2.1]","2001:db8::zz"]){
+    assert.throws(()=>builder.validateSettings({...settings,host}),Error,host);
+    assert.throws(()=>builder.validateSettings({...settings,relay_server:host}),Error,host);
+  }
+  for(const api_server of ["https://desk.example.test:65536","http://desk.example.test:0","https://desk.example.test:"]){
+    assert.throws(()=>builder.validateSettings({...settings,api_server}),Error,api_server);
+  }
+  for(const api_server of ["https://desk.example.test","http://[2001:db8::1]:21114"]){
+    assert.equal(builder.validateSettings({...settings,api_server}).api,api_server);
+  }
+});
+
+test("local Windows package omits empty optional settings and validates supported platforms",async()=>{
+  const host="a".repeat(45)+"."+"b".repeat(40)+".example.test";
+  const input=file("rustdesk.exe",Buffer.concat([Buffer.from("MZ"),Buffer.alloc(256)]));
+  const result=await builder.build(input,"windows-x64",{...settings,host,api_server:"",relay_server:""});
+  assert.equal(result.name.length,240);
+  const encoded=result.name.replace(/^rustdesk-licensed-/,"").replace(/\.exe$/,"");
+  const config=JSON.parse(Buffer.from(encoded.split("").reverse().join(""),"base64url").toString("utf8"));
+  assert.deepEqual(config,{key:settings.public_key,host});
+  await assert.rejects(builder.build(input,"windows-unknown",settings),/不支持/);
+});
