@@ -2237,3 +2237,25 @@ test("shared sources remain usable when the device list request fails",async()=>
   await app.events.change({target:{id:"shared-source-id",value:"contact:8",matches:()=>false,classList:{contains:()=>false}}});
   assert.doesNotMatch(app.root.innerHTML,/Device list unavailable/);
 });
+
+test("overview requests the latest five active devices for administrators and personal accounts",async()=>{
+  for(const isAdmin of [true,false]){
+    const endpoint=isAdmin?"/peer/list":"/my/peer/list";
+    const records=Array.from({length:8},(_,i)=>({row_id:i+1,id:"overview-device-"+(i+1),last_online_time:1700000000+i*60}));
+    const app=createConsole(isAdmin,{}, {},{beforeRequest(route,_options,url){
+      if(route!==endpoint)return;
+      const sorted=records.slice();
+      if(url.searchParams.get("sort_by")==="last_online_time"&&url.searchParams.get("sort_dir")==="desc")sorted.sort((a,b)=>b.last_online_time-a.last_online_time);
+      const size=Number(url.searchParams.get("page_size"));
+      return {ok:true,status:200,async json(){return {code:0,data:{list:sorted.slice(0,size),total:records.length}};}};
+    }});
+    await app.settle();await app.settle();
+    assert.deepEqual(Array.from(app.hooks.state.metrics.recent,row=>row.id),[8,7,6,5,4].map(id=>"overview-device-"+id));
+    assert.equal(app.hooks.state.metrics.devices,8);
+    const query=new URLSearchParams(app.calls.find(call=>call.endpoint===endpoint).query);
+    assert.equal(query.get("page"),"1");
+    assert.equal(query.get("page_size"),"5");
+    assert.equal(query.get("sort_by"),"last_online_time");
+    assert.equal(query.get("sort_dir"),"desc");
+  }
+});

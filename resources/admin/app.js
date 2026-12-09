@@ -1140,7 +1140,7 @@
     const next={},token=state.token,revision=avatarRevision;
     try{
       if(k==="overview"){
-        const reqs=[request(endpoint(state.isAdmin?"devices":"mydevices")+"/list?page=1&page_size=5")];
+        const reqs=[request(endpoint(state.isAdmin?"devices":"mydevices")+"/list?page=1&page_size=5&sort_by=last_online_time&sort_dir=desc")];
         reqs.push(state.isAdmin?request("/user/list?page=1&page_size=1"):request("/my/address_book/list?page=1&page_size=1"));
         reqs.push(state.isAdmin?request("/group/list?page=1&page_size=1"):request("/contact/list"));
         const out=await Promise.allSettled(reqs);
