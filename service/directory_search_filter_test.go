@@ -10,9 +10,9 @@ import (
 func TestDirectoryPeerFiltersWithinScope(t *testing.T) {
 	defer setupGroupDB(t)()
 	rows := []model.Peer{
-		{Id: "desk_A", GroupId: 4, LastOnlineTime: 95},
+		{Id: "desk_A", GroupId: 4, LastOnlineTime: 95, Note: "Quarterly backup"},
 		{Id: "deskB", UserId: 12, GroupId: 4, LastOnlineTime: 80},
-		{Id: "private", UserId: 12, GroupId: 5, Alias: "desk_A", LastOnlineTime: 99},
+		{Id: "private", UserId: 12, GroupId: 5, Alias: "desk_A", LastOnlineTime: 99, Note: "Quarterly backup"},
 	}
 	if err := DB.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -23,7 +23,7 @@ func TestDirectoryPeerFiltersWithinScope(t *testing.T) {
 		want     []string
 	}{
 		{"missing", 0, nil}, {"_", 0, []string{"desk_A"}}, {"%", 0, nil}, {"!", 0, nil},
-		{"DESK", 0, []string{"desk_A", "deskB"}}, {"12", 0, []string{"deskB"}}, {"0", 0, []string{"desk_A"}},
+		{"DESK", 0, []string{"desk_A", "deskB"}}, {"quarterly BACKUP", 0, []string{"desk_A"}}, {"12", 0, []string{"deskB"}}, {"0", 0, []string{"desk_A"}},
 		{"18446744073709551615", 0, nil}, {"", -10, []string{"desk_A"}}, {"", 10, []string{"deskB"}},
 	} {
 		tx := DB.Model(&model.Peer{}).Where("group_id = ?", 4)
