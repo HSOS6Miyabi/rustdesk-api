@@ -2191,3 +2191,49 @@ test("refresh invalidates pending reference requests and keeps the new directory
   await app.action("edit",4);
   assert.match(app.root.innerHTML,/Renamed group/);
 });
+
+test("a failed shared source lookup preserves the selected filter and supports retry",async()=>{
+  const app=createConsole();await app.settle();
+  app.fixtures["/shared_devices/sources"]={sources:[{type:"group",id:7,name:"Engineering"}]};
+  await app.open("shared");
+  await app.events.change({target:{id:"shared-source-id",value:"group:7",matches:()=>false,classList:{contains:()=>false}}});
+  app.behavior.beforeRequest=endpoint=>{if(endpoint==="/shared_devices/sources")throw Error("Directory unavailable");};
+  await app.action("refresh");
+  assert.equal(app.hooks.state.sourceType,"group");
+  assert.equal(app.hooks.state.sourceId,"7");
+  assert.match(app.root.innerHTML,/value="group:7" selected>群组 · Engineering/);
+  assert.match(app.root.innerHTML,/读取共享来源失败/);
+  assert.match(app.root.innerHTML,/Directory unavailable/);
+  assert.equal(new URLSearchParams(app.calls.filter(c=>c.endpoint==="/shared_devices/list").at(-1).query).get("source_id"),"7");
+  app.behavior.beforeRequest=undefined;
+  app.fixtures["/shared_devices/sources"]={sources:[{type:"group",id:7,name:"Renamed engineering"}]};
+  await app.action("refresh");
+  assert.match(app.root.innerHTML,/value="group:7" selected>群组 · Renamed engineering/);
+  assert.doesNotMatch(app.root.innerHTML,/读取共享来源失败/);
+});
+
+test("an unavailable shared source remains visible as the active filter",async()=>{
+  const app=createConsole();await app.settle();
+  app.fixtures["/shared_devices/sources"]={sources:[{type:"group",id:7,name:"Engineering"}]};
+  await app.open("shared");
+  await app.events.change({target:{id:"shared-source-id",value:"group:7",matches:()=>false,classList:{contains:()=>false}}});
+  app.fixtures["/shared_devices/sources"]={sources:[]};
+  await app.action("refresh");
+  assert.match(app.root.innerHTML,/value="group:7" selected>.*编号 7/);
+  assert.equal(app.hooks.state.sourceId,"7");
+  await app.events.change({target:{id:"shared-source-id",value:"0",matches:()=>false,classList:{contains:()=>false}}});
+  assert.equal(app.hooks.state.sourceId,"0");
+  assert.doesNotMatch(app.root.innerHTML,/value="group:7"/);
+});
+
+test("shared sources remain usable when the device list request fails",async()=>{
+  const app=createConsole();await app.settle();
+  app.fixtures["/shared_devices/sources"]={sources:[{type:"contact",id:8,name:"Alice"}]};
+  app.behavior.beforeRequest=endpoint=>{if(endpoint==="/shared_devices/list")throw Error("Device list unavailable");};
+  await app.open("shared");
+  assert.match(app.root.innerHTML,/value="contact:8"/);
+  assert.match(app.root.innerHTML,/Device list unavailable/);
+  app.behavior.beforeRequest=undefined;
+  await app.events.change({target:{id:"shared-source-id",value:"contact:8",matches:()=>false,classList:{contains:()=>false}}});
+  assert.doesNotMatch(app.root.innerHTML,/Device list unavailable/);
+});

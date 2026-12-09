@@ -567,7 +567,7 @@
       Number(localStorage.getItem("rustdesk.console.page-size")):100,rows:[],total:0,loading:false,error:"",
     sort:{},navScroll:0,navCollapsed:storedPreferences("rustdesk.console.nav-collapsed"),
     query:"",sourceType:"all",sourceId:"0",contacts:{outgoing:[],incoming:[]},
-    groups:[],referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverPendingCommand:"",serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeysError:"",
+    groups:[],sharedSourcesError:"",referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverPendingCommand:"",serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeysError:"",
     options:{ops:[],need_captcha:false},captcha:null,config:{},
     theme:localStorage.getItem("rustdesk.console.theme")==="dark"?"dark":"light"
   };}
@@ -1154,11 +1154,17 @@
       }else if(k==="shared"){
         const q=new URLSearchParams({page:state.pageNo,page_size:state.pageSize,search:state.query,source_type:state.sourceType,source_id:state.sourceId});
         const order=state.sort[k];if(order?.key){q.set("sort_by",order.key);q.set("sort_dir",order.dir===-1?"desc":"asc");}
-        const [result,sources]=await Promise.all([
+        const [devices,sources]=await Promise.allSettled([
           request("/shared_devices/list?"+q.toString()),
-          request("/shared_devices/sources").catch(()=>({sources:[]}))
+          request("/shared_devices/sources")
         ]);
-        next.rows=result.list||[];next.total=result.total||0;next.groups=sources?.sources||[];
+        if(sources.status==="fulfilled"){
+          next.groups=sources.value?.sources||[];next.sharedSourcesError="";
+        }else{
+          next.sharedSourcesError=sources.reason?.message||"无法读取共享来源";
+        }
+        if(devices.status==="rejected")throw devices.reason;
+        next.rows=devices.value.list||[];next.total=devices.value.total||0;
       }else if(k==="push"){
         const [destinations,catalog,history,keys]=await Promise.all([
           request("/push/channels"), request("/push/events"),
@@ -1747,10 +1753,14 @@
   function shared(){
     const groups=(state.groups||[]);
     const options='<option value="all">全部共享设备</option><option value="contact">联系人共享</option><option value="group">群组共享</option>';
-    const ids=groups.filter(x=>state.sourceType==="all"||x.type===state.sourceType).map(x=>'<option value="'+esc(x.type+":"+x.id)+'" '+(x.type===state.sourceType&&String(x.id)===String(state.sourceId)?"selected":"")+'>'+esc(x.type==="contact"?"联系人 · "+x.name:"群组 · "+x.name)+'</option>').join("");
+    const selectedSource=state.sourceId!=="0"&&state.sourceType!=="all"?state.sourceType+":"+state.sourceId:"";
+    const missingSource=selectedSource&&!groups.some(x=>x.type+":"+x.id===selectedSource);
+    const ids=(missingSource?'<option value="'+esc(selectedSource)+'" selected>'+esc((state.sharedSourcesError?"来源暂不可用":"来源已不可用")+" · 编号 "+state.sourceId)+'</option>':"")+
+      groups.filter(x=>state.sourceType==="all"||x.type===state.sourceType).map(x=>'<option value="'+esc(x.type+":"+x.id)+'" '+(x.type+":"+x.id===selectedSource?"selected":"")+'>'+esc(x.type==="contact"?"联系人 · "+x.name:"群组 · "+x.name)+'</option>').join("");
+    const sourceWarning=state.sharedSourcesError?'<div class="warning" role="alert">读取共享来源失败：'+esc(state.sharedSourcesError)+'。请使用页面右上角的刷新按钮重试。</div>':"";
     const search='<div class="table-toolbar"><div class="search">'+icon("search",16)+'<input id="table-search" placeholder="搜索设备 ID、备注或主机名" value="'+esc(state.query)+'"></div><select id="shared-source-type" class="btn" aria-label="共享类型">'+options.replace('value="'+state.sourceType+'"','value="'+state.sourceType+'" selected')+'</select><select id="shared-source-id" class="btn" aria-label="共享来源"><option value="0">所有来源</option>'+ids+'</select></div>';
     return pageHeading("共享设备","汇总联系人、共享组和公共锚点组公开给您的设备。同一设备只显示一次，并标明所有共享来源。",'<button class="btn btn-primary" data-action="webclient">'+icon("monitor",16)+'打开 WebClient v2</button>')+
-      '<section class="panel">'+search+table({...pages.shared},state.rows)+pagination()+'</section>';
+      '<section class="panel">'+search+sourceWarning+table({...pages.shared},state.rows)+pagination()+'</section>';
   }
   const serverCommandCatalog=[
     ["id-help","ID 服务器","查看服务器帮助","查看当前服务器支持的管理功能。","21115","h","none"],
