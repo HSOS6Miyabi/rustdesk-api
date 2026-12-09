@@ -2344,3 +2344,65 @@ test("CSV dialogs use full-width fields and show the current account name",async
   await app.action("close-modal");await app.action("csv-export");
   assert.match(app.root.innerHTML,/<div class="field full"><p>将导出设备 ID/);
 });
+
+test("device CSV export reports application errors even with HTTP 200",async()=>{
+  const app=createConsole(true);await app.settle();await app.open("devices");
+  const messages=[];let readError=false,downloaded=false;
+  app.document.createElement=()=>({append(node){messages.push(node.textContent);},remove(){},textContent:""});
+  app.behavior.beforeRequest=route=>{
+    if(route==="/peer/export")return {ok:true,status:200,headers:{get:()=>"application/json; charset=utf-8"},async json(){readError=true;return {code:101,message:"Device export unavailable"};},async blob(){downloaded=true;return new Blob();}};
+  };
+  await app.action("devices-export");
+  assert.equal(readError,true);
+  assert.equal(downloaded,false);
+  assert.ok(messages.includes("Device export unavailable"),messages.join(", "));
+  assert.ok(!messages.includes("设备清单 CSV 已生成"));
+});
+
+test("audit CSV export retains filters, prevents duplicate requests and permits retry",async()=>{
+  const app=createConsole(true);await app.settle();await app.open("auditConn");
+  await app.action("audit-export","audit_conn");
+  const from={value:"2026-01-01",disabled:false},to={value:"2026-01-31",disabled:false};
+  const button={disabled:false},close={disabled:false},messages=[];
+  const get=app.document.getElementById.bind(app.document);
+  app.document.getElementById=id=>id==="audit-filter-from_date"?from:id==="audit-filter-to_date"?to:id==="modal-overlay"?{querySelectorAll:()=>[from,to,close]}:get(id);
+  app.document.querySelector=selector=>selector==='[data-action="audit-export-submit"]'?button:null;
+  app.document.createElement=()=>({append(node){messages.push(node.textContent);},remove(){},textContent:""});
+  let finish,started;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  app.behavior.beforeRequest=route=>{
+    if(route==="/audit/export"){started();return new Promise(resolve=>{finish=resolve;});}
+  };
+  const modal=app.hooks.state.modal,pending=app.action("audit-export-submit");await waiting;
+  assert.equal(button.disabled,true);
+  assert.equal(from.disabled,true);
+  assert.equal(close.disabled,true);
+  await app.action("audit-export-submit");
+  await app.action("close-modal");
+  assert.equal(app.calls.filter(c=>c.endpoint==="/audit/export").length,1);
+  assert.equal(app.hooks.state.modal,modal);
+  let downloaded=false;
+  finish({ok:true,status:200,headers:{get:()=>"application/json"},async json(){return {code:101,message:"Audit export unavailable"};},async blob(){downloaded=true;return new Blob();}});
+  await pending;
+  assert.equal(downloaded,false);
+  assert.equal(app.hooks.state.modal,modal);
+  assert.equal(modal.saving,false);
+  assert.equal(button.disabled,false);
+  assert.equal(from.disabled,false);
+  assert.equal(from.value,"2026-01-01");
+  assert.equal(to.value,"2026-01-31");
+  assert.ok(messages.includes("Audit export unavailable"),messages.join(", "));
+  const call=app.calls.find(c=>c.endpoint==="/audit/export");
+  assert.equal(new URLSearchParams(call.query).get("from_date"),from.value);
+  assert.equal(new URLSearchParams(call.query).get("to_date"),to.value);
+  to.value="2025-12-31";
+  await app.action("audit-export-submit");
+  assert.equal(app.calls.filter(c=>c.endpoint==="/audit/export").length,1);
+  assert.ok(messages.includes("开始日期不能晚于结束日期"));
+  to.value="2026-02-01";
+  app.behavior.beforeRequest=route=>route==="/audit/export"?{ok:false,status:503,headers:{get:()=>"text/html"},async blob(){throw Error("Non-CSV response must not be downloaded");}}:undefined;
+  await app.action("audit-export-submit");
+  assert.equal(app.calls.filter(c=>c.endpoint==="/audit/export").length,2);
+  assert.equal(app.hooks.state.modal,modal);
+  assert.equal(button.disabled,false);
+});

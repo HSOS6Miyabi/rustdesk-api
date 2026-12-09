@@ -15,6 +15,19 @@ import (
 const AddressBookCSVMaxEntries = 5000
 const AddressBookCSVMaxBytes = 4 << 20
 
+// addressBookCSVOutput bounds the encoded file, including its BOM and quoting.
+// A failed export is discarded before any response body is written.
+type addressBookCSVOutput struct {
+	buffer bytes.Buffer
+}
+
+func (output *addressBookCSVOutput) Write(p []byte) (int, error) {
+	if len(p) > AddressBookCSVMaxBytes-output.buffer.Len() {
+		return 0, errors.New("CSV export exceeds the 4 MB import limit")
+	}
+	return output.buffer.Write(p)
+}
+
 var addressBookCSVColumns = []string{
 	"id", "alias", "hostname", "username", "platform",
 	"collection_id", "tags", "note", "force_always_relay",

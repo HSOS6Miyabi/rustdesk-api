@@ -2063,22 +2063,39 @@
     }
     return {kind,mode,days:mode==="older"?days:0};
   }
-  async function exportAudit(kind, filters={}){
+  async function readCSVResponse(reply, failureMessage){
+    const contentType=String(reply.headers.get("Content-Type")||"").split(";")[0].trim().toLowerCase();
+    if(!reply.ok||contentType!=="text/csv"){
+      const error=contentType==="application/json"?await reply.json().catch(()=>({})):{};
+      throw Error(error?.error||error?.message||failureMessage+"，HTTP "+reply.status);
+    }
+    return reply.blob();
+  }
+  function downloadCSV(blob, filename){
+    const url=URL.createObjectURL(blob),link=document.createElement("a");
+    try{
+      link.href=url;link.download=filename;
+      document.body.append(link);link.click();
+    }finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+  }
+  async function exportAudit(kind, filters, current){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),120000);
     try{
       const params=new URLSearchParams({kind,...filters});
       const result=await fetch(API+"/audit/export?"+params.toString(),{
         method:"GET",headers:{"api-token":state.token,"Accept":"text/csv"},
-        cache:"no-store",credentials:"same-origin"
+        cache:"no-store",credentials:"same-origin",signal:controller.signal
       });
-      if(!result.ok)throw Error("导出失败，HTTP "+result.status);
-      const blob=await result.blob(),url=URL.createObjectURL(blob);
-      try{
-        const link=document.createElement("a");
-        link.href=url;link.download=kind+".csv";
-        document.body.append(link);link.click();link.remove();
-      }finally{URL.revokeObjectURL(url);}
+      if(!current())return false;
+      const blob=await readCSVResponse(result,"审计记录导出失败");
+      if(!current())return false;
+      downloadCSV(blob,kind+".csv");
       toast("已生成 CSV 文件");
-    }catch(err){toast(err.message,true);}
+      return true;
+    }catch(err){
+      if(current())toast(err.name==="AbortError"?"审计记录导出超时，请重试":err.message,true);
+      return false;
+    }finally{clearTimeout(timer);}
   }
   async function saveLocalInstaller(file,platform,settings){
     if(!window.RustDeskLocalBuilder?.build)throw Error('本地安装包组件未加载');
@@ -3043,7 +3060,7 @@
         '</div>';
       return modal("筛选并导出审计记录","最多导出最近的 10000 条匹配记录。",body,
         '<button class="btn" data-action="close-modal">取消</button>'+
-        '<button class="btn btn-primary" data-action="audit-export-submit">下载 CSV</button>');
+        '<button type="button" class="btn btn-primary" data-action="audit-export-submit"'+(m.saving?' disabled':'')+'>'+(m.saving?"正在生成…":"下载 CSV")+'</button>');
     }
     if(m.kind==="rules-batch"){
       const revoke=m.action==="revoke";
@@ -3294,19 +3311,9 @@
         toast("CSV 导入完成：新增 "+(result.created||0)+" 条，更新 "+(result.updated||0)+" 条");
         await load();
       }else{
-        const contentType=String(reply.headers.get("Content-Type")||"").split(";")[0].trim().toLowerCase();
-        if(!reply.ok||contentType!=="text/csv"){
-          const error=contentType==="application/json"?await reply.json().catch(()=>({})):{};
-          throw Error(error.error||error.message||"地址簿导出失败，HTTP "+reply.status);
-        }
-        const blob=await reply.blob();
+        const blob=await readCSVResponse(reply,"地址簿导出失败");
         if(!current())return;
-        const url=URL.createObjectURL(blob);
-        try{
-          const link=document.createElement("a");
-          link.href=url;link.download="rustdesk-addressbook.csv";
-          document.body.append(link);link.click();link.remove();
-        }finally{URL.revokeObjectURL(url);}
+        downloadCSV(blob,"rustdesk-addressbook.csv");
         state.modal=null;render();toast("CSV 文件已生成");
       }
     }catch(err){if(current())toast(err.name==="AbortError"?"请求超时，请检查地址簿后再重试":err.message,true);}
@@ -4168,34 +4175,48 @@
       const params=new URLSearchParams();
       if(state.query)params.set("search",state.query);
       const route="/peer/export"+(params.toString()?"?"+params:"");
+      const epoch=accountEpoch,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),120000);
       try{
         const reply=await fetch(API+route,{
           headers:{"api-token":state.token,"Accept":"text/csv"},
-          cache:"no-store",credentials:"same-origin"
+          cache:"no-store",credentials:"same-origin",signal:controller.signal
         });
-        if(!reply.ok)throw Error("设备导出失败，HTTP "+reply.status);
-        const data=await reply.blob(),url=URL.createObjectURL(data);
-        try{
-          const link=document.createElement("a");
-          link.href=url;link.download="rustdesk-devices.csv";
-          document.body.append(link);link.click();link.remove();
-        }finally{URL.revokeObjectURL(url);}
+        if(epoch!==accountEpoch)return;
+        const data=await readCSVResponse(reply,"设备导出失败");
+        if(epoch!==accountEpoch)return;
+        downloadCSV(data,"rustdesk-devices.csv");
         toast("设备清单 CSV 已生成");
-      }catch(error){toast(error.message,true);}
+      }catch(error){
+        if(epoch===accountEpoch)toast(error.name==="AbortError"?"设备导出超时，请重试":error.message,true);
+      }finally{clearTimeout(timer);}
       return;
     }
     if(a==="audit-export"){
       state.modal={kind:"audit-export",kindName:el.dataset.id};render();return;
     }
     if(a==="audit-export-submit"){
-      if(state.modal?.kind!=="audit-export")return;
+      const m=state.modal,epoch=accountEpoch;
+      if(m?.kind!=="audit-export"||m.saving)return;
       const filters={};
       for(const name of ["from_date","to_date","peer_id","from_peer","action"]){
         const value=document.getElementById("audit-filter-"+name)?.value?.trim();
         if(value)filters[name]=value;
       }
-      const kind=state.modal.kindName;
-      state.modal=null;render();await exportAudit(kind,filters);
+      if(filters.from_date&&filters.to_date&&filters.from_date>filters.to_date){
+        toast("开始日期不能晚于结束日期",true);return;
+      }
+      const current=()=>epoch===accountEpoch&&state.modal===m;
+      const updateControls=()=>{
+        const button=document.querySelector('[data-action="audit-export-submit"]');
+        if(button){button.disabled=m.saving;button.textContent=m.saving?"正在生成…":"下载 CSV";}
+        document.getElementById("modal-overlay")?.querySelectorAll('[data-action="close-modal"],.drawer-body input,.drawer-body select,.drawer-body button').forEach(control=>{control.disabled=m.saving;});
+      };
+      m.saving=true;updateControls();
+      try{
+        if(await exportAudit(m.kindName,filters,current)&&current()){
+          state.modal=null;render();
+        }
+      }finally{m.saving=false;if(current())updateControls();}
       return;
     }
     if(a==="captcha"){await captcha();render();return;}
