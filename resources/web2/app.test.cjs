@@ -1013,3 +1013,21 @@ test("shared devices and search results render before optional status requests c
   assert.equal(results.children[0],first);
   assert.equal(indicator.className,"device-status-dot online");
 });
+
+test("WebClient retains search results when either device directory fails",async()=>{
+  for(const failing of ["/my/peer/list","/shared_devices/list"]){
+    const app=fixture({token:"session-token",beforeRequest(endpoint,_options,url){
+      if(!url.searchParams.has("keyword")&&!url.searchParams.has("search"))return;
+      if(endpoint===failing)return {ok:false,status:503,async json(){return {message:"Service unavailable"};}};
+      if(endpoint==="/my/peer/list"||endpoint==="/shared_devices/list")return responseData({list:[{id:"available-device",alias:"Available"}],total:1});
+    }});
+    await app.settle();
+    app.elements.get("v2-device-query").value="device";
+    await app.elements.get("v2-search-device").listeners.click();
+    const target=app.elements.get("v2-device-results");
+    assert.equal(target.children.length,2);
+    assert.match(target.children[0].textContent,/暂时无法搜索/);
+    assert.equal(target.children[1].className,"webclient-search-result");
+    assert.match(target.children[1].children[0].children[0].href,/available-device/);
+  }
+});

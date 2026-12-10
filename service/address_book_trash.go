@@ -23,7 +23,8 @@ func ListTrashedAddressBooks(ownerID uint, page,pageSize uint) ([]TrashedAddress
 	var total int64
 	if err:=query.Count(&total).Error;err!=nil{return nil,0,err}
 	var entries []model.AddressBook
-	if err:=query.Order("deleted_at DESC, row_id DESC").
+	if err:=query.Select("row_id,id,alias,hostname,collection_id,deleted_at").
+		Order("deleted_at DESC, row_id DESC").
 		Scopes(Paginate(page,pageSize)).Find(&entries).Error;err!=nil{return nil,0,err}
 	rows:=make([]TrashedAddressBook,0,len(entries))
 	for _,entry:=range entries{
@@ -40,6 +41,7 @@ func ListTrashedAddressBooks(ownerID uint, page,pageSize uint) ([]TrashedAddress
 func RestoreAddressBookEntry(ownerID,rowID uint) error {
 	if ownerID==0||rowID==0{return errors.New("account and entry IDs are required")}
 	return DB.Transaction(func(tx *gorm.DB) error {
+		if err:=lockAddressBookOwner(tx,ownerID,0);err!=nil{return err}
 		var entry model.AddressBook
 		if err:=tx.Unscoped().Where("row_id = ? AND user_id = ?",rowID,ownerID).
 			First(&entry).Error;err!=nil{return err}

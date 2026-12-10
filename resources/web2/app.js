@@ -943,19 +943,34 @@
     if(!state.token){target.textContent="登录后可搜索名下设备及共享设备。";return;}
     target.textContent="正在搜索设备…";
     try{
-      const [owned,shared]=await Promise.all([
+      const results=await Promise.allSettled([
         request("/my/peer/list?page=1&page_size=30&keyword="+encodeURIComponent(term)),
         request("/shared_devices/list?page=1&page_size=30&search="+encodeURIComponent(term))
       ]);
       if(sequence!==lookupSequence||token!==state.token)return;
+      const failed=results.filter(result=>result.status==="rejected");
+      if(failed.length===results.length)throw failed[0].reason;
       const devices=new Map();
-      for(const peer of [...(owned.list||[]),...(shared.list||[])]){
+      for(const peer of results.flatMap(result=>result.status==="fulfilled"?result.value?.list||[]:[])){
         if(peer.id&&!devices.has(String(peer.id)))devices.set(String(peer.id),peer);
       }
       const found=[...devices.values()];
       const indicators=[];
       target.replaceChildren();
-      if(!found.length){target.textContent="没有找到匹配的设备，请尝试其他信息。";return;}
+      if(failed.length){
+        const warning=document.createElement("div");
+        warning.setAttribute("role","status");
+        warning.textContent=results[0].status==="rejected"?"暂时无法搜索名下设备，以下为共享设备搜索结果。":"暂时无法搜索共享设备，以下为名下设备搜索结果。";
+        target.append(warning);
+      }
+      if(!found.length){
+        if(!failed.length)target.textContent="没有找到匹配的设备，请尝试其他信息。";
+        else{
+          const empty=document.createElement("div");empty.textContent="当前可用的设备列表中没有匹配项。";
+          target.append(empty);
+        }
+        return;
+      }
       for(const peer of found){
         const row=document.createElement("div");row.className="webclient-search-result";
         const detail=document.createElement("a");

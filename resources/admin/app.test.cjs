@@ -2160,7 +2160,8 @@ test("concurrent page loads await the same directory lookup",async()=>{
   await app.events.click({target:{closest:()=>({dataset:{view:"devices"}})}});
   await waiting;
   const second=app.hooks.load();await app.settle();
-  assert.equal(app.hooks.state.loading,true);
+  assert.equal(app.hooks.state.loading,false);
+  assert.match(app.root.innerHTML,/workstation/);
   assert.equal(app.calls.filter(c=>c.endpoint==="/device_group/list"&&c.query.includes("page_size=200")).length,1);
   finish({ok:true,status:200,async json(){return {code:0,data:{list:[{id:44,name:"Engineering group"}],total:1}};}});
   await second;
@@ -2581,4 +2582,64 @@ test("picker Enter search respects composition and cancels the delayed request",
   assert.equal(count(),before+1);
   assert.equal([...timers.values()].filter(timer=>timer.ms===250).length,0);
   assert.match(picker.results.innerHTML,/data-id="1"/);
+});
+
+test("shared devices remain visible while the sources endpoint is pending",async()=>{
+  const app=createConsole();await app.settle();
+  let finish;
+  app.fixtures["/shared_devices/list"]={list:[{id:"shared-early",alias:"Available shared device"}],total:1};
+  app.behavior.beforeRequest=endpoint=>endpoint==="/shared_devices/sources"?new Promise(resolve=>{finish=resolve;}):undefined;
+  await app.open("shared");
+  assert.equal(typeof finish,"function");
+  assert.equal(app.hooks.state.loading,false);
+  assert.equal(app.hooks.state.sharedSourcesLoading,true);
+  assert.match(app.root.innerHTML,/Available shared device/);
+  finish(responseData({sources:[{id:7,type:"group",name:"Support team"}]}));
+  await app.settle();await app.settle();
+  assert.equal(app.hooks.state.sharedSourcesLoading,false);
+  assert.match(app.root.innerHTML,/Support team/);
+});
+
+test("device list renders while name and presence lookups are pending",async()=>{
+  const app=createConsole(true);await app.settle();
+  let names,status;
+  app.fixtures["/peer/list"]={list:[{row_id:4,id:"device-early",alias:"Available device",group_id:44}],total:1};
+  app.behavior.beforeRequest=(endpoint,_options,url)=>{
+    if(endpoint==="/device_group/list"&&url.searchParams.get("page_size")==="200")return new Promise(resolve=>{names=resolve;});
+    if(endpoint==="/geoip/lookup")return new Promise(resolve=>{status=resolve;});
+  };
+  await app.open("devices");
+  assert.equal(typeof names,"function");
+  assert.equal(typeof status,"function");
+  assert.equal(app.hooks.state.loading,false);
+  assert.match(app.root.innerHTML,/Available device/);
+  status(responseData({device_status:{"device-early":true}}));
+  await app.settle();
+  assert.match(app.root.innerHTML,/device-status-dot online/);
+  names(responseData({list:[{id:44,name:"Engineering group"}],total:1}));
+  await app.settle();await app.settle();
+  assert.match(app.root.innerHTML,/Engineering group/);
+});
+
+test("table search waits for input method composition to finish",async()=>{
+  let nextTimer=0;
+  const timers=new Map();
+  const app=createConsole(true,{}, {},{
+    setTimeout(fn,ms){const id=++nextTimer;timers.set(id,{fn,ms});return id;},
+    clearTimeout(id){timers.delete(id);}
+  });
+  await app.settle();await app.open("devices");
+  const input={id:"table-search",value:"办",classList:{contains:()=>false}};
+  const before=app.calls.filter(call=>call.endpoint==="/peer/list").length;
+  app.events.input({target:input,isComposing:true});
+  assert.equal([...timers.values()].filter(timer=>timer.ms===350).length,0);
+  input.value="办公室";
+  app.events.compositionend({target:input});
+  const pending=[...timers.entries()].filter(([,timer])=>timer.ms===350);
+  assert.equal(pending.length,1);
+  for(const [id,timer] of pending){timers.delete(id);timer.fn();}
+  await app.settle();await app.settle();
+  const calls=app.calls.filter(call=>call.endpoint==="/peer/list");
+  assert.equal(calls.length,before+1);
+  assert.equal(new URLSearchParams(calls.at(-1).query).get("keyword"),"办公室");
 });

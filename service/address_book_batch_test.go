@@ -1,9 +1,11 @@
 package service
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"gorm.io/gorm"
 )
 
 func TestBatchRestoreAndPurgeAddressBooksAreAtomic(t *testing.T) {
@@ -72,5 +74,71 @@ func TestBatchRestoreAndPurgeAddressBooksAreAtomic(t *testing.T) {
 	if err := DB.Model(&model.AddressBook{}).Where("row_id = ?", conflict.RowId).
 		Count(&active).Error; err != nil || active != 1 {
 		t.Fatalf("batch permanent deletion affected active entry: %d %v", active, err)
+	}
+}
+
+func TestBatchRestoreRejectsDuplicateArchivedDeviceIDs(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.AddressBook{}, &model.AddressBookCollection{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := seedGroups(t)["member"]
+	entries := []model.AddressBook{
+		{Id: "same-device", UserId: owner.Id, Tags: []byte("[]")},
+		{Id: "same-device", UserId: owner.Id, Tags: []byte("[]")},
+	}
+	for i := range entries {
+		if err := DB.Create(&entries[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := DB.Delete(&entries[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := BatchRestoreAddressBookEntries(owner.Id, []uint{entries[0].RowId, entries[1].RowId}); err == nil {
+		t.Fatal("duplicate archived devices were restored")
+	}
+	var active int64
+	if err := DB.Model(&model.AddressBook{}).Where("user_id = ?", owner.Id).Count(&active).Error; err != nil || active != 0 {
+		t.Fatalf("duplicate restore changed active entries: %d %v", active, err)
+	}
+}
+
+func TestBatchRestoreUsesBoundedValidationQueries(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.AddressBook{}, &model.AddressBookCollection{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := seedGroups(t)["member"]
+	collection := model.AddressBookCollection{UserId: owner.Id, Name: "Test collection"}
+	if err := DB.Create(&collection).Error; err != nil {
+		t.Fatal(err)
+	}
+	entries := make([]model.AddressBook, 100)
+	for i := range entries {
+		entries[i] = model.AddressBook{Id: fmt.Sprintf("desk-%04d", i), UserId: owner.Id, CollectionId: collection.Id, Tags: []byte("[]")}
+	}
+	if err := DB.CreateInBatches(&entries, 40).Error; err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]uint, len(entries))
+	for i, entry := range entries {
+		ids[i] = entry.RowId
+	}
+	if err := DB.Where("row_id IN ?", ids).Delete(&model.AddressBook{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	queries := 0
+	if err := DB.Callback().Query().Before("gorm:query").Register("test:trash_restore_queries", func(*gorm.DB) {
+		queries++
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer DB.Callback().Query().Remove("test:trash_restore_queries")
+	if count, err := BatchRestoreAddressBookEntries(owner.Id, ids); err != nil || count != len(ids) {
+		t.Fatalf("restore count %d: %v", count, err)
+	}
+	if queries > 5 {
+		t.Fatalf("batch restore performed %d validation queries, want at most 5", queries)
 	}
 }

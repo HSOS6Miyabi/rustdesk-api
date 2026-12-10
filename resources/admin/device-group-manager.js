@@ -12,12 +12,13 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
   function rerenderPreservingSearch() {
     const focused = document.activeElement?.id === "device-group-query";
     const start = focused ? document.activeElement.selectionStart : null;
+    const end = focused ? document.activeElement.selectionEnd : null;
     render();
     if (focused) {
       const field = document.getElementById("device-group-query");
       if (field) {
         field.focus();
-        if (Number.isInteger(start)) field.setSelectionRange(Math.min(start,field.value.length),Math.min(start,field.value.length));
+        if (Number.isInteger(start)) field.setSelectionRange(Math.min(start,field.value.length),Math.min(end??start,field.value.length));
       }
     }
   }
@@ -52,8 +53,29 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
     }
     if (manager() !== m || m.serial !== serial) return;
     m.loading = false;
+    const ids=[...new Set(m.rows.map(row=>String(row.id||"").trim()).filter(Boolean))];
+    for(const id of ids)state.devicePresence[id]=null;
     rerenderPreservingSearch();
     syncSelection(m);
+    if(ids.length)void enrichPresence(m,serial,ids);
+  }
+
+  async function enrichPresence(m,serial,ids) {
+    try {
+      const reply=await request("/geoip/lookup","POST",{device_ids:ids});
+      if(manager()!==m||m.serial!==serial)return;
+      const statuses=reply.device_status||{};
+      for(const id of ids)state.devicePresence[id]=Object.prototype.hasOwnProperty.call(statuses,id)?statuses[id]===true:null;
+      const drawer=document.querySelector(".drawer-device-group");
+      for(const node of drawer?.querySelectorAll(".device-group-identity [data-device-id]")||[]){
+        const dot=node.querySelector(".device-status-dot");
+        if(!dot)continue;
+        const active=state.devicePresence[node.dataset.deviceId];
+        const label=active===true?"在线":active===false?"离线":"状态暂不可用";
+        dot.className="device-status-dot "+(active===true?"online":active===false?"offline":"unknown");
+        dot.setAttribute("aria-label",label);dot.title=label;
+      }
+    }catch{/* Selection remains available when presence lookup fails. */}
   }
 
   async function open(id) {
@@ -95,7 +117,7 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
       const groupName = row.group_id ? (isMember?name:referenceText('device_group',row.group_id)) : '未分组';
       return '<tr>'+(canEdit?'<td class="device-group-check"><input type="checkbox" class="device-group-selected" value="'+esc(rowID)+'" '+
         (m.selected.has(rowID)?'checked ':'')+(disabled?'disabled ':'')+'aria-label="选择设备 '+esc(row.id)+'"></td>':'')+
-        '<td><div class="device-group-identity"><span>'+deviceStatusDot(row.id)+esc(nameText)+'</span><small>'+esc(row.id)+'</small></div></td>'+
+        '<td><div class="device-group-identity"><span data-device-id="'+esc(String(row.id||"").trim())+'">'+deviceStatusDot(row.id)+esc(nameText)+'</span><small>'+esc(row.id)+'</small></div></td>'+
         '<td data-label="操作系统">'+esc(row.os||'—')+'</td>'+
         '<td data-label="设备用户">'+esc(row.username||'—')+'</td>'+
         '<td data-label="当前分组"><span class="device-group-current'+(adding&&!isMember&&row.group_id?' moving':'')+'">'+esc(groupName)+'</span></td>'+
@@ -108,8 +130,8 @@ window.RustDeskDeviceGroupManager = function createDeviceGroupManager(deps) {
           '<th>设备名称 / ID</th><th>操作系统</th><th>设备用户</th><th>当前分组</th><th>最近在线</th></tr></thead><tbody>'+tableRows+'</tbody></table></div>':
           '<div class="device-group-empty">'+(m.error?'无法显示设备':'没有匹配的设备')+'</div>')+
       '<div class="device-group-pager"><span>第 '+m.page+' / '+currentPageCount(m)+' 页</span><div class="device-group-page-buttons">'+
-      '<button type="button" class="btn btn-sm" data-action="device-group-page" data-page="prev" '+(m.page<=1||m.loading?'disabled':'')+'>上一页</button>'+ 
-      '<button type="button" class="btn btn-sm" data-action="device-group-page" data-page="next" '+(m.page>=currentPageCount(m)||m.loading?'disabled':'')+'>下一页</button></div></div>'+
+      '<button type="button" class="btn btn-sm" data-action="device-group-page" data-page="prev" '+(m.page<=1||m.loading||m.busy?'disabled':'')+'>上一页</button>'+ 
+      '<button type="button" class="btn btn-sm" data-action="device-group-page" data-page="next" '+(m.page>=currentPageCount(m)||m.loading||m.busy?'disabled':'')+'>下一页</button></div></div>'+
       '<p class="device-group-note">'+(adding?'已在其他分组的设备将转移至当前分组；设备原有的所有者和登记记录保持不变。':'移出分组仅取消设备的分组关系，不删除设备。')+'</p></div>';
     const footer = (canEdit?'<div class="device-group-selection-count" role="status">已选择 '+selectedCount+' 台设备</div>':'')+
       '<button type="button" class="btn" data-action="close-modal">关闭</button>'+ 
