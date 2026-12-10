@@ -3504,6 +3504,12 @@ test("object picker controls remain reachable in short viewports",async()=>{
       const dialog=page.locator(".picker-dialog");
       assert.ok(await dialog.evaluate(node=>node.scrollHeight>node.clientHeight&&getComputedStyle(node).overflowY==="auto"));
       await page.locator(".picker-query").fill("账户");
+      if(viewport.width===667){
+        const input=await page.locator(".picker-query").boundingBox();
+        const button=await page.locator(".picker-dialog-toolbar button").boundingBox();
+        assert.ok(input&&button&&Math.abs(input.y-button.y)<=1&&Math.abs(input.height-button.height)<=1,
+          "picker search input and button must align vertically");
+      }
       await page.locator(".picker-dialog-toolbar button").click();
       await page.locator(".picker-result").last().click();
       await page.locator(".picker-dialog-footer button").click();

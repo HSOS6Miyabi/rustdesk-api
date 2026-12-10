@@ -1661,6 +1661,10 @@
     autoFitTableColumns(handle.dataset.column);
   });
   document.addEventListener("keydown",event=>{
+    if(event.key==="Enter"&&!event.isComposing&&event.keyCode!==229&&event.target.classList?.contains("picker-query")){
+      const picker=event.target.closest(".picker-dialog");
+      if(picker){event.preventDefault();lookupPicker(picker);return;}
+    }
     const top=root.querySelector(".picker-overlay")||root.querySelector("#modal-overlay");
     if(top&&event.key==="Escape"){
       event.preventDefault();event.stopPropagation();
@@ -2661,6 +2665,7 @@
   }
   async function lookupPicker(picker,startPage=1,direction=1){
     if(!picker||!picker.isConnected||picker.dataset.picker==="all")return;
+    clearTimeout(picker.searchTimer);
     const epoch=accountEpoch,kind=picker.dataset.picker,q=picker.querySelector(".picker-query")?.value.trim()||"";
     const results=picker.querySelector(".picker-results");
     if(!results)return;
@@ -2671,6 +2676,10 @@
     const singleUserID=directoryUser&&/^[1-9]$/.test(q);
     if((directoryUser||directoryDevice)&&q.length<2&&!singleUserID){results.textContent=directoryUser?"请输入至少两个字符或用户编号搜索用户":"请输入至少两个字符搜索设备";return;}
     let page=startPage,hasNext=false,hasPrevious=false;
+    const transferOwner=kind==="user"&&state.modal?.kind==="transfer-device"?String(state.modal.device.user_id):null;
+    const eligibleRows=rows=>transferOwner===null?rows:rows.filter(item=>String(item.id)!==transferOwner&&
+      (item.status===undefined||Number(item.status)===1));
+    const current=()=>epoch===accountEpoch&&picker.isConnected&&Number(picker.dataset.sequence)===sequence;
     results.textContent="正在搜索…";
     try{
       let rows=[];
@@ -2693,7 +2702,7 @@
           if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
           const batch=Array.isArray(data)?data:data?.list||[];
           hasNext=!directoryDevice&&!Array.isArray(data)&&batch.length>0&&page*pageSize<Number(data?.total||0);
-          rows=filter?batch:batch.filter(item=>[item.id,item.row_id,item.device_id,item.hostname,item.name,item.alias,item.username,item.nickname,item.email,item.status].some(value=>String(value??"").toLowerCase().includes(normalized)));
+          rows=eligibleRows(filter?batch:batch.filter(item=>[item.id,item.row_id,item.device_id,item.hostname,item.name,item.alias,item.username,item.nickname,item.email,item.status].some(value=>String(value??"").toLowerCase().includes(normalized))));
           if(rows.length||(direction>0?!hasNext:page<=1))break;
           page+=direction;
         }
@@ -2705,21 +2714,10 @@
             const name=[row.alias,row.hostname].map(v=>String(v||"").trim()).find(v=>v&&v!==id);
             state.deviceNames[id]=name||id;
           }
-          const ids=[...new Set(rows.map(row=>String(row.id||"")).filter(Boolean))].slice(0,100);
-          try{
-            const reply=await request("/geoip/lookup","POST",{device_ids:ids});
-            if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
-            for(const id of ids)state.devicePresence[id]=Object.prototype.hasOwnProperty.call(reply.device_status||{},id)?reply.device_status[id]===true:null;
-            Object.assign(state.deviceNames,reply.device_names||{});
-          }catch{}
         }
-
       }
-      if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
-      if(kind==="user"&&state.modal?.kind==="transfer-device"){
-        rows=rows.filter(item=>String(item.id)!==String(state.modal.device.user_id)&&
-          (item.status===undefined||Number(item.status)===1));
-      }
+      if(!current())return;
+      rows=eligibleRows(rows);
       results.innerHTML=rows.length?rows.map(item=>{
         const id=kind==="trash_record"?item.row_id:item.id;
         const name=kind==="device"?[item.alias,item.hostname,item.username,item.os].filter(Boolean).join(" · "):
@@ -2734,8 +2732,28 @@
       }).join(""):'<p class="picker-empty">没有找到匹配项，请尝试其他关键词。</p>';
       if(hasNext||hasPrevious)results.innerHTML+='<div class="picker-page-actions">'+(hasPrevious?'<button type="button" class="btn btn-sm" data-action="picker-page" data-direction="-1" data-page="'+(page-1)+'">上一页</button>':"")+'<span>第 '+page+' 页</span>'+(hasNext?'<button type="button" class="btn btn-sm" data-action="picker-page" data-page="'+(page+1)+'">继续搜索</button>':"")+'</div>';
       hydrateAvatars(results);
+      if(kind==="device"&&rows.length){
+        const ids=[...new Set(rows.map(row=>String(row.id||"").trim()).filter(Boolean))].slice(0,100);
+        if(ids.length){
+          try{
+            const reply=await request("/geoip/lookup","POST",{device_ids:ids});
+            if(!current())return;
+            const statuses=reply.device_status||{};
+            for(const id of ids)state.devicePresence[id]=Object.prototype.hasOwnProperty.call(statuses,id)?statuses[id]===true:null;
+            Object.assign(state.deviceNames,reply.device_names||{});
+            for(const button of results.querySelectorAll?.(".picker-result")||[]){
+              const dot=button.querySelector(".device-status-dot");
+              if(!dot)continue;
+              const active=state.devicePresence[String(button.dataset.id||"").trim()];
+              const label=active===true?"在线":active===false?"离线":"状态暂不可用";
+              dot.className="device-status-dot "+(active===true?"online":active===false?"offline":"unknown");
+              dot.setAttribute("aria-label",label);dot.title=label;
+            }
+          }catch{/* Device selection remains available without presence data. */}
+        }
+      }
     }catch(err){
-      if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
+      if(!current())return;
       results.textContent=err.message;
     }
   }

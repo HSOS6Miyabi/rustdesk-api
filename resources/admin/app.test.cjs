@@ -2516,3 +2516,69 @@ test("collection picker delegates keyword filtering to the paginated API",async(
   assert.equal(calls.length,1);
   assert.equal(new URLSearchParams(calls[0].query).get("keyword"),"Remote collection");
 });
+
+test("device transfer picker skips pages containing only ineligible accounts",async()=>{
+  const app=createConsole(true);await app.settle();
+  app.hooks.state.modal={kind:"transfer-device",device:{user_id:1}};
+  app.behavior.beforeRequest=(endpoint,_options,url)=>{
+    if(endpoint!=="/user/list")return;
+    const page=Number(url.searchParams.get("page"));
+    return responseData({list:page===1?Array.from({length:100},(_,i)=>({id:i+1,username:"Account "+(i+1),status:i===0?1:2})):
+      [{id:101,username:"Available account",status:1}],total:101});
+  };
+  const picker=pickerFor("user","");
+  await app.hooks.lookupPicker(picker);
+  assert.match(picker.results.innerHTML,/data-id="101"/);
+  assert.doesNotMatch(picker.results.innerHTML,/data-id="1"/);
+  assert.match(picker.results.innerHTML,/第 2 页/);
+  assert.ok(app.calls.some(call=>call.endpoint==="/user/list"&&new URLSearchParams(call.query).get("page")==="2"));
+});
+
+test("device picker renders selectable results before presence lookup completes",async()=>{
+  const app=createConsole(true);await app.settle();
+  let finishPresence;
+  app.behavior.beforeRequest=(endpoint,_options)=>{
+    if(endpoint==="/peer/list")return responseData({list:[{id:"desk-picker",alias:"Picker device"}],total:1});
+    if(endpoint==="/geoip/lookup")return new Promise(resolve=>{finishPresence=resolve;});
+  };
+  const picker=pickerFor("device","desk");
+  const dot={setAttribute(key,value){this[key]=value;}};
+  picker.results.querySelectorAll=()=>[{dataset:{id:"desk-picker"},querySelector:()=>dot}];
+  const pending=app.hooks.lookupPicker(picker);
+  await app.settle();
+  assert.equal(typeof finishPresence,"function");
+  assert.match(picker.results.innerHTML,/data-id="desk-picker"/);
+  assert.match(picker.results.innerHTML,/device-status-dot unknown/);
+  finishPresence(responseData({device_status:{"desk-picker":true}}));
+  await pending;
+  assert.equal(dot.className,"device-status-dot online");
+  assert.equal(dot["aria-label"],"在线");
+});
+
+test("picker Enter search respects composition and cancels the delayed request",async()=>{
+  let timerID=0;
+  const timers=new Map();
+  const app=createConsole(true,{}, {}, {
+    setTimeout(fn,ms){const id=++timerID;timers.set(id,{fn,ms});return id;},
+    clearTimeout(id){timers.delete(id);}
+  });
+  await app.settle();
+  const picker=pickerFor("user_group","Office");
+  const input={value:"Office",classList:{contains:name=>name==="picker-query"},closest:selector=>selector===".picker-dialog"?picker:null};
+  picker.querySelector=selector=>selector===".picker-query"?input:picker.results;
+  app.behavior.beforeRequest=endpoint=>endpoint==="/group/list"?responseData({list:[{id:1,name:"Office"}],total:1}):undefined;
+  const count=()=>app.calls.filter(call=>call.endpoint==="/group/list").length;
+  const before=count();
+  app.events.input({target:input,isComposing:true});
+  app.events.keydown({target:input,key:"Enter",isComposing:true,preventDefault(){assert.fail("prevented IME completion");}});
+  assert.equal(count(),before);
+  app.events.compositionend({target:input});
+  assert.equal([...timers.values()].filter(timer=>timer.ms===250).length,1);
+  let prevented=false;
+  app.events.keydown({target:input,key:"Enter",preventDefault(){prevented=true;}});
+  assert.equal(prevented,true);
+  await app.settle();
+  assert.equal(count(),before+1);
+  assert.equal([...timers.values()].filter(timer=>timer.ms===250).length,0);
+  assert.match(picker.results.innerHTML,/data-id="1"/);
+});
