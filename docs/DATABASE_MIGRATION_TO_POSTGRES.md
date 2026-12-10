@@ -35,7 +35,7 @@ python3 scripts/convert_to_postgres.py \
   --output postgres-import.sql
 ```
 
-完成后会打印转换成功的数据表数量、记录数量及输出路径。文件包含建表语句、数据、普通索引、唯一索引、外键和自增序列的调整语句。
+完成后会打印转换成功的数据表数量、记录数量及输出路径。文件包含建表语句、数据、普通索引、唯一索引、外键和自增序列的调整语句。转换时会保留 MySQL/MariaDB 导出文件中的 `AUTO_INCREMENT` 和 SQLite 的 `sqlite_sequence` 计数，以免新记录重复使用已删除的编号。
 
 ## 三、从 SQLite 迁移
 
@@ -86,7 +86,7 @@ SELECT MAX(version) FROM versions;
 - 脚本仅接受 **MySQL/MariaDB SQL 导出文件**和 **SQLite 数据库文件**作为输入；不直接连接 MySQL 或 PostgreSQL。MySQL 数据应先使用 `mysqldump` 或 Navicat 导出。
 - 请使用空的 PostgreSQL 数据库，导入前不要启动 RustDesk API 让程序自动创建表。
 - 支持常见数值、字符、时间、布尔和二进制字段；同时转换主键、普通索引、唯一索引和常规外键。MySQL 的无符号整数使用能够容纳相应范围的 PostgreSQL 类型。
-- MySQL/MariaDB 的字符排序规则与 PostgreSQL 可能不同，特别是大小写敏感性。迁移后请检查用户名等唯一字段的实际比较行为。
+- MySQL/MariaDB 的字符排序规则与 PostgreSQL 可能不同，特别是大小写敏感性。迁移后请检查用户名等唯一字段的实际比较行为。SQLite 索引采用非 `BINARY` 排序规则时，转换工具会报告错误，需要先确认目标数据库中对应的排序规则。
 - 某些数据库特有功能，例如存储过程、触发器、视图、生成列、部分索引，以及 MySQL 的 `ON UPDATE` 自动更新时间字段，没有直接等价的转换。遇到这类结构时，脚本会停止并报告原因，避免静默遗漏。
 - MySQL 允许的零日期在 PostgreSQL 中无效。发现此类数据时，需要先在来源数据库中核实和修正，随后重新导出。
 - 超出 PostgreSQL `BIGINT` 范围的 MySQL 无符号自增编号需要单独处理序列范围；历史编号本身会保存在 `NUMERIC(20,0)` 字段中。

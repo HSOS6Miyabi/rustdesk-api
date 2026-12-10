@@ -298,11 +298,24 @@ def index_name(table: str, name: str, used: set[str]) -> str:
     return ident(candidate)
 
 
+def mysql_sequence_watermark(options: str) -> int:
+    """Return the last allocated ID implied by a table's AUTO_INCREMENT option."""
+    unquoted = re.sub(r"""'(?:\\.|''|[^'\\])*'|"(?:\\.|""|[^"\\])*"|\x60(?:\x60\x60|[^\x60])*\x60""", '', options)
+    match = re.search(r'(?i)(?:^|\s)AUTO_INCREMENT\s*=\s*(\d+)(?=\s|$)', unquoted)
+    if not match:
+        return 0
+    value = max(0, int(match.group(1)) - 1)
+    if value > 2**63 - 1:
+        raise ConversionError('AUTO_INCREMENT exceeds the PostgreSQL sequence range')
+    return value
+
+
 def convert_mysql(stream: TextIO, out: TextIO) -> tuple[int, int]:
     tables: dict[str, list[tuple[str, str, bool]]] = {}
     indexes: list[str] = []
     fks: list[str] = []
     sequences: list[tuple[str, str]] = []
+    watermarks: dict[str, int] = {}
     used_index_names: set[str] = set()
     rows_count = 0
     out.write('BEGIN;\nSET client_encoding = \'UTF8\';\nSET standard_conforming_strings = on;\n\n')
@@ -401,6 +414,8 @@ def convert_mysql(stream: TextIO, out: TextIO) -> tuple[int, int]:
                     sequences.append((name, col_name))
             if not cols:
                 raise ConversionError(f'Table has no supported columns: {name}')
+            if any(table == name for table, _ in sequences):
+                watermarks[name] = mysql_sequence_watermark(options)
             if primary:
                 lines.append('PRIMARY KEY (' + ', '.join(primary) + ')')
             out.write(f'CREATE TABLE {ident(name)} (\n    ' + ',\n    '.join(lines) + '\n);\n')
@@ -455,17 +470,21 @@ def convert_mysql(stream: TextIO, out: TextIO) -> tuple[int, int]:
         out.write('\n' + '\n'.join(indexes) + '\n')
     if fks:
         out.write('\n' + '\n'.join(fks) + '\n')
-    emit_sequences(out, sequences)
+    emit_sequences(out, sequences, watermarks)
     out.write('\nCOMMIT;\n')
     return len(tables), rows_count
 
 
-def emit_sequences(out: TextIO, sequences: list[tuple[str, str]]) -> None:
+def emit_sequences(out: TextIO, sequences: list[tuple[str, str]], watermarks: dict[str, int] | None = None) -> None:
     for table, col in sequences:
-        # pg_get_serial_sequence works for both serial and identity columns.
+        high = (watermarks or {}).get(table, 0)
+        if high < 0 or high > 2**63 - 1:
+            raise ConversionError(f'Invalid sequence watermark for {table}')
+        called = 'TRUE' if high > 0 else f'EXISTS (SELECT 1 FROM {ident(table)} WHERE {ident(col)} >= 1)'
+        # Keep the source allocation counter, including IDs of deleted rows.
         out.write(f'SELECT setval(pg_get_serial_sequence({literal(ident(table))}, {literal(col)}), '
-                  f'GREATEST(COALESCE((SELECT MAX({ident(col)})::bigint FROM {ident(table)}), 1), 1), '
-                  f'(SELECT COUNT(*) > 0 FROM {ident(table)}));\n')
+                  f'GREATEST(COALESCE((SELECT MAX({ident(col)})::bigint FROM {ident(table)}), 1), {max(high, 1)}), '
+                  f'{called});\n')
 
 
 def sqlite_type(original: str) -> tuple[str, bool]:
@@ -549,6 +568,12 @@ def convert_sqlite(source: Path, out: TextIO, batch_size: int = 250) -> tuple[in
         if unsupported:
             raise ConversionError(f'Unsupported SQLite object: {unsupported[0]}')
         tables = [(name, ddl) for name, kind, ddl in entries if kind == 'table']
+        watermarks: dict[str, int] = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'").fetchone():
+            for name, seq in db.execute('SELECT name, seq FROM sqlite_sequence'):
+                if not isinstance(seq, int) or seq < 0:
+                    raise ConversionError(f'Invalid SQLite sequence watermark for {name}')
+                watermarks[name] = seq
         if not tables:
             raise ConversionError('No SQLite tables found')
         indexes: list[str] = []
@@ -591,13 +616,16 @@ def convert_sqlite(source: Path, out: TextIO, batch_size: int = 250) -> tuple[in
                 if partial:
                     raise ConversionError(f'Partial SQLite index unsupported: {table}.{idx_name}')
                 quoted_idx = '"' + idx_name.replace('"', '""') + '"'
-                cols = db.execute(f'PRAGMA index_info({quoted_idx})').fetchall()
+                cols = [c for c in db.execute(f'PRAGMA index_xinfo({quoted_idx})') if c[5]]
                 if not cols or any(c[2] is None for c in cols):
                     raise ConversionError(f'Expression SQLite index unsupported: {table}.{idx_name}')
+                if any(c[4].upper() != 'BINARY' for c in cols):
+                    raise ConversionError(f'Unsupported SQLite index collation: {table}.{idx_name}')
                 if origin == 'pk':
                     continue
                 new_name = index_name(table, idx_name if not idx_name.startswith('sqlite_autoindex_') else 'uidx_' + table + '_' + str(seq), used_indexes)
-                indexes.append(f'CREATE {"UNIQUE " if unique else ""}INDEX {new_name} ON {ident(table)} ({", ".join(ident(c[2]) for c in cols)});')
+                keycols = ', '.join(ident(c[2]) + (' DESC' if c[3] else '') for c in cols)
+                indexes.append(f'CREATE {"UNIQUE " if unique else ""}INDEX {new_name} ON {ident(table)} ({keycols});')
             groups: dict[int, list[tuple]] = defaultdict(list)
             for row in db.execute(f'PRAGMA foreign_key_list({escaped})'):
                 groups[row[0]].append(row)
@@ -606,7 +634,14 @@ def convert_sqlite(source: Path, out: TextIO, batch_size: int = 250) -> tuple[in
                 ref = group[0][2]
                 delete_action = group[0][6].upper()
                 update_action = group[0][5].upper()
-                fks.append(f'ALTER TABLE {ident(table)} ADD FOREIGN KEY (' + ', '.join(ident(x[3]) for x in group) + f') REFERENCES {ident(ref)} (' + ', '.join(ident(x[4]) for x in group) + f') ON UPDATE {update_action} ON DELETE {delete_action};')
+                referenced = [x[4] for x in group]
+                if all(col is None for col in referenced):
+                    target = ident(ref)
+                elif any(col is None for col in referenced):
+                    raise ConversionError(f'Mixed implicit and explicit foreign key columns in {table}')
+                else:
+                    target = ident(ref) + ' (' + ', '.join(ident(col) for col in referenced) + ')'
+                fks.append(f'ALTER TABLE {ident(table)} ADD FOREIGN KEY (' + ', '.join(ident(x[3]) for x in group) + f') REFERENCES {target} ON UPDATE {update_action} ON DELETE {delete_action};')
         rowcount = 0
         for table, cols in types.items():
             projection = ', '.join(ident(c[0]) for c in cols)
@@ -619,7 +654,7 @@ def convert_sqlite(source: Path, out: TextIO, batch_size: int = 250) -> tuple[in
             out.write('\n' + '\n'.join(indexes) + '\n')
         if fks:
             out.write('\n' + '\n'.join(fks) + '\n')
-        emit_sequences(out, sequences)
+        emit_sequences(out, sequences, watermarks)
         out.write('\nCOMMIT;\n')
         db.execute('ROLLBACK')
         return len(tables), rowcount

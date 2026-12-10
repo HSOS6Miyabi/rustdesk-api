@@ -22,10 +22,9 @@
     window.addEventListener("pageshow",()=>{serverSettings.open=false;});
   }
   function updateDeviceIdentity(){
-    el("v2-native-client").title=state.activeName||"RustDesk 远程桌面";
+    if(!firstClientInUse)firstClient.title=state.activeName||"RustDesk 远程桌面";
   }
   config.id.addEventListener("input",()=>{state.activeName="";state.autoConnect=false;updateDeviceIdentity();});
-  updateDeviceIdentity();
   el("v2-webrtc").checked=sessionStorage.getItem("rustdesk.webclient.webrtc")!=="N";
   function message(text){el("v2-message").textContent=text;}
   const stage=document.querySelector(".stage");
@@ -44,11 +43,18 @@
   }
   let firstClientInUse=false;
   let activeSessionKey="";
+  updateDeviceIdentity();
+  function resetPerformanceStatus(text){
+    performanceStatus.textContent=text;
+    delete performanceStatus.dataset.slow;
+    performanceStatus.title="";
+  }
   function showSession(key){
     const chosen=sessions.get(key);
     if(!chosen)return;
+    if(activeSessionKey!==key)resetClipboardInteraction();
     activeSessionKey=key;
-    el("v2-performance-status").textContent="连接后显示帧率与浏览器视频处理时间。";
+    resetPerformanceStatus("连接后显示帧率与浏览器视频处理时间。");
     config.id.value=chosen.id;
     config.host.value=chosen.host;
     config.key.value=chosen.key;
@@ -85,10 +91,14 @@
       activeSessionKey="";
       const next=sessions.keys().next().value;
       if(next)showSession(next);
-      else {emptySession.hidden=false;renderSessionTabs();syncClipboardSession();}
+      else {
+        resetClipboardInteraction();
+        emptySession.hidden=false;renderSessionTabs();syncClipboardSession();
+      }
+      if(!sessions.size||nativeFullscreen)void exitFullscreen();
     }else renderSessionTabs();
     message(sessions.size?"已断开："+session.name:"当前连接已关闭，可以创建新的连接标签。");
-    if(!sessions.size)el("v2-performance-status").textContent="连接远程设备后显示画面性能。";
+    if(!sessions.size)resetPerformanceStatus("连接远程设备后显示画面性能。");
   }
   function renderSessionTabs(){
     sessionTabs.replaceChildren();
@@ -225,6 +235,23 @@
   const progressClose=el("v2-clipboard-progress-close");
   let clipboardTransfer=null;
   let clipboardEnabled=true,clipboardReadGranted=false,pendingRemoteText=null;
+  let clipboardEpoch=0,fileSelectionContext=null;
+  function clipboardContext(){
+    return {session:clipboardSession(),epoch:clipboardEpoch};
+  }
+  function currentClipboardContext(context){
+    return !!context?.session&&clipboardEnabled&&context.epoch===clipboardEpoch&&context.session===clipboardSession();
+  }
+  function resetClipboardInteraction(){
+    clipboardEpoch++;
+    pendingRemoteText=null;
+    fileSelectionContext=null;
+    clipboardCopyButton.hidden=true;
+    clipboardTextInput.value="";
+    clipboardTextInput.hidden=true;
+    clipboardTextSendButton.hidden=true;
+    setClipboardStatus(clipboardEnabled?"剪贴板共享已开启。":"剪贴板共享已关闭。");
+  }
   let progressDismissed=false,progressTimer=null;
   function clearProgressTimer(){
     if(progressTimer!==null)window.clearTimeout?.(progressTimer);
@@ -259,7 +286,7 @@
       progressBar.setAttribute("aria-valuenow",String(percent));
     }
     if(stats)progressStats.textContent=stats;
-    if(complete)progressBar.value=100;
+    if(complete){progressBar.value=100;progressBar.setAttribute("aria-valuenow","100");}
   }
   function cancelClipboardDownload(text){
     const task=clipboardTransfer;
@@ -342,18 +369,21 @@
     return true;
   }
   window.__rustdeskReadHostClipboard=async source=>{
-    const current=clipboardSession();
-    if(!clipboardEnabled||!current||current.frame.contentWindow!==source)
+    const context=clipboardContext();
+    if(!currentClipboardContext(context)||context.session.frame.contentWindow!==source)
       return {available:false};
     const api=clipboardAPI();
     if(typeof api?.readText!=="function")return {available:false};
     try{
       const text=await api.readText();
+      if(!currentClipboardContext(context))return {available:false};
       clipboardReadGranted=true;
       return {available:true,text:String(text||"")};
     }catch{
-      clipboardReadGranted=false;
-      setClipboardStatus("浏览器没有授予剪贴板读取权限。可点击“粘贴本机文本”重试，或使用下方输入框。");
+      if(currentClipboardContext(context)){
+        clipboardReadGranted=false;
+        setClipboardStatus("浏览器没有授予剪贴板读取权限。可点击“粘贴本机文本”重试，或使用下方输入框。");
+      }
       return {available:false};
     }
   };
@@ -362,7 +392,9 @@
       setClipboardStatus("请先连接远程桌面并开启剪贴板共享。");
       return;
     }
-    const result=await window.__rustdeskReadHostClipboard(clipboardSession().frame.contentWindow);
+    const context=clipboardContext();
+    const result=await window.__rustdeskReadHostClipboard(context.session.frame.contentWindow);
+    if(!currentClipboardContext(context))return;
     if(result.available&&result.text){
       sendTextToRemote(result.text);
     }else{
@@ -411,15 +443,18 @@
     if(session)syncClipboardSession();
   };
   clipboardFileButton.addEventListener("click",()=>{
-    if(!clipboardEnabled||!clipboardSession())return;
+    const context=clipboardContext();
+    if(!currentClipboardContext(context)||context.session.mode!=="desktop")return;
+    fileSelectionContext=context;
     clipboardFileInput.click();
   });
   clipboardFileInput.addEventListener("change",()=>{
-    const current=clipboardSession();
+    const context=fileSelectionContext;
+    fileSelectionContext=null;
     const files=Array.from(clipboardFileInput.files||[]);
-    if(files.length&&current){
+    if(files.length&&currentClipboardContext(context)){
       try{
-        const supported=current.frame.contentWindow?.__rustdeskClipboardAccess?.offerFiles?.(files,true);
+        const supported=context.session.frame.contentWindow?.__rustdeskClipboardAccess?.offerFiles?.(files,true);
         setClipboardStatus(supported
           ?"已选择 "+files.length+" 个文件，正在发送至远程剪贴板。"
           :"远程文件剪贴板尚未准备好，请连接成功后重试。");
@@ -429,16 +464,23 @@
   });
   async function enableClipboard(){
     clipboardEnabled=true;
+    clipboardButton.setAttribute("aria-pressed","true");
+    clipboardButton.textContent="关闭剪贴板共享";
+    const context=clipboardContext();
     const api=clipboardAPI();
     let initialText;
-    if(typeof api?.readText==="function"){
+    if(context.session&&typeof api?.readText==="function"){
       try{
-        initialText=await api.readText();
+        const text=await api.readText();
+        if(!currentClipboardContext(context))return;
+        initialText=text;
         clipboardReadGranted=true;
       }catch{
+        if(!currentClipboardContext(context))return;
         clipboardReadGranted=false;
       }
     }
+    if(!clipboardEnabled||context.epoch!==clipboardEpoch)return;
     syncClipboardSession(initialText);
     setClipboardStatus(clipboardReadGranted
       ?"剪贴板共享已开启，支持文本及资源管理器中的文件。"
@@ -449,31 +491,39 @@
       cancelClipboardDownload("剪贴板共享已关闭，下载已取消。");
       clipboardEnabled=false;
       clipboardReadGranted=false;
-      pendingRemoteText=null;
+      resetClipboardInteraction();
       syncClipboardSession();
       setClipboardStatus("剪贴板共享已关闭。");
     }else await enableClipboard();
   });
   clipboardCopyButton.addEventListener("click",async()=>{
-    if(!pendingRemoteText)return;
+    const context=clipboardContext(),text=pendingRemoteText;
+    if(!text||!currentClipboardContext(context))return;
+    const current=()=>currentClipboardContext(context)&&pendingRemoteText===text;
     try{
       if(!clipboardAPI()?.writeText)throw Error("浏览器未提供剪贴板写入接口");
-      await clipboardAPI().writeText(pendingRemoteText);
+      await clipboardAPI().writeText(text);
+      if(!current())return;
       clipboardCopyButton.hidden=true;
       setClipboardStatus("远程文本已复制到本机剪贴板。");
-    }catch(error){setClipboardStatus("无法复制远程文本："+error.message);}
+    }catch(error){if(current())setClipboardStatus("无法复制远程文本："+error.message);}
   });
   window.__rustdeskReceiveRemoteClipboard=async(text,source)=>{
-    const current=clipboardSession();
-    if(!clipboardEnabled||!current||current.frame.contentWindow!==source)return;
-    pendingRemoteText=String(text||"");
-    if(!pendingRemoteText)return;
+    const context=clipboardContext();
+    if(!currentClipboardContext(context)||context.session.frame.contentWindow!==source)return;
+    const value=String(text||"");
+    pendingRemoteText=value;
+    clipboardCopyButton.hidden=true;
+    if(!value)return;
+    const current=()=>currentClipboardContext(context)&&pendingRemoteText===value;
     try{
       if(!clipboardAPI()?.writeText)throw Error("当前浏览器不支持写入剪贴板");
-      await clipboardAPI().writeText(pendingRemoteText);
+      await clipboardAPI().writeText(value);
+      if(!current())return;
       clipboardCopyButton.hidden=true;
       setClipboardStatus("远程文本已同步至本机剪贴板。");
     }catch{
+      if(!current())return;
       clipboardCopyButton.hidden=false;
       setClipboardStatus("收到远程文本。点击“复制远程文本”后，浏览器将请求剪贴板权限。");
     }
@@ -487,7 +537,7 @@
       if(detail&&currentSession)setClipboardStatus("检测到远程文件剪贴板，可点击右上角下载。");
     }else if(kind==="local-files"){
       if(currentSession)setClipboardStatus("已将 "+detail+" 个本地文件交给远程剪贴板。");
-    }else if(kind==="start"&&task){
+    }else if(kind==="start"&&task?.busy){
       task.total=Number(detail?.total||0);
       updateDownloadProgress({title:"正在下载剪贴板文件",file:"正在获取 "+Number(detail?.count||0)+" 个文件",
         received:0,total:task.total,stats:"正在连接远程文件服务。可以继续操作远程桌面。"});
@@ -501,12 +551,12 @@
       if(currentSession)setClipboardStatus("正在下载 "+file+"："+(total?Math.floor(received/total*100):100)+"%");
     }else if(kind==="saving"&&task?.busy){
       updateDownloadProgress({title:"正在保存剪贴板文件",stats:"文件接收完成，正在准备浏览器下载。"});
-    }else if(kind==="downloaded"&&task){
+    }else if(kind==="downloaded"&&task?.busy){
       updateDownloadProgress({title:"剪贴板文件下载完成",file:String(detail?.name||"远程文件"),
         stats:"已保存 "+Number(detail?.count||0)+" 个文件，可以继续远程操作。",complete:true});
       progressCancel.hidden=true;
       if(currentSession)setClipboardStatus("已下载 "+detail.count+" 个剪贴板文件。");
-    }else if(kind==="cancelled"&&task){
+    }else if(kind==="cancelled"&&task?.busy){
       updateDownloadProgress({title:"剪贴板文件下载已取消",stats:"已取消下载，其他远程操作不受影响。"});
       progressCancel.hidden=true;
     }else if(kind==="unsupported-files"&&currentSession){
@@ -524,7 +574,9 @@
       progressMinimize.setAttribute("aria-expanded","true");
       return;
     }
+    const context=clipboardContext();
     if(!clipboardEnabled)await enableClipboard();
+    if(!currentClipboardContext(context))return;
     const source=current.frame.contentWindow;
     const remote=source?.__rustdeskClipboardAccess;
     if(typeof remote?.downloadRemoteFiles!=="function"){
@@ -573,7 +625,7 @@
     }
   });
   document.addEventListener("paste",event=>{
-    if(!clipboardEnabled)return;
+    if(!clipboardEnabled||event.target?.closest?.("input,textarea,select,[contenteditable]:not([contenteditable='false'])"))return;
     const current=clipboardSession();
     if(!current)return;
     const api=current.frame.contentWindow?.__rustdeskClipboardAccess;
@@ -1081,7 +1133,12 @@
     request("/my/directory/device?id="+encodeURIComponent(initialDeviceId)).then(info=>{
       if(epoch===accountEpoch&&config.id.value.trim()===initialDeviceId&&info?.id){
         state.activeName=String(info.alias||info.hostname||state.activeName||"").slice(0,160);
-        updateDeviceIdentity();
+        const active=sessions.get(activeSessionKey);
+        if(active?.id===initialDeviceId&&active.host===config.host.value.trim()){
+          active.name=state.activeName||active.id;
+          active.frame.title=active.name+" · "+modes[active.mode].label+" · RustDesk";
+          renderSessionTabs();
+        }else updateDeviceIdentity();
       }
     }).catch(()=>{});
   }

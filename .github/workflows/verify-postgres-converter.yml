@@ -62,7 +62,7 @@ jobs:
             `data` blob,
             PRIMARY KEY (`id`),
             UNIQUE KEY `idx_sample_users_name` (`name`)
-          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+          ) ENGINE=InnoDB AUTO_INCREMENT=42 DEFAULT CHARSET=utf8mb4;
           CREATE TABLE `sample_devices` (
             `id` bigint NOT NULL AUTO_INCREMENT,
             `owner_id` bigint unsigned NOT NULL,
@@ -83,7 +83,7 @@ jobs:
           test "$(psql --dbname=converter_mysql -tA -c "SELECT name FROM sample_users WHERE id=7 AND active=TRUE;")" = '示例用户'
           test "$(psql --dbname=converter_mysql -tA -c "SELECT COUNT(*) FROM sample_devices WHERE owner_id=7;")" = '1'
           test "$(psql --dbname=converter_mysql -tA -c "SELECT encode(data, 'hex') FROM sample_users WHERE id=7;")" = '0001ff'
-          test "$(psql --dbname=converter_mysql -tA -c "SELECT nextval(pg_get_serial_sequence('sample_users','id'));")" = '8'
+          test "$(psql --dbname=converter_mysql -tA -c "SELECT nextval(pg_get_serial_sequence('sample_users','id'));")" = '42'
       - name: Create sample SQLite database
         run: |
           python3 - <<'PY'
@@ -92,6 +92,8 @@ jobs:
           db=sqlite3.connect(Path(os.environ['RUNNER_TEMP'])/'source-sqlite.db')
           db.execute('CREATE TABLE sample_users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, active BOOLEAN, data BLOB)')
           db.execute('INSERT INTO sample_users (id, name, active, data) VALUES (?, ?, ?, ?)', (17, 'SQLite 用户', 1, b'\x01\xfe'))
+          db.execute('INSERT INTO sample_users (id, name, active) VALUES (64, ?, 0)', ('deleted user',))
+          db.execute('DELETE FROM sample_users WHERE id=64')
           db.commit()
           db.close()
           PY
@@ -105,4 +107,4 @@ jobs:
             --file="$RUNNER_TEMP/from-sqlite.sql"
           test "$(psql --dbname=converter_sqlite -tA -c "SELECT name FROM sample_users WHERE id=17 AND active=TRUE;")" = 'SQLite 用户'
           test "$(psql --dbname=converter_sqlite -tA -c "SELECT encode(data, 'hex') FROM sample_users WHERE id=17;")" = '01fe'
-          test "$(psql --dbname=converter_sqlite -tA -c "SELECT nextval(pg_get_serial_sequence('sample_users','id'));")" = '18'
+          test "$(psql --dbname=converter_sqlite -tA -c "SELECT nextval(pg_get_serial_sequence('sample_users','id'));")" = '65'

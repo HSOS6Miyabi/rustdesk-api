@@ -51,9 +51,14 @@ class MySQLConversionTests(unittest.TestCase):
         self.assertIn("'O''Neil, 王'", sql)
         self.assertIn("decode('00abcd', 'hex')", sql)
         self.assertIn('CREATE UNIQUE INDEX "idx_accounts_name"', sql)
-        self.assertIn('GREATEST(COALESCE((SELECT MAX("id")::bigint', sql)
+        self.assertIn('GREATEST(COALESCE((SELECT MAX("id")::bigint FROM "accounts"), 1), 98), TRUE)', sql)
         self.assertTrue(sql.startswith('BEGIN;'))
         self.assertTrue(sql.rstrip().endswith('COMMIT;'))
+
+    def test_mysql_auto_increment_ignores_quoted_table_comments(self):
+        _, sql = self.convert("CREATE TABLE t (id int AUTO_INCREMENT PRIMARY KEY) "
+                              "ENGINE=InnoDB COMMENT=' AUTO_INCREMENT=999 ' AUTO_INCREMENT=7;")
+        self.assertIn('GREATEST(COALESCE((SELECT MAX("id")::bigint FROM "t"), 1), 6), TRUE)', sql)
 
     def test_multiple_tables_with_foreign_keys(self):
         source = """
@@ -129,6 +134,39 @@ class SQLiteConversionTests(unittest.TestCase):
             self.assertIn('ALTER TABLE "notes" ADD FOREIGN KEY ("member_id") REFERENCES "members" ("id")', sql)
             self.assertIn('SELECT setval(pg_get_serial_sequence(', sql)
             self.assertTrue(sql.rstrip().endswith('COMMIT;'))
+
+    def test_sqlite_sequence_and_implicit_foreign_key_and_index_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dbfile = Path(directory) / 'history.db'
+            db = sqlite3.connect(dbfile)
+            db.executescript("""
+                CREATE TABLE members (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT);
+                INSERT INTO members (id, name) VALUES (1, 'remaining'), (40, 'deleted');
+                DELETE FROM members WHERE id = 40;
+                CREATE TABLE emptied (id INTEGER PRIMARY KEY AUTOINCREMENT);
+                INSERT INTO emptied VALUES (50);
+                DELETE FROM emptied;
+                CREATE TABLE notes (id INTEGER PRIMARY KEY, member_id INTEGER REFERENCES members);
+                CREATE INDEX ordered_notes ON notes(member_id DESC, id ASC);
+            """)
+            db.close()
+            out = io.StringIO()
+            converter.convert_sqlite(dbfile, out)
+            sql = out.getvalue()
+            self.assertIn('GREATEST(COALESCE((SELECT MAX("id")::bigint FROM "members"), 1), 40), TRUE)', sql)
+            self.assertIn('GREATEST(COALESCE((SELECT MAX("id")::bigint FROM "emptied"), 1), 50), TRUE)', sql)
+            self.assertIn('REFERENCES "members" ON UPDATE NO ACTION ON DELETE NO ACTION;', sql)
+            self.assertIn('ON "notes" ("member_id" DESC, "id");', sql)
+
+    def test_sqlite_rejects_unsupported_index_collation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dbfile = Path(directory) / 'collation.db'
+            db = sqlite3.connect(dbfile)
+            db.executescript('CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT);'
+                             'CREATE UNIQUE INDEX t_name ON t(name COLLATE NOCASE);')
+            db.close()
+            with self.assertRaisesRegex(converter.ConversionError, 'index collation'):
+                converter.convert_sqlite(dbfile, io.StringIO())
 
     def test_sqlite_default_backslash_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
