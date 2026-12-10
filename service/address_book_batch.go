@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"fmt"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
@@ -30,33 +29,49 @@ func BatchRestoreAddressBookEntries(ownerID uint, ids []uint) (int, error) {
 	selected, err := addressBookBatchIDs(ids)
 	if err != nil { return 0, err }
 	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockAddressBookOwner(tx, ownerID, 0); err != nil {
+			return err
+		}
 		var entries []model.AddressBook
-		if err := tx.Unscoped().Where("user_id = ? AND row_id IN ? AND deleted_at IS NOT NULL",
-			ownerID, selected).Find(&entries).Error; err != nil {
+		if err := tx.Unscoped().Select("row_id,collection_id").
+			Where("user_id = ? AND row_id IN ? AND deleted_at IS NOT NULL",
+				ownerID, selected).Find(&entries).Error; err != nil {
 			return err
 		}
 		if len(entries) != len(selected) {
 			return errors.New("some entries are missing or unavailable for restoration")
 		}
-		seen := make(map[string]bool, len(entries))
+		collectionIDs := make([]uint, 0, len(entries))
+		seenCollections := make(map[uint]bool, len(entries))
 		for _, entry := range entries {
-			if entry.CollectionId > 0 {
-				var exists int64
-				if err := tx.Model(&model.AddressBookCollection{}).
-					Where("id = ? AND user_id = ?", entry.CollectionId, ownerID).
-					Count(&exists).Error; err != nil { return err }
-				if exists != 1 { return errors.New("address book collection is missing") }
+			if entry.CollectionId != 0 && !seenCollections[entry.CollectionId] {
+				seenCollections[entry.CollectionId] = true
+				collectionIDs = append(collectionIDs, entry.CollectionId)
 			}
-			key := fmt.Sprintf("%d:%s", entry.CollectionId, entry.Id)
-			if seen[key] { return errors.New("restored entries would duplicate a device") }
-			seen[key] = true
-			var conflicts int64
-			if err := tx.Model(&model.AddressBook{}).
-				Where("user_id = ? AND collection_id = ? AND id = ?",
-					ownerID, entry.CollectionId, entry.Id).
-				Count(&conflicts).Error; err != nil { return err }
-			if conflicts > 0 { return errors.New("a current device already uses one of the selected IDs") }
 		}
+		if len(collectionIDs) > 0 {
+			var count int64
+			if err := tx.Model(&model.AddressBookCollection{}).
+				Where("user_id = ? AND id IN ?", ownerID, collectionIDs).
+				Count(&count).Error; err != nil { return err }
+			if count != int64(len(collectionIDs)) {
+				return errors.New("address book collection is missing")
+			}
+		}
+		// Compare device IDs in the database so duplicate detection follows
+		// the same collation as the active address book lookup.
+		var duplicateCount int64
+		duplicates := tx.Unscoped().Model(&model.AddressBook{}).
+			Select("collection_id, id").Where("user_id = ? AND row_id IN ?", ownerID, selected).
+			Group("collection_id, id").Having("COUNT(*) > 1")
+		if err := tx.Table("(?) AS duplicates", duplicates).Count(&duplicateCount).Error; err != nil { return err }
+		if duplicateCount != 0 { return errors.New("restored entries would duplicate a device") }
+		var conflicts int64
+		if err := tx.Table("address_books AS active").
+			Joins("JOIN address_books AS archived ON archived.user_id = active.user_id AND archived.collection_id = active.collection_id AND archived.id = active.id").
+			Where("active.user_id = ? AND active.deleted_at IS NULL AND archived.deleted_at IS NOT NULL AND archived.row_id IN ?", ownerID, selected).
+			Count(&conflicts).Error; err != nil { return err }
+		if conflicts > 0 { return errors.New("a current device already uses one of the selected IDs") }
 		result := tx.Unscoped().Model(&model.AddressBook{}).
 			Where("user_id = ? AND row_id IN ? AND deleted_at IS NOT NULL", ownerID, selected).
 			Update("deleted_at", nil)

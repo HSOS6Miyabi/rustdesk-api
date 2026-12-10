@@ -224,7 +224,9 @@ func sendSMTPWithTLS(settings *model.SMTPSetting,to,subject,body string,tlsOptio
 		time.Now().UTC().Format(time.RFC1123Z),strings.ReplaceAll(strings.ReplaceAll(body,"\r\n","\n"),"\n","\r\n"))
 	if _,err:=io.WriteString(stream,content);err!=nil{stream.Close();return err}
 	if err:=stream.Close();err!=nil{return err}
-	return client.Quit()
+	// The server has accepted DATA. A failed QUIT does not undo delivery.
+	_ = client.Quit()
+	return nil
 }
 
 func SendMail(to,subject,body string) error {

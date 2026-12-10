@@ -275,3 +275,44 @@ func TestAddressBookCSVDatabaseRoundTripWithComplexTags(t *testing.T) {
 		t.Fatal("address book round trip changed tags or note")
 	}
 }
+
+func TestAddressBookCSVRepeatedImportBatchesEntryLookups(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err := DB.AutoMigrate(&model.AddressBook{}, &model.AddressBookCollection{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := seedGroups(t)["member"]
+	entries := make([]model.AddressBook, 401)
+	var source strings.Builder
+	source.WriteString("id,alias\n")
+	for i := range entries {
+		id := fmt.Sprintf("desk-%04d", i)
+		entries[i] = model.AddressBook{Id: id, UserId: owner.Id, Alias: "Office", Tags: []byte("[]")}
+		fmt.Fprintf(&source, "%s,Office\n", id)
+	}
+	if err := DB.CreateInBatches(&entries, 40).Error; err != nil {
+		t.Fatal(err)
+	}
+	queries, updates := 0, 0
+	if err := DB.Callback().Query().Before("gorm:query").Register("test:csv_entry_lookups", func(tx *gorm.DB) {
+		if tx.Statement.Table == "address_books" {
+			queries++
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer DB.Callback().Query().Remove("test:csv_entry_lookups")
+	if err := DB.Callback().Update().Before("gorm:update").Register("test:csv_entry_updates", func(*gorm.DB) {
+		updates++
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer DB.Callback().Update().Remove("test:csv_entry_updates")
+	result, err := ImportAddressBookCSV(owner.Id, strings.NewReader(source.String()))
+	if err != nil || result.Updated != len(entries) || result.Created != 0 {
+		t.Fatalf("repeated import: %+v %v", result, err)
+	}
+	if queries != 3 || updates != 0 {
+		t.Fatalf("repeated import executed %d entry queries and %d updates, want 3 and 0", queries, updates)
+	}
+}

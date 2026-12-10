@@ -320,7 +320,10 @@ test("Selecting a shared device keeps its name as the iframe accessibility title
   assert.equal(app.elements.get("v2-id").value,"123456789");
   app.elements.get("v2-id").value="manual-02";
   app.elements.get("v2-id").listeners.input();
-  assert.equal(app.elements.get("v2-native-client").title,"RustDesk 远程桌面");
+  assert.equal(app.elements.get("v2-native-client").title,"Remote Workstation · 桌面 · RustDesk");
+  app.elements.get("connect-form").listeners.submit({preventDefault(){}});
+  assert.equal(app.elements.get("v2-native-client").title,"Remote Workstation · 桌面 · RustDesk");
+  assert.equal(app.elements.get("v2-session-panels").children[0].title,"manual-02 · 桌面 · RustDesk");
 });
 test("The original Flutter client renders the operation bar without an additional toolbar",()=>{
   const html=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
@@ -1012,4 +1015,139 @@ test("shared devices and search results render before optional status requests c
   await searching;
   assert.equal(results.children[0],first);
   assert.equal(indicator.className,"device-status-dot online");
+});
+
+test("WebClient retains search results when either device directory fails",async()=>{
+  for(const failing of ["/my/peer/list","/shared_devices/list"]){
+    const app=fixture({token:"session-token",beforeRequest(endpoint,_options,url){
+      if(!url.searchParams.has("keyword")&&!url.searchParams.has("search"))return;
+      if(endpoint===failing)return {ok:false,status:503,async json(){return {message:"Service unavailable"};}};
+      if(endpoint==="/my/peer/list"||endpoint==="/shared_devices/list")return responseData({list:[{id:"available-device",alias:"Available"}],total:1});
+    }});
+    await app.settle();
+    app.elements.get("v2-device-query").value="device";
+    await app.elements.get("v2-search-device").listeners.click();
+    const target=app.elements.get("v2-device-results");
+    assert.equal(target.children.length,2);
+    assert.match(target.children[0].textContent,/暂时无法搜索/);
+    assert.equal(target.children[1].className,"webclient-search-result");
+    assert.match(target.children[1].children[0].children[0].href,/available-device/);
+  }
+});
+
+test("closing the final remote session leaves page and native fullscreen",async()=>{
+  for(const native of [false,true]){
+    const app=fixture({token:"session-token"});
+    await app.settle();
+    app.elements.get("v2-id").value="fullscreen-desk";
+    app.elements.get("connect-form").listeners.submit({preventDefault(){}});
+    const frame=app.elements.get("v2-native-client");
+    if(native)await app.window.__rustdeskSetFullscreen(true,frame.contentWindow);
+    else await app.elements.get("v2-page-fullscreen").listeners.click();
+    assert.equal(app.window.__rustdeskIsFullscreen(),true);
+    app.elements.get("v2-disconnect").listeners.click();
+    await app.settle();
+    assert.equal(app.window.__rustdeskIsFullscreen(),false);
+    assert.equal(app.elements.get("v2-empty-session").hidden,false);
+    assert.equal(app.elements.get("v2-fullscreen-exit").hidden,true);
+  }
+});
+
+test("clipboard reads and file selection remain associated with the initiating session",async()=>{
+  let finishRead;
+  const app=fixture({token:"session-token",clipboard:{readText(){return new Promise(resolve=>{finishRead=resolve;});}}});
+  await app.settle();
+  const id=app.elements.get("v2-id");
+  const connect=()=>app.elements.get("connect-form").listeners.submit({preventDefault(){}});
+  id.value="desk-first";connect();
+  const first=app.elements.get("v2-native-client").contentWindow;
+  const sent=[],offered=[];
+  const bridge=name=>({enable(){},disable(){},pasteText(value){sent.push([name,value]);return true;},
+    offerFiles(files){offered.push([name,files]);return true;}});
+  first.__rustdeskClipboardAccess=bridge("first");
+  const pending=app.elements.get("v2-clipboard-paste-text").listeners.click();
+  app.elements.get("v2-clipboard-select-files").listeners.click();
+  id.value="desk-second";id.listeners.input();connect();
+  const second=app.elements.get("v2-session-panels").children[0];
+  second.contentWindow={__rustdeskClipboardAccess:bridge("second")};
+  finishRead("local text");await pending;
+  const input=app.elements.get("v2-clipboard-input");
+  input.files=[{name:"notes.txt",size:8}];input.listeners.change();
+  assert.deepEqual(sent,[]);
+  assert.deepEqual(offered,[]);
+  assert.equal(app.elements.get("v2-clipboard-text-input").hidden,true);
+});
+
+test("clipboard permission responses after disabling sharing do not change the current controls",async()=>{
+  let finishRead;
+  const app=fixture({token:"session-token",clipboard:{readText(){return new Promise(resolve=>{finishRead=resolve;});}}});
+  await app.settle();
+  app.elements.get("v2-id").value="clipboard-desk";
+  app.elements.get("connect-form").listeners.submit({preventDefault(){}});
+  const button=app.elements.get("v2-clipboard-toggle");
+  await button.listeners.click();
+  const pending=button.listeners.click();
+  await button.listeners.click();
+  finishRead("old text");await pending;
+  assert.equal(button.attributes["aria-pressed"],"false");
+  assert.match(app.elements.get("v2-clipboard-status").textContent,/已关闭/);
+});
+
+test("pasting into an ordinary form field does not update the remote clipboard",async()=>{
+  const app=fixture({token:"session-token"});
+  await app.settle();
+  app.elements.get("v2-id").value="clipboard-desk";
+  app.elements.get("connect-form").listeners.submit({preventDefault(){}});
+  const sent=[];
+  app.elements.get("v2-native-client").contentWindow.__rustdeskClipboardAccess={sendLocal(text){sent.push(text);}};
+  app.docEvents.paste({target:{closest:()=>({})},clipboardData:{files:[],getData:()=>"form value"}});
+  assert.deepEqual(sent,[]);
+  app.docEvents.paste({target:{closest:()=>null},clipboardData:{files:[],getData:()=>"remote value"}});
+  assert.deepEqual(sent,["remote value"]);
+});
+
+test("late download progress cannot overwrite the cancelled state",async()=>{
+  const app=fixture({token:"session-token"});
+  await app.settle();
+  app.elements.get("v2-id").value="clipboard-desk";
+  app.elements.get("connect-form").listeners.submit({preventDefault(){}});
+  const child=app.elements.get("v2-native-client").contentWindow;
+  let finish;
+  child.__rustdeskClipboardAccess={downloadRemoteFiles(){return new Promise(resolve=>{finish=resolve;});},cancelRemoteFiles(){}};
+  const pending=app.elements.get("v2-download-clipboard").listeners.click();
+  app.elements.get("v2-clipboard-progress-cancel").listeners.click();
+  app.window.__rustdeskClipboardFileStatus("downloaded",{name:"late.zip",count:1},child);
+  finish({name:"late.zip",count:1});await pending;
+  assert.match(app.elements.get("v2-clipboard-progress-title").textContent,/取消/);
+});
+
+test("editing a new target preserves the existing session title and clears old performance details",async()=>{
+  const app=fixture({token:"session-token"});
+  await app.settle();
+  const id=app.elements.get("v2-id"),connect=()=>app.elements.get("connect-form").listeners.submit({preventDefault(){}});
+  id.value="first-desk";connect();
+  const first=app.elements.get("v2-native-client"),originalTitle=first.title;
+  app.window.__rustdeskRemotePerformance({fps:10,decode_ms:45,render_ms:5},first.contentWindow);
+  const status=app.elements.get("v2-performance-status");
+  assert.equal(status.dataset.slow,"true");
+  id.value="second-desk";id.listeners.input();
+  assert.equal(first.title,originalTitle);
+  connect();
+  assert.equal(first.title,originalTitle);
+  assert.equal(status.dataset.slow,undefined);
+  assert.equal(status.title,"");
+});
+
+test("late remote clipboard write failure does not restore another session's copy control",async()=>{
+  let failWrite;
+  const app=fixture({token:"session-token",clipboard:{writeText(){return new Promise((_resolve,reject)=>{failWrite=reject;});}}});
+  await app.settle();
+  const id=app.elements.get("v2-id"),connect=()=>app.elements.get("connect-form").listeners.submit({preventDefault(){}});
+  id.value="first-desk";connect();
+  const first=app.elements.get("v2-native-client").contentWindow;
+  const pending=app.window.__rustdeskReceiveRemoteClipboard("first text",first);
+  id.value="second-desk";id.listeners.input();connect();
+  failWrite(Error("Permission denied"));await pending;
+  assert.equal(app.elements.get("v2-clipboard-copy").hidden,true);
+  assert.doesNotMatch(app.elements.get("v2-clipboard-status").textContent,/收到远程文本/);
 });

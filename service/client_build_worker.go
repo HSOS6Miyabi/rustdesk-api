@@ -46,13 +46,21 @@ func writeClientPackage(task *model.ClientBuildTask,source clientBuildSource,cli
     return writeClientPackageContext(context.Background(),task,source,client)
 }
 func writeClientPackageContext(parent context.Context,task *model.ClientBuildTask,source clientBuildSource,client *http.Client)(string,int64,error){
+	if task==nil||task.Id==0{return "",0,errors.New("invalid client download information")}
+	return writeClientPackageInFolder(parent,task,source,client,clientBuildTaskFolder(task.Id))
+}
+
+func clientBuildTaskFolder(id uint) string {
+	return filepath.Join(clientBuildRoot(),fmt.Sprintf("%d",id))
+}
+
+func writeClientPackageInFolder(parent context.Context,task *model.ClientBuildTask,source clientBuildSource,client *http.Client,folder string)(string,int64,error){
 	if task==nil||task.Id==0||source.Size<=0||source.Size>maxClientInstallerSize ||
         (source.SHA256!="" && len(source.SHA256)!=64) ||
 		(!strings.HasSuffix(task.Filename,".exe") && !strings.HasSuffix(task.Filename,".zip")) ||
 		len(task.Filename)>240 || strings.ContainsAny(task.Filename,"/\\") {
 		return "",0,errors.New("invalid client download information")
 	}
-	folder:=filepath.Join(clientBuildRoot(),fmt.Sprintf("%d",task.Id))
 	if err:=os.MkdirAll(folder,0700);err!=nil{return "",0,err}
 	ctx,cancel:=context.WithTimeout(parent,4*time.Minute)
 	defer cancel()
@@ -78,6 +86,7 @@ func writeClientPackageContext(parent context.Context,task *model.ClientBuildTas
         return "",0,errors.New("official client checksum does not match")
     }
     source.SHA256=digest
+	if err:=ctx.Err();err!=nil{return "",0,err}
 	if task.Platform=="windows-x64" || task.Platform=="windows-arm64" {
 		output:=filepath.Join(folder,task.Filename)
 		if err:=os.Rename(tmpPath,output);err!=nil{return "",0,err}
@@ -100,63 +109,113 @@ func RecoverInterruptedClientBuilds(now int64)error{
 func ProcessClientBuildQueue(limit int)(int,error){
     return processClientBuildQueueContext(context.Background(),limit)
 }
-func processClientBuildQueueContext(ctx context.Context,limit int)(int,error){
-	if DB==nil{return 0,nil}
-	if err:=RecoverInterruptedClientBuilds(time.Now().Unix());err!=nil{return 0,err}
-	if limit<1||limit>2{limit=1}
-	var queued []model.ClientBuildTask
-	if err:=DB.Where("status = ?","pending").Order("id ASC").Limit(limit).
-		Find(&queued).Error;err!=nil{return 0,err}
-	complete:=0
-	for _,task:=range queued {
-        if err:=ctx.Err();err!=nil{return complete,err}
-        now:=time.Now().Unix()
-		claim:=DB.Model(&model.ClientBuildTask{}).Where("id = ? AND status = ?",task.Id,"pending").
-			Updates(map[string]interface{}{"status":"building","started_at":now})
-		if claim.Error!=nil{return complete,claim.Error}
-		if claim.RowsAffected!=1{continue}
-		workCtx,stopProgress:=context.WithCancel(ctx)
-        progressDone:=make(chan struct{})
-        go func(){
-            defer close(progressDone)
-            ticker:=time.NewTicker(30*time.Second)
-            defer ticker.Stop()
-            for {
-                select {
-                case <-workCtx.Done():return
-                case <-ticker.C:
-                    result:=DB.Model(&model.ClientBuildTask{}).
-                        Where("id = ? AND status = ?",task.Id,"building").
-                        UpdateColumn("updated_at",time.Now())
-                    if result.Error!=nil&&Logger!=nil{
-                        Logger.WithError(result.Error).Warn("client build progress update failed")
-                    }
-                    if result.Error!=nil||result.RowsAffected==0{return}
-                }
-            }
-        }()
-        source,err:=officialClientBuildSourceWithURL(workCtx,officialMetadataClient(),officialRustDeskReleasesURL,task.Platform,task.Version)
-        var digest string
-        var size int64
-        if err==nil{digest,size,err=writeClientPackageContext(workCtx,&task,source,buildClientHTTP())}
-        stopProgress()
-        <-progressDone
-        fields:=map[string]interface{}{"finished_at":time.Now().Unix()}
-		if err!=nil {
-			message := utils.BoundedUTF8Text(err.Error(), 500)
-			fields["status"]="failed"
-			fields["error"]=message
-		}else{
-			fields["status"]="ready"
-			fields["sha256"]=digest
-			fields["bytes"]=size
-			fields["error"]=""
-			complete++
-		}
-		if err:=DB.Model(&model.ClientBuildTask{}).Where("id = ? AND status = ?",task.Id,"building").
-			Updates(fields).Error;err!=nil{return complete,err}
+func activeClientBuildClaim(tx *gorm.DB, task model.ClientBuildTask) *gorm.DB {
+	return tx.Model(&model.ClientBuildTask{}).
+		Where("id = ? AND status = ? AND started_at = ?", task.Id, "building", task.StartedAt)
+}
+
+func failClientBuildAttempt(task model.ClientBuildTask, cause error) error {
+	return activeClientBuildClaim(DB, task).Updates(map[string]interface{}{
+		"status": "failed", "error": utils.BoundedUTF8Text(cause.Error(), 500),
+		"finished_at": time.Now().Unix(),
+	}).Error
+}
+
+// Publish only the package belonging to the current claim. The conditional
+// update locks the task row until the staged file has been moved into place.
+func finishClientBuildAttempt(task model.ClientBuildTask, stage, digest string, size int64, buildErr error) (bool, error) {
+	if buildErr != nil {
+		return false, failClientBuildAttempt(task, buildErr)
 	}
-	return complete,nil
+	var published bool
+	var moveErr error
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		result := activeClientBuildClaim(tx, task).Updates(map[string]interface{}{
+			"status": "ready", "sha256": digest, "bytes": size, "error": "",
+			"finished_at": time.Now().Unix(),
+		})
+		if result.Error != nil { return result.Error }
+		if result.RowsAffected != 1 { return nil }
+		moveErr = os.Rename(filepath.Join(stage, task.Filename),
+			filepath.Join(clientBuildTaskFolder(task.Id), task.Filename))
+		if moveErr != nil { return moveErr }
+		published = true
+		return nil
+	})
+	if moveErr != nil {
+		// The failed rename rolls back the ready status.
+		return false, failClientBuildAttempt(task, moveErr)
+	}
+	return published && err == nil, err
+}
+
+func runClientBuildAttempt(ctx context.Context, task model.ClientBuildTask) (bool, error) {
+	folder := clientBuildTaskFolder(task.Id)
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		return false, failClientBuildAttempt(task, err)
+	}
+	stage, err := os.MkdirTemp(folder, ".attempt-")
+	if err != nil { return false, failClientBuildAttempt(task, err) }
+	defer os.RemoveAll(stage)
+
+	workCtx, stopProgress := context.WithCancel(ctx)
+	defer stopProgress()
+	progressDone := make(chan struct{})
+	go func() {
+		defer close(progressDone)
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-workCtx.Done():
+				return
+			case <-ticker.C:
+				result := activeClientBuildClaim(DB.WithContext(workCtx), task).
+					UpdateColumn("updated_at", time.Now())
+				if result.Error != nil && workCtx.Err() == nil && Logger != nil {
+					Logger.WithError(result.Error).Warn("client build progress update failed")
+				}
+				if result.Error != nil || result.RowsAffected == 0 {
+					stopProgress()
+					return
+				}
+			}
+		}
+	}()
+
+	source, err := officialClientBuildSourceWithURL(workCtx, officialMetadataClient(), officialRustDeskReleasesURL, task.Platform, task.Version)
+	var digest string
+	var size int64
+	if err == nil {
+		digest, size, err = writeClientPackageInFolder(workCtx, &task, source, buildClientHTTP(), stage)
+	}
+	if err == nil { err = workCtx.Err() }
+	stopProgress()
+	<-progressDone
+	return finishClientBuildAttempt(task, stage, digest, size, err)
+}
+
+func processClientBuildQueueContext(ctx context.Context, limit int) (int, error) {
+	if DB == nil { return 0, nil }
+	if err := ctx.Err(); err != nil { return 0, err }
+	if err := RecoverInterruptedClientBuilds(time.Now().Unix()); err != nil { return 0, err }
+	if limit < 1 || limit > 2 { limit = 1 }
+	var queued []model.ClientBuildTask
+	if err := DB.WithContext(ctx).Where("status = ?", "pending").Order("id ASC").Limit(limit).
+		Find(&queued).Error; err != nil { return 0, err }
+	complete := 0
+	for _, task := range queued {
+		if err := ctx.Err(); err != nil { return complete, err }
+		task.StartedAt = time.Now().Unix()
+		claim := DB.Model(&model.ClientBuildTask{}).Where("id = ? AND status = ?", task.Id, "pending").
+			Updates(map[string]interface{}{"status": "building", "started_at": task.StartedAt})
+		if claim.Error != nil { return complete, claim.Error }
+		if claim.RowsAffected != 1 { continue }
+		published, err := runClientBuildAttempt(ctx, task)
+		if err != nil { return complete, err }
+		if published { complete++ }
+	}
+	return complete, nil
 }
 
 var clientBuildWake = make(chan struct{}, 1)

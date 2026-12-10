@@ -174,3 +174,39 @@ test("late callbacks from a replaced hardware decoder do not interrupt software 
   assert.deepEqual(fixture.renders,[frame]);
   decoder.close();
 });
+
+test("native frames use the display index from their own video batch",async()=>{
+  const {NativeVideoDecoder}=await load();
+  const fixture=createDecoder(),displays=[];
+  const decoder=new NativeVideoDecoder({...fixture.options,
+    display:async(frame,_latency,_bytes,display)=>{displays.push([frame.timestamp,display])}
+  });
+  decoder.decode([{key:true,data:Uint8Array.of(1)}],0);
+  fixture.instances[0].emit(1);
+  await fixture.paintCallbacks.shift()();
+  decoder.decode([{key:true,data:Uint8Array.of(2)}],2);
+  fixture.instances[0].emit(2);
+  await fixture.paintCallbacks.shift()();
+  assert.deepEqual(displays,[[1,0],[2,2]]);
+  decoder.close();
+});
+
+test("a delayed paint failure from a replaced decoder leaves its replacement running",async()=>{
+  const {NativeVideoDecoder}=await load();
+  const fixture=createDecoder(),failures=[];
+  let failPaint;
+  const decoder=new NativeVideoDecoder({...fixture.options,onFailure:error=>failures.push(error),
+    display:()=>new Promise((_resolve,reject)=>{failPaint=reject})
+  });
+  decoder.decode([{key:true,data:Uint8Array.of(1)}]);
+  const hardware=fixture.instances[0],frame=hardware.emit(1);
+  const painting=fixture.paintCallbacks.shift()();
+  hardware.callbacks.error(new Error("hardware decoder failed"));
+  const software=fixture.instances[1];
+  failPaint(new Error("old frame paint failed"));
+  await painting;
+  assert.equal(frame.closed,1);
+  assert.equal(software.closed,false);
+  assert.equal(failures.length,0);
+  decoder.close();
+});

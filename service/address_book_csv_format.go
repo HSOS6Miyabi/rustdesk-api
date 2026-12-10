@@ -151,7 +151,7 @@ func decodeSpreadsheetValue(value string) string {
 }
 
 func validCSVField(value string, limit int) bool {
-	return len(value) <= limit && !strings.ContainsAny(value, "\x00")
+	return utf8.RuneCountInString(value) <= limit && !strings.ContainsAny(value, "\x00")
 }
 
 func parseAddressBookCSV(reader io.Reader) ([]addressBookImportRow, error) {
@@ -225,7 +225,7 @@ func parseAddressBookCSV(reader io.Reader) ([]addressBookImportRow, error) {
 			Username: get("username"), Platform: get("platform"), Note: get("note"),
 			Tags: []string{}, columns: columns,
 		}
-		if row.ID == "" || !validCSVField(row.ID, 253) ||
+		if row.ID == "" || len(row.ID) > 253 || !validCSVField(row.ID, 253) ||
 			strings.ContainsAny(row.ID, "\r\n\t") ||
 			!validCSVField(row.Alias, 256) || !validCSVField(row.Hostname, 256) ||
 			!validCSVField(row.Username, 256) || !validCSVField(row.Platform, 128) ||

@@ -266,3 +266,61 @@ test("small download blocks are packed into chunks without changing file bytes",
   assert.deepEqual(new Uint8Array(await saved[0].blob.arrayBuffer()),expected);
   transfer.close();
 });
+
+test("same-named local files remain independent upload selections",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const {transfer,events,sent}=harness(BrowserFileTransfer);
+  assert.equal(transfer.register([new File(["a"],"report.txt"),new File(["bc"],"report.txt")]),2);
+  const selections=events.filter(([name])=>name==="selected_files").map(([,value])=>value);
+  assert.equal(selections.length,2);
+  assert.notEqual(selections[0].handleIndex,selections[1].handleIndex);
+  assert.deepEqual(selections.map(item=>JSON.parse(item.file).size),[1,2]);
+  transfer.startUpload({id:11,handle_index:Number(selections[0].handleIndex),to:"report.txt"});
+  transfer.confirm({id:11,file_num:0,offset_blk:0});
+  await settle();
+  assert.equal(sent[0].file_action.receive.files.length,1);
+  assert.equal(transfer.handles.size,1);
+  transfer.close();
+});
+
+test("invalid folder selections do not alter pending file handles",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const {transfer,events}=harness(BrowserFileTransfer);
+  const files=["a","b"].map(text=>Object.assign(new File([text],"same.txt"),{webkitRelativePath:"folder/same.txt"}));
+  assert.throws(()=>transfer.register(files,true),/Duplicate selected file path/);
+  assert.equal(transfer.handles.size,0);
+  assert.equal(events.length,0);
+  transfer.close();
+});
+
+test("transport rejection releases file jobs and keeps unstarted selections",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const {transfer,events}=harness(BrowserFileTransfer);
+  transfer.register([new File(["data"],"file.txt")]);
+  transfer.send=()=>false;
+  assert.throws(()=>transfer.startUpload({id:1,handle_index:1,to:"file.txt"}),/could not be sent/);
+  assert.equal(transfer.handles.size,1);
+  assert.throws(()=>transfer.startDownload({id:2,path:"file.txt"}),/could not be sent/);
+  assert.equal(transfer.jobs.size,0);
+  transfer.send=message=>!message.file_response?.digest;
+  transfer.startUpload({id:3,handle_index:1,to:"file.txt"});
+  await settle();
+  assert.equal(transfer.jobs.size,0);
+  assert.equal(events.filter(([name])=>name==="job_done").length,0);
+  assert.ok(events.some(([name,value])=>name==="job_error"&&/could not be sent/.test(value.err)));
+  transfer.close();
+});
+
+test("a short local file read cannot complete an upload",async()=>{
+  const {BrowserFileTransfer}=await load();
+  const {transfer,events,sent}=harness(BrowserFileTransfer);
+  const short={name:"file.txt",size:5,lastModified:0,slice(){return new Blob(["abc"])}};
+  transfer.register([short]);
+  transfer.startUpload({id:1,handle_index:1,to:"file.txt"});
+  transfer.confirm({id:1,file_num:0,offset_blk:0});
+  await settle();
+  assert.equal(transfer.jobs.size,0);
+  assert.equal(sent.some(item=>item.file_response?.done),false);
+  assert.ok(events.some(([name,value])=>name==="job_error"&&/read completely/.test(value.err)));
+  transfer.close();
+});

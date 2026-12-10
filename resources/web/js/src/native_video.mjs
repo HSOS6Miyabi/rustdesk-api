@@ -85,7 +85,7 @@ export class NativeVideoDecoder {
     this.decoder=decoder;
   }
 
-  decode(frames){
+  decode(frames,displayIndex=0){
     if(this.closed||this.failed){this.acknowledge();return}
     if(!Array.isArray(frames)||frames.length===0){this.acknowledge();return}
     if(this.waitingForKey){
@@ -107,7 +107,7 @@ export class NativeVideoDecoder {
       for(const frame of frames){
         const sequence=++this.sequence;
         const bytes=frame.data;
-        this.pending.set(sequence,{batch,started:this.now(),bytes:bytes.byteLength});
+        this.pending.set(sequence,{batch,started:this.now(),bytes:bytes.byteLength,displayIndex});
         this.decoder.decode(new this.Chunk({
           type:frame.key?"key":"delta",
           timestamp:sequence,
@@ -138,7 +138,7 @@ export class NativeVideoDecoder {
       this.nextFrame.frame.close();
       this.onDropped();
     }
-    this.nextFrame={frame,latency,bytes:item.bytes};
+    this.nextFrame={frame,latency,bytes:item.bytes,displayIndex:item.displayIndex,decoder:this.decoder};
     if(!this.paintScheduled&&!this.painting){
       this.paintScheduled=true;
       this.schedule(()=>this.paint());
@@ -154,9 +154,9 @@ export class NativeVideoDecoder {
     this.painting=true;
     let transferred=false;
     try{
-      transferred=(await this.display(item.frame,item.latency,item.bytes))===true;
+      transferred=(await this.display(item.frame,item.latency,item.bytes,item.displayIndex))===true;
     }catch(error){
-      this.decoderFailed(error);
+      if(this.decoder===item.decoder)this.decoderFailed(error);
     }finally{
       // Flutter's onVideoFrame queue owns transferred frames and closes them
       // after GPU import. The RGBA compatibility path keeps local ownership.

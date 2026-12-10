@@ -13,6 +13,11 @@ import (
 
 func startMockSMTP(t *testing.T) (int,<-chan string) {
 	t.Helper()
+	return startMockSMTPWithClose(t, false)
+}
+
+func startMockSMTPWithClose(t *testing.T, closeAfterData bool) (int,<-chan string) {
+	t.Helper()
 	listener,err:=net.Listen("tcp","127.0.0.1:0")
 	if err!=nil{t.Fatal(err)}
 	t.Cleanup(func(){listener.Close()})
@@ -37,6 +42,7 @@ func startMockSMTP(t *testing.T) (int,<-chan string) {
 				if trimmed=="."{
 					readingMessage=false
 					write("250 OK\r\n")
+					if closeAfterData { result <- content.String(); return }
 				}else{content.WriteString(line)}
 				continue
 			}
@@ -122,4 +128,21 @@ func TestSMTPPasswordRequiresEncryptionKey(t *testing.T){
 		Host:"localhost",Port:25,Security:"none",
 		SenderEmail:"team@example.com",Password:"do-not-store-plain-text",
 	});err==nil{t.Fatal("SMTP password saved without a configured encryption key")}
+}
+
+func TestSMTPAcceptedMessageRemainsSuccessfulWhenQuitFails(t *testing.T) {
+	port, delivered := startMockSMTPWithClose(t, true)
+	settings := &model.SMTPSetting{
+		Enabled: true, Host: "127.0.0.1", Port: port, Security: "none",
+		SenderEmail: "rustdesk@example.test",
+	}
+	if err := sendSMTP(settings, "receiver@example.test", "subject", "accepted message"); err != nil {
+		t.Fatalf("accepted message reported as failed: %v", err)
+	}
+	select {
+	case body := <-delivered:
+		if !strings.Contains(body, "accepted message") { t.Fatalf("unexpected message: %q", body) }
+	case <-time.After(3*time.Second):
+		t.Fatal("SMTP receiver timed out")
+	}
 }

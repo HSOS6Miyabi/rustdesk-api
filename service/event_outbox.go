@@ -104,10 +104,15 @@ func deleteProcessedOutboxRow(table interface{}, id uint, owner string) error {
 }
 
 func ProcessPushEventOutbox(limit int) (int, error) {
+	return processPushEventOutboxContext(context.Background(), limit)
+}
+
+func processPushEventOutboxContext(ctx context.Context, limit int) (int, error) {
+	if err := ctx.Err(); err != nil { return 0, err }
 	if DB == nil { return 0, nil }
 	if limit <= 0 || limit > 100 { limit = 20 }
 	shared := sharedEventWorkersEnabled()
-	query := DB.Where("status IN ? AND next_attempt_at <= ?", []string{"pending", "retry"}, time.Now().Unix()).Order("id ASC").Limit(limit)
+	query := DB.WithContext(ctx).Where("status IN ? AND next_attempt_at <= ?", []string{"pending", "retry"}, time.Now().Unix()).Order("id ASC").Limit(limit)
 	if shared { query = query.Where("lease_until <= ?", time.Now().Unix()) }
 	var rows []model.PushEventOutbox
 	if err := query.Find(&rows).Error; err != nil { return 0, err }
@@ -115,6 +120,7 @@ func ProcessPushEventOutbox(limit int) (int, error) {
 	var processErr error
 	var firstErr error
 	for _, row := range rows {
+		if err := ctx.Err(); err != nil { return processed, err }
         owner := ""
 		if shared {
 			var claimed bool
@@ -131,7 +137,7 @@ func ProcessPushEventOutbox(limit int) (int, error) {
 		}
 		if processErr != nil {
 			if firstErr == nil { firstErr = processErr }
-			if err := recordOutboxFailure(&model.PushEventOutbox{}, row.Id, row.Attempts, processErr, owner, permanent); err != nil { return 0, err }
+			if err := recordOutboxFailure(&model.PushEventOutbox{}, row.Id, row.Attempts, processErr, owner, permanent); err != nil { return processed, err }
 			continue
 		}
 		if err:=deleteProcessedOutboxRow(&model.PushEventOutbox{}, row.Id, owner);err!=nil{return processed,err}
@@ -141,10 +147,15 @@ func ProcessPushEventOutbox(limit int) (int, error) {
 }
 
 func ProcessNotificationEventOutbox(limit int) (int, error) {
+	return processNotificationEventOutboxContext(context.Background(), limit)
+}
+
+func processNotificationEventOutboxContext(ctx context.Context, limit int) (int, error) {
+	if err := ctx.Err(); err != nil { return 0, err }
 	if DB == nil { return 0, nil }
 	if limit <= 0 || limit > 100 { limit = 20 }
 	shared := sharedEventWorkersEnabled()
-	query := DB.Where("status IN ? AND next_attempt_at <= ?", []string{"pending", "retry"}, time.Now().Unix()).Order("id ASC").Limit(limit)
+	query := DB.WithContext(ctx).Where("status IN ? AND next_attempt_at <= ?", []string{"pending", "retry"}, time.Now().Unix()).Order("id ASC").Limit(limit)
 	if shared { query = query.Where("lease_until <= ?", time.Now().Unix()) }
 	var rows []model.NotificationEventOutbox
 	if err := query.Find(&rows).Error; err != nil { return 0, err }
@@ -152,6 +163,7 @@ func ProcessNotificationEventOutbox(limit int) (int, error) {
 	var processErr error
 	var firstErr error
 	for _, row := range rows {
+		if err := ctx.Err(); err != nil { return processed, err }
         owner := ""
 		if shared {
 			var claimed bool
@@ -160,10 +172,12 @@ func ProcessNotificationEventOutbox(limit int) (int, error) {
 			if !claimed { continue }
 		}
 		_, supported := notificationEventNames[row.Event]
-		processErr = QueueNotification(row.Event, row.Reference, row.Description)
+		reference := row.Reference
+		if reference == "" { reference = fmt.Sprintf("notification-outbox:%d", row.Id) }
+		processErr = QueueNotification(row.Event, reference, row.Description)
 		if processErr != nil {
 			if firstErr == nil { firstErr = processErr }
-			if err := recordOutboxFailure(&model.NotificationEventOutbox{}, row.Id, row.Attempts, processErr, owner, !supported); err != nil { return 0, err }
+			if err := recordOutboxFailure(&model.NotificationEventOutbox{}, row.Id, row.Attempts, processErr, owner, !supported); err != nil { return processed, err }
 			continue
 		}
 		if err:=deleteProcessedOutboxRow(&model.NotificationEventOutbox{}, row.Id, owner);err!=nil{return processed,err}
@@ -177,6 +191,7 @@ func startEventOutboxWorker(ctx context.Context, wake <-chan struct{}, table int
 	for {
 		if ctx.Err() != nil { return }
 		count, err := process(20)
+		if ctx.Err() != nil { return }
 		if err != nil {
 			if Logger != nil { Logger.WithError(err).Warn(name+" event persistence failed") }
 			if !waitForWorkContext(ctx, wake, 10*time.Second, true) { return }

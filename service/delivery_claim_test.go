@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -80,4 +81,28 @@ func TestPushChannelStateAndDeliveryQueueCommitTogether(t *testing.T) {
 	if _, err := loadPushChannelsForDelivery([]uint{channel.Id}); err != nil { t.Fatal(err) }
 	if err := DB.First(row, row.Id).Error; err != nil { t.Fatal(err) }
 	if row.Status != "pending" { t.Fatal("re-enabled channel delivery remained paused") }
+}
+
+func TestPushQueueCancellationLeavesRemainingDeliveriesPending(t *testing.T) {
+	defer setupPushTestDB(t)()
+	rows := []model.PushDelivery{
+		{ChannelId: 999, UserId: 1, EventType: "device.online", EventKey: "first", Status: "pending"},
+		{ChannelId: 999, UserId: 1, EventType: "device.online", EventKey: "second", Status: "pending"},
+	}
+	if err := DB.Create(&rows).Error; err != nil { t.Fatal(err) }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const callback = "test:cancel_push_after_claim"
+	if err := DB.Callback().Update().After("gorm:update").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table == "push_deliveries" { cancel() }
+	}); err != nil { t.Fatal(err) }
+	defer DB.Callback().Update().Remove(callback)
+	if _, err := processPushQueueContext(ctx, 10); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation: %v", err)
+	}
+	var saved []model.PushDelivery
+	if err := DB.Order("id ASC").Find(&saved).Error; err != nil { t.Fatal(err) }
+	if len(saved) != 1 || saved[0].Id != rows[1].Id || saved[0].Status != "pending" || saved[0].Attempts != 0 {
+		t.Fatalf("unexpected queue after cancellation: %+v", saved)
+	}
 }

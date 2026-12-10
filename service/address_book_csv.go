@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/model/custom_types"
@@ -50,6 +51,59 @@ func ExportAddressBookCSV(ownerID uint, writer io.Writer) error {
 		})
 	}
 	return writeAddressBookCSVRows(writer, rows)
+}
+
+type addressBookCSVKey struct {
+	collectionID uint
+	deviceID     string
+}
+
+const addressBookCSVEntryColumns = "row_id,id,collection_id,alias,hostname,username,platform,note,tags,force_always_relay"
+const addressBookCSVLookupBatchSize = 200
+
+// Read existing exact-match records in bounded batches. MySQL may compare
+// device IDs using a case-insensitive collation, so it retains SQL lookups
+// for each row. Missing entries always use the normal lookup before creation.
+func loadAddressBookCSVExisting(tx *gorm.DB, ownerID uint, rows []addressBookImportRow) (map[addressBookCSVKey]model.AddressBook, error) {
+	result := make(map[addressBookCSVKey]model.AddressBook, len(rows))
+	if tx.Dialector.Name() != "sqlite" && tx.Dialector.Name() != "postgres" {
+		return result, nil
+	}
+	keys := make(map[addressBookCSVKey]bool, len(rows))
+	folded := make(map[addressBookCSVKey]bool, len(rows))
+	for _, row := range rows {
+		key := addressBookCSVKey{row.CollectionID, row.ID}
+		normalized := addressBookCSVKey{row.CollectionID, strings.ToLower(row.ID)}
+		if folded[normalized] {
+			return result, nil
+		}
+		folded[normalized] = true
+		keys[key] = true
+	}
+	for start := 0; start < len(rows); start += addressBookCSVLookupBatchSize {
+		end := min(start+addressBookCSVLookupBatchSize, len(rows))
+		pairs := make([][]interface{}, 0, end-start)
+		for _, row := range rows[start:end] {
+			pairs = append(pairs, []interface{}{row.CollectionID, row.ID})
+		}
+		var matches []model.AddressBook
+		if err := tx.Select(addressBookCSVEntryColumns).
+			Where("user_id = ? AND (collection_id, id) IN ?", ownerID, pairs).
+			Order("row_id ASC").Find(&matches).Error; err != nil {
+			return nil, err
+		}
+		for _, entry := range matches {
+			key := addressBookCSVKey{entry.CollectionId, entry.Id}
+			if !keys[key] {
+				// Use database comparisons when a non-exact match is returned.
+				return map[addressBookCSVKey]model.AddressBook{}, nil
+			}
+			if _, found := result[key]; !found {
+				result[key] = entry
+			}
+		}
+	}
+	return result, nil
 }
 
 // ImportAddressBookCSV validates every row before saving. Existing passwords,
@@ -102,11 +156,18 @@ func ImportAddressBookCSV(ownerID uint, reader io.Reader) (AddressBookImportResu
 				}
 			}
 		}
+		existingByKey, err := loadAddressBookCSVExisting(tx, ownerID, rows)
+		if err != nil {
+			return err
+		}
 		for _, row := range rows {
-			var existing model.AddressBook
-			err := tx.Select("row_id,alias,hostname,username,platform,note,tags,force_always_relay").
-				Where("user_id = ? AND collection_id = ? AND id = ?",
-					ownerID, row.CollectionID, row.ID).First(&existing).Error
+			existing, found := existingByKey[addressBookCSVKey{row.CollectionID, row.ID}]
+			var err error
+			if !found {
+				err = tx.Select(addressBookCSVEntryColumns).
+					Where("user_id = ? AND collection_id = ? AND id = ?",
+						ownerID, row.CollectionID, row.ID).First(&existing).Error
+			}
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}

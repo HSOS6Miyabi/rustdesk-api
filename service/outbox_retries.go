@@ -60,7 +60,7 @@ func RetryFailedOutboxEvent(category string, id uint) error {
     }
     result := DB.Model(table).Where("id = ? AND status = ?", id, "failed").
         Updates(map[string]interface{}{"status":"pending", "attempts":0, "last_error":"",
-            "next_attempt_at":int64(0), "lease_until":int64(0)})
+            "next_attempt_at":int64(0), "lease_until":int64(0), "lease_owner":""})
     if result.Error != nil { return result.Error }
     if result.RowsAffected == 0 { return errors.New("event is not eligible for retry") }
     wake()

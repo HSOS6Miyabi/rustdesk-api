@@ -149,3 +149,42 @@ func TestAddressBookCSVJSONTagsColumnUpdatesAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestAddressBookCSVUnicodeFieldLengths(t *testing.T) {
+	alias := strings.Repeat("字", 256)
+	hostname := strings.Repeat("机", 256)
+	username := strings.Repeat("名", 256)
+	platform := strings.Repeat("系", 128)
+	tag := strings.Repeat("组", 80)
+	var output bytes.Buffer
+	legacy, structured, err := encodeAddressBookCSVTags([]string{tag})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAddressBookCSVRows(&output, [][]string{
+		{"desk-1", alias, hostname, username, platform, "0", legacy, "", "false", structured},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := parseAddressBookCSV(&output)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("Unicode CSV: %+v, %v", rows, err)
+	}
+	row := rows[0]
+	if row.Alias != alias || row.Hostname != hostname || row.Username != username ||
+		row.Platform != platform || !reflect.DeepEqual(row.Tags, []string{tag}) {
+		t.Fatal("CSV changed Unicode fields")
+	}
+	for _, input := range []string{
+		"id,alias\ndesk-1," + alias + "字\n",
+		"id,hostname\ndesk-1," + hostname + "机\n",
+		"id,username\ndesk-1," + username + "名\n",
+		"id,platform\ndesk-1," + platform + "系\n",
+		"id,tags\ndesk-1," + tag + "组\n",
+		"id\n" + strings.Repeat("a", 254) + "\n",
+	} {
+		if _, err := parseAddressBookCSV(strings.NewReader(input)); err == nil {
+			t.Fatalf("accepted field exceeding its limit: %q", input)
+		}
+	}
+}

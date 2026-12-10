@@ -202,3 +202,28 @@ test("native WebClient login explicitly enables the RustDesk file clipboard",()=
   const protocol=fs.readFileSync(path.join(__dirname,"../src/message.ts"),"utf8");
   assert.match(protocol,/enable_file_transfer: OptionMessage_BoolOption/);
 });
+
+test("directory drop preserves mixed file entries and reports selection limits",async()=>{
+  const begin=source.indexOf("async function collectDroppedFiles(");
+  const end=source.indexOf("// A same-origin embedding page",begin);
+  assert.ok(begin>=0&&end>begin);
+  const collect=new Function(source.slice(begin,end)+";return collectDroppedFiles;")();
+  const direct={name:"direct.txt",size:1,slice(){}};
+  const nested={name:"nested.txt",size:1,lastModified:0,slice(){}};
+  const child={isFile:true,file(resolve){resolve(nested)}};
+  let reads=0;
+  const dir={isDirectory:true,name:"folder",createReader(){return {readEntries(resolve){resolve(reads++===0?[child]:[])}}}};
+  const result=await collect({items:[
+    {kind:"file",webkitGetAsEntry:()=>dir},
+    {kind:"file",webkitGetAsEntry:()=>null,getAsFile:()=>direct}
+  ]});
+  assert.equal(result.directory,true);
+  assert.deepEqual(result.files.map(file=>file.webkitRelativePath||file.name),["folder/nested.txt","direct.txt"]);
+  await assert.rejects(collect({files:Array.from({length:4097},()=>direct)}),/4096/);
+  let deep=child;
+  for(let i=0;i<22;i++){
+    const entry=deep;
+    deep={isDirectory:true,name:"folder",createReader(){let done=false;return {readEntries(resolve){resolve(done?[]:(done=true,[entry]))}}}};
+  }
+  await assert.rejects(collect({items:[{kind:"file",webkitGetAsEntry:()=>deep}]}),/20/);
+});

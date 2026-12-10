@@ -268,7 +268,9 @@ func sendPushSMTP(channel *model.PushChannel, title, body string) error {
 		strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\n", "\r\n"))
 	if _, err := io.WriteString(writer, mailBody); err != nil { writer.Close(); return err }
 	if err := writer.Close(); err != nil { return err }
-	return client.Quit()
+	// The server has accepted DATA. A failed QUIT does not undo delivery.
+	_ = client.Quit()
+	return nil
 }
 
 func sendPushDelivery(channel *model.PushChannel, delivery *model.PushDelivery) error {
@@ -307,11 +309,16 @@ func loadPushChannelsForDelivery(ids []uint) (map[uint]model.PushChannel, error)
 // Claims are conditional, so concurrent workers cannot send the same row
 // simultaneously. An abandoned claim becomes eligible after 45 seconds.
 func ProcessPushQueue(limit int) (int, error) {
+	return processPushQueueContext(context.Background(), limit)
+}
+
+func processPushQueueContext(ctx context.Context, limit int) (int, error) {
+	if err := ctx.Err(); err != nil { return 0, err }
 	if DB == nil { return 0, nil }
 	if limit < 1 || limit > 20 { limit = 10 }
 	now := time.Now().Unix()
 	var rows []model.PushDelivery
-	if err := DB.Where("(status IN ? AND attempts < ? AND next_attempt_at <= ?) OR (status = ? AND locked_at < ?)",
+	if err := DB.WithContext(ctx).Where("(status IN ? AND attempts < ? AND next_attempt_at <= ?) OR (status = ? AND locked_at < ?)",
 		[]string{"pending", "retry"}, pushMaxAttempts, now, "sending", now-pushDeliveryLeaseSeconds).
 		Order("id ASC").Limit(limit).Find(&rows).Error; err != nil { return 0, err }
 	// One channel lookup per distinct destination in this batch.
@@ -332,6 +339,7 @@ func ProcessPushQueue(limit int) (int, error) {
     if err:=loadChannels();err!=nil{return 0,err}
     sent := 0
     for _, row := range rows {
+        if err := ctx.Err(); err != nil { return sent, err }
         if time.Since(refreshed)>=5*time.Second {
             if err:=loadChannels();err!=nil{return sent,err}
         }
@@ -381,7 +389,9 @@ func StartPushWorker() {
 		startPersonalDeliverySchedulers()
 		startPushEventWorker()
 		launchServiceWorker(func(ctx context.Context) {
-			startEventOutboxWorker(ctx, pushOutboxWake, &model.PushEventOutbox{}, ProcessPushEventOutbox, "push")
+			startEventOutboxWorker(ctx, pushOutboxWake, &model.PushEventOutbox{}, func(limit int) (int, error) {
+				return processPushEventOutboxContext(ctx, limit)
+			}, "push")
 		})
 	})
 }

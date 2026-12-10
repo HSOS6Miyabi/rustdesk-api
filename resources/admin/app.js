@@ -317,11 +317,11 @@
     if(state.page==="server")collectGeoIP(state.server,candidates);
     const ipList=[...candidates].filter(ip=>!(ip in state.geoLocations)).slice(0,256);
     const deviceIDs=[...devices].slice(0,256);
-    if(!ipList.length&&!deviceIDs.length)return;
+    if(!ipList.length&&!deviceIDs.length)return false;
     for(const id of deviceIDs)state.devicePresence[id]=null;
     try{
       const result=await request("/geoip/lookup","POST",{ips:ipList,device_ids:deviceIDs});
-      if(epoch!==accountEpoch||generation!==seq)return;
+      if(epoch!==accountEpoch||generation!==seq)return false;
       Object.assign(state.geoLocations,result.locations||{});
       const statuses=result.device_status||{},names=result.device_names||{};
       for(const id of deviceIDs){
@@ -329,7 +329,9 @@
         if(Object.prototype.hasOwnProperty.call(names,id))state.deviceNames[id]=names[id];
         else delete state.deviceNames[id];
       }
+      return true;
     }catch{/* A subsequent load retries unresolved IP addresses. */}
+    return false;
   }
   const userReferenceFields=new Set(["user_id","owner_user_id","from_user_id","to_user_id","requested_by"]);
   const accountReferenceFields=new Set(["owner_username","from_account","to_account","account"]);
@@ -433,7 +435,8 @@
     const examples=[{},...state.rows.slice(0,200)];
     const kinds=[...new Set(fields.flatMap(key=>examples.map(row=>referenceKind(key,row))).filter(Boolean))];
     const cache=state.referenceLoaded;
-    await Promise.all(kinds.map(kind=>{
+    const changed=await Promise.all(kinds.map(kind=>{
+      if(cache[kind]===true)return false;
       if(cache[kind])return cache[kind];
       const source=referenceSources[kind];if(!source)return;
       if(kind==="user"&&!canPageAction("users","view"))return;
@@ -449,14 +452,17 @@
             String(row.id),String(row[source.name]||row[source.fallback]||row.username||row.id)
           ]))};
           cache[kind]=true;
+          return true;
         }catch{
-          if(epoch!==accountEpoch||cache!==state.referenceLoaded)return;
+          if(epoch!==accountEpoch||cache!==state.referenceLoaded)return false;
           delete cache[kind];
+          return false;
         }
       })();
       cache[kind]=pending;
       return pending;
     }));
+    return changed.some(Boolean);
   }
   function invalidateReferences(){
     state.referenceLoaded={};state.referenceNames={};state.referenceRows={};
@@ -568,7 +574,7 @@
       Number(localStorage.getItem("rustdesk.console.page-size")):100,rows:[],total:0,loading:false,error:"",
     sort:{},navScroll:0,navCollapsed:storedPreferences("rustdesk.console.nav-collapsed"),
     query:"",sourceType:"all",sourceId:"0",contacts:{outgoing:[],incoming:[]},
-    groups:[],sharedSourcesError:"",referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverPendingCommand:"",serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeysError:"",
+    groups:[],sharedSourcesError:"",sharedSourcesLoading:false,referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverPendingCommand:"",serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeysError:"",
     options:{ops:[],need_captcha:false},captcha:null,config:{},
     theme:localStorage.getItem("rustdesk.console.theme")==="dark"?"dark":"light"
   };}
@@ -784,6 +790,7 @@
     if(state.authorization){root.innerHTML=authorizationPage();return;}
     const oldScroll=root.querySelector(".side-scroll");
     if(oldScroll)state.navScroll=oldScroll.scrollTop;
+    const tableOffsets=preserveDialog?Array.from(root.querySelectorAll?.(".table-scroll")||[],node=>node.scrollLeft):[];
     root.innerHTML=shell();
     if(keptOverlay)root.querySelector("#modal-overlay")?.replaceWith(keptOverlay);
     if(pickerForm?.id)document.getElementById(pickerForm.id)?.replaceWith(pickerForm);
@@ -801,6 +808,9 @@
     const newScroll=root.querySelector(".side-scroll");
     if(newScroll)newScroll.scrollTop=state.navScroll;
     hydrateAvatars();restoreFocus();
+    if(tableOffsets.length)root.querySelectorAll?.(".table-scroll").forEach((node,index)=>{
+      if(index<tableOffsets.length)node.scrollLeft=tableOffsets[index];
+    });
   }
   function pushViewHash(hash){
     if(location.hash!==hash)window.history.pushState(null,"",hash);
@@ -1137,8 +1147,13 @@
   async function load(){
     clearTimeout(debounce);
     const n=++seq,k=state.page,p=pages[activeKey()];
-    state.loading=true;state.error="";render(true);
+    state.loading=true;state.error="";
+    state.sharedSourcesLoading=k==="shared";
+    if(k==="shared")state.sharedSourcesError="";
+    render(true);
     const next={},token=state.token,revision=avatarRevision;
+    const current=()=>n===seq&&token===state.token;
+    let sharedSourcesPending=null;
     try{
       if(k==="overview"){
         const reqs=[request(endpoint(state.isAdmin?"devices":"mydevices")+"/list?page=1&page_size=5&sort_by=last_online_time&sort_dir=desc")];
@@ -1155,17 +1170,20 @@
       }else if(k==="shared"){
         const q=new URLSearchParams({page:state.pageNo,page_size:state.pageSize,search:state.query,source_type:state.sourceType,source_id:state.sourceId});
         const order=state.sort[k];if(order?.key){q.set("sort_by",order.key);q.set("sort_dir",order.dir===-1?"desc":"asc");}
-        const [devices,sources]=await Promise.allSettled([
-          request("/shared_devices/list?"+q.toString()),
-          request("/shared_devices/sources")
-        ]);
-        if(sources.status==="fulfilled"){
-          next.groups=sources.value?.sources||[];next.sharedSourcesError="";
-        }else{
-          next.sharedSourcesError=sources.reason?.message||"无法读取共享来源";
-        }
-        if(devices.status==="rejected")throw devices.reason;
-        next.rows=devices.value.list||[];next.total=devices.value.total||0;
+        const devicesPending=request("/shared_devices/list?"+q.toString());
+        sharedSourcesPending=request("/shared_devices/sources").then(sources=>{
+          if(!current())return;
+          state.groups=sources?.sources||[];state.sharedSourcesError="";
+        },error=>{
+          if(!current())return;
+          state.sharedSourcesError=error?.message||"无法读取共享来源";
+        }).then(()=>{
+          if(!current())return;
+          state.sharedSourcesLoading=false;
+          if(!state.loading)render(true);
+        });
+        const devices=await devicesPending;
+        next.rows=devices.list||[];next.total=devices.total||0;
       }else if(k==="push"){
         const [destinations,catalog,history,keys]=await Promise.all([
           request("/push/channels"), request("/push/events"),
@@ -1244,10 +1262,15 @@
     }
     if(next.user&&avatarRevision!==revision)next.user={...next.user,avatar:state.user.avatar};
     Object.assign(state,next);
-    if(p?.columns||p?.fields)await loadPageReferences(p);
-    if(n!==seq)return;
-    await loadGeoIPLocations();
-    if(n!==seq)return;state.loading=false;render(true);
+    const refresh=promise=>promise.then(changed=>{
+      if(changed&&current())render(true);
+    });
+    const pending=[];
+    if(p?.columns||p?.fields)pending.push(refresh(loadPageReferences(p)));
+    pending.push(refresh(loadGeoIPLocations()));
+    if(sharedSourcesPending)pending.push(sharedSourcesPending);
+    state.loading=false;render(true);
+    await Promise.all(pending);
   }
   function metric(name,value,ic,identity=""){
     return '<div class="metric"><span class="metric-icon">'+icon(ic)+'</span><div class="metric-value">'+identity+esc(value===undefined?"—":value)+'</div><div class="metric-label">'+esc(name)+'</div></div>';
@@ -1661,6 +1684,13 @@
     autoFitTableColumns(handle.dataset.column);
   });
   document.addEventListener("keydown",event=>{
+    if(event.key==="Enter"&&!event.isComposing&&event.keyCode!==229&&event.target.classList?.contains("picker-query")){
+      const picker=event.target.closest(".picker-dialog");
+      if(picker){event.preventDefault();lookupPicker(picker);return;}
+    }
+    if(event.key==="Enter"&&!event.isComposing&&event.keyCode!==229&&event.target.id==="device-group-query"&&state.modal?.kind==="device-group-devices"){
+      event.preventDefault();deviceGroupManager?.handleAction("device-group-search",event.target);return;
+    }
     const top=root.querySelector(".picker-overlay")||root.querySelector("#modal-overlay");
     if(top&&event.key==="Escape"){
       event.preventDefault();event.stopPropagation();
@@ -1756,9 +1786,9 @@
     const options='<option value="all">全部共享设备</option><option value="contact">联系人共享</option><option value="group">群组共享</option>';
     const selectedSource=state.sourceId!=="0"&&state.sourceType!=="all"?state.sourceType+":"+state.sourceId:"";
     const missingSource=selectedSource&&!groups.some(x=>x.type+":"+x.id===selectedSource);
-    const ids=(missingSource?'<option value="'+esc(selectedSource)+'" selected>'+esc((state.sharedSourcesError?"来源暂不可用":"来源已不可用")+" · 编号 "+state.sourceId)+'</option>':"")+
+    const ids=(missingSource?'<option value="'+esc(selectedSource)+'" selected>'+esc((state.sharedSourcesLoading?"正在读取来源":state.sharedSourcesError?"来源暂不可用":"来源已不可用")+" · 编号 "+state.sourceId)+'</option>':"")+
       groups.filter(x=>state.sourceType==="all"||x.type===state.sourceType).map(x=>'<option value="'+esc(x.type+":"+x.id)+'" '+(x.type+":"+x.id===selectedSource?"selected":"")+'>'+esc(x.type==="contact"?"联系人 · "+x.name:"群组 · "+x.name)+'</option>').join("");
-    const sourceWarning=state.sharedSourcesError?'<div class="warning" role="alert">读取共享来源失败：'+esc(state.sharedSourcesError)+'。请使用页面右上角的刷新按钮重试。</div>':"";
+    const sourceWarning=state.sharedSourcesLoading?'<div class="toolbar-meta" role="status">正在读取共享来源…</div>':state.sharedSourcesError?'<div class="warning" role="alert">读取共享来源失败：'+esc(state.sharedSourcesError)+'。请使用页面右上角的刷新按钮重试。</div>':"";
     const search='<div class="table-toolbar"><div class="search">'+icon("search",16)+'<input id="table-search" placeholder="搜索设备 ID、备注或主机名" value="'+esc(state.query)+'"></div><select id="shared-source-type" class="btn" aria-label="共享类型">'+options.replace('value="'+state.sourceType+'"','value="'+state.sourceType+'" selected')+'</select><select id="shared-source-id" class="btn" aria-label="共享来源"><option value="0">所有来源</option>'+ids+'</select></div>';
     return pageHeading("共享设备","汇总联系人、共享组和公共锚点组公开给您的设备。同一设备只显示一次，并标明所有共享来源。",'<button class="btn btn-primary" data-action="webclient">'+icon("monitor",16)+'打开 WebClient v2</button>')+
       '<section class="panel">'+search+sourceWarning+table({...pages.shared},state.rows)+pagination()+'</section>';
@@ -2661,6 +2691,7 @@
   }
   async function lookupPicker(picker,startPage=1,direction=1){
     if(!picker||!picker.isConnected||picker.dataset.picker==="all")return;
+    clearTimeout(picker.searchTimer);
     const epoch=accountEpoch,kind=picker.dataset.picker,q=picker.querySelector(".picker-query")?.value.trim()||"";
     const results=picker.querySelector(".picker-results");
     if(!results)return;
@@ -2671,6 +2702,10 @@
     const singleUserID=directoryUser&&/^[1-9]$/.test(q);
     if((directoryUser||directoryDevice)&&q.length<2&&!singleUserID){results.textContent=directoryUser?"请输入至少两个字符或用户编号搜索用户":"请输入至少两个字符搜索设备";return;}
     let page=startPage,hasNext=false,hasPrevious=false;
+    const transferOwner=kind==="user"&&state.modal?.kind==="transfer-device"?String(state.modal.device.user_id):null;
+    const eligibleRows=rows=>transferOwner===null?rows:rows.filter(item=>String(item.id)!==transferOwner&&
+      (item.status===undefined||Number(item.status)===1));
+    const current=()=>epoch===accountEpoch&&picker.isConnected&&Number(picker.dataset.sequence)===sequence;
     results.textContent="正在搜索…";
     try{
       let rows=[];
@@ -2693,7 +2728,7 @@
           if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
           const batch=Array.isArray(data)?data:data?.list||[];
           hasNext=!directoryDevice&&!Array.isArray(data)&&batch.length>0&&page*pageSize<Number(data?.total||0);
-          rows=filter?batch:batch.filter(item=>[item.id,item.row_id,item.device_id,item.hostname,item.name,item.alias,item.username,item.nickname,item.email,item.status].some(value=>String(value??"").toLowerCase().includes(normalized)));
+          rows=eligibleRows(filter?batch:batch.filter(item=>[item.id,item.row_id,item.device_id,item.hostname,item.name,item.alias,item.username,item.nickname,item.email,item.status].some(value=>String(value??"").toLowerCase().includes(normalized))));
           if(rows.length||(direction>0?!hasNext:page<=1))break;
           page+=direction;
         }
@@ -2705,21 +2740,10 @@
             const name=[row.alias,row.hostname].map(v=>String(v||"").trim()).find(v=>v&&v!==id);
             state.deviceNames[id]=name||id;
           }
-          const ids=[...new Set(rows.map(row=>String(row.id||"")).filter(Boolean))].slice(0,100);
-          try{
-            const reply=await request("/geoip/lookup","POST",{device_ids:ids});
-            if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
-            for(const id of ids)state.devicePresence[id]=Object.prototype.hasOwnProperty.call(reply.device_status||{},id)?reply.device_status[id]===true:null;
-            Object.assign(state.deviceNames,reply.device_names||{});
-          }catch{}
         }
-
       }
-      if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
-      if(kind==="user"&&state.modal?.kind==="transfer-device"){
-        rows=rows.filter(item=>String(item.id)!==String(state.modal.device.user_id)&&
-          (item.status===undefined||Number(item.status)===1));
-      }
+      if(!current())return;
+      rows=eligibleRows(rows);
       results.innerHTML=rows.length?rows.map(item=>{
         const id=kind==="trash_record"?item.row_id:item.id;
         const name=kind==="device"?[item.alias,item.hostname,item.username,item.os].filter(Boolean).join(" · "):
@@ -2734,8 +2758,28 @@
       }).join(""):'<p class="picker-empty">没有找到匹配项，请尝试其他关键词。</p>';
       if(hasNext||hasPrevious)results.innerHTML+='<div class="picker-page-actions">'+(hasPrevious?'<button type="button" class="btn btn-sm" data-action="picker-page" data-direction="-1" data-page="'+(page-1)+'">上一页</button>':"")+'<span>第 '+page+' 页</span>'+(hasNext?'<button type="button" class="btn btn-sm" data-action="picker-page" data-page="'+(page+1)+'">继续搜索</button>':"")+'</div>';
       hydrateAvatars(results);
+      if(kind==="device"&&rows.length){
+        const ids=[...new Set(rows.map(row=>String(row.id||"").trim()).filter(Boolean))].slice(0,100);
+        if(ids.length){
+          try{
+            const reply=await request("/geoip/lookup","POST",{device_ids:ids});
+            if(!current())return;
+            const statuses=reply.device_status||{};
+            for(const id of ids)state.devicePresence[id]=Object.prototype.hasOwnProperty.call(statuses,id)?statuses[id]===true:null;
+            Object.assign(state.deviceNames,reply.device_names||{});
+            for(const button of results.querySelectorAll?.(".picker-result")||[]){
+              const dot=button.querySelector(".device-status-dot");
+              if(!dot)continue;
+              const active=state.devicePresence[String(button.dataset.id||"").trim()];
+              const label=active===true?"在线":active===false?"离线":"状态暂不可用";
+              dot.className="device-status-dot "+(active===true?"online":active===false?"offline":"unknown");
+              dot.setAttribute("aria-label",label);dot.title=label;
+            }
+          }catch{/* Device selection remains available without presence data. */}
+        }
+      }
     }catch(err){
-      if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
+      if(!current())return;
       results.textContent=err.message;
     }
   }
@@ -4556,8 +4600,23 @@
     }
     }finally{pendingForms.delete(submission);if(submitter)submitter.disabled=false;}
   });
+  function handleTableSearch(input,composing=false){
+    state.query=input.value;clearTimeout(debounce);
+    const p=pages[activeKey()];
+    if(state.page==="shared"||p.search){
+      const page=activeKey(),epoch=accountEpoch;
+      seq++;state.pageNo=1;
+      if(!composing)debounce=setTimeout(()=>{if(page===activeKey()&&epoch===accountEpoch)load();},350);
+    }else if(!composing){
+      const start=input.selectionStart,end=input.selectionEnd,value=input.value;
+      render();
+      const restored=document.getElementById("table-search");
+      if(restored){restored.focus();restored.value=value;if(start!=null)restored.setSelectionRange(start,end);}
+    }
+  }
   document.addEventListener("compositionend",event=>{
     if(event.target.id==="device-group-query")deviceGroupManager?.handleInput(event.target);
+    else if(event.target.id==="table-search")handleTableSearch(event.target);
     else if(event.target.classList.contains("picker-query"))schedulePickerSearch(event.target);
   });
   document.addEventListener("input",event=>{
@@ -4571,18 +4630,7 @@
         node.hidden=!text.includes(el.value.toLowerCase());
       });
     }
-    if(el.id==="table-search"){
-      state.query=el.value;clearTimeout(debounce);
-      const p=pages[activeKey()];
-      if(state.page==="shared"||p.search){
-        const page=activeKey(),epoch=accountEpoch;
-        seq++;state.pageNo=1;
-        debounce=setTimeout(()=>{if(page===activeKey()&&epoch===accountEpoch)load();},350);
-      }else{
-        const pos=el.selectionStart;const value=el.value;render();
-        const restored=document.getElementById("table-search");if(restored){restored.focus();restored.value=value;restored.setSelectionRange(pos,pos);}
-      }
-    }
+    if(el.id==="table-search"){handleTableSearch(el,event.isComposing);return;}
     if(el.id==="user-filter"){
       const q=el.value.toLowerCase();
       document.querySelectorAll("#member-choices .status-row").forEach(row=>{row.style.display=row.textContent.toLowerCase().includes(q)?"":"none";});

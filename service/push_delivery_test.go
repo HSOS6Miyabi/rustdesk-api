@@ -80,3 +80,21 @@ func TestPersonalSMTPDeliveryOverTrustedLocalConnection(t *testing.T) {
 	case <-time.After(3*time.Second):t.Fatal("SMTP delivery timed out")
 	}
 }
+
+func TestPersonalSMTPAcceptedMessageRemainsSuccessfulWhenQuitFails(t *testing.T) {
+	t.Setenv("RUSTDESK_API_PUSH_ALLOW_PRIVATE_URLS", "1")
+	port, delivered := startMockSMTPWithClose(t, true)
+	channel := &model.PushChannel{
+		Enabled: true, Kind: "smtp", SMTPHost: "127.0.0.1", SMTPPort: port,
+		SMTPSecurity: "none", SMTPFrom: "sender@example.test", SMTPTo: "receiver@example.test",
+	}
+	if err := sendPushSMTP(channel, "subject", "accepted personal message"); err != nil {
+		t.Fatalf("accepted message reported as failed: %v", err)
+	}
+	select {
+	case body := <-delivered:
+		if !strings.Contains(body, "accepted personal message") { t.Fatalf("unexpected message: %q", body) }
+	case <-time.After(3*time.Second):
+		t.Fatal("SMTP receiver timed out")
+	}
+}
