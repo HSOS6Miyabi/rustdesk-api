@@ -119,16 +119,18 @@ func QueueNotification(event, reference, description string) error {
 	description = utils.BoundedUTF8Text(description, 2000)
 	now := time.Now().Unix()
 	key := notificationReference(reference)
+	rows := make([]model.NotificationDelivery, 0, 5)
 	for _, recipient := range strings.Split(config.Recipients, ",") {
 		if recipient == "" { continue }
-		row := &model.NotificationDelivery{
+		rows = append(rows, model.NotificationDelivery{
 			EventType: event, EventKey: key, Recipient: recipient,
 			Subject: "[RustDesk] " + label, Body: label + "\n\n" + description,
 			Status: "pending", NextAttemptAt: now,
-		}
-		if err := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error; err != nil {
-			return err
-		}
+		})
+	}
+	if len(rows) == 0 { return nil }
+	if err := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
+		return err
 	}
 	wakeNotificationDelivery()
 	return nil
@@ -173,16 +175,22 @@ func RetryNotification(id uint) error {
 // ProcessNotificationQueue sends a bounded batch with an atomic database
 // claim. Sending status expires after 60 seconds if a worker was interrupted.
 func ProcessNotificationQueue(limit int) (int, error) {
+	return processNotificationQueueContext(context.Background(), limit)
+}
+
+func processNotificationQueueContext(ctx context.Context, limit int) (int, error) {
+	if err := ctx.Err(); err != nil { return 0, err }
 	if DB == nil { return 0, nil }
 	if limit < 1 || limit > 20 { limit = 10 }
 	now := time.Now().Unix()
 	var rows []model.NotificationDelivery
-	err := DB.Where("(status IN ? AND attempts < ? AND next_attempt_at <= ?) OR (status = ? AND locked_at < ?)",
+	err := DB.WithContext(ctx).Where("(status IN ? AND attempts < ? AND next_attempt_at <= ?) OR (status = ? AND locked_at < ?)",
 		[]string{"pending", "retry"}, 3, now, "sending", now - 60).
 		Order("id ASC").Limit(limit).Find(&rows).Error
 	if err != nil { return 0, err }
 	sent := 0
 	for _, row := range rows {
+		if err := ctx.Err(); err != nil { return sent, err }
 		now = time.Now().Unix()
 		claim := DB.Model(&model.NotificationDelivery{}).
 			Where("id = ? AND status = ? AND attempts = ? AND locked_at = ?", row.Id, row.Status, row.Attempts, row.LockedAt).
@@ -212,7 +220,9 @@ func ProcessNotificationQueue(limit int) (int, error) {
 func StartNotificationWorker() {
 	notificationWorkerOnce.Do(func() {
 		launchServiceWorker(func(ctx context.Context) {
-			startEventOutboxWorker(ctx, notificationOutboxWake, &model.NotificationEventOutbox{}, ProcessNotificationEventOutbox, "administrative")
+			startEventOutboxWorker(ctx, notificationOutboxWake, &model.NotificationEventOutbox{}, func(limit int) (int, error) {
+				return processNotificationEventOutboxContext(ctx, limit)
+			}, "administrative")
 		})
 		startAdministrativeMailScheduler(notificationDeliveryWake)
 	})

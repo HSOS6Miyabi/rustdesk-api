@@ -81,8 +81,10 @@ func runDeliveryScheduler(ctx context.Context, wake <-chan struct{}, table inter
 	maxAttempts int, leaseSeconds int64, process func(int) (int, error), category string) {
 	for {
 		if ctx.Err() != nil { return }
-		if _, err := process(10); err != nil {
-			if Logger != nil { Logger.WithError(err).Warn(fmt.Sprintf("%s delivery error", category)) }
+		_, processErr := process(10)
+		if ctx.Err() != nil { return }
+		if processErr != nil {
+			if Logger != nil { Logger.WithError(processErr).Warn(fmt.Sprintf("%s delivery error", category)) }
 			if !waitForWorkContext(ctx, wake, 10*time.Second, true) { return }
 			continue
 		}
@@ -101,7 +103,9 @@ func startPersonalDeliverySchedulers() {
 	for i := 0; i < 2; i++ {
 		launchServiceWorker(func(ctx context.Context) {
 			runDeliveryScheduler(ctx, pushDeliveryWake, &model.PushDelivery{},
-				pushMaxAttempts, pushDeliveryLeaseSeconds, ProcessPushQueue, "push")
+				pushMaxAttempts, pushDeliveryLeaseSeconds, func(limit int) (int, error) {
+					return processPushQueueContext(ctx, limit)
+				}, "push")
 		})
 	}
 }
@@ -109,7 +113,9 @@ func startPersonalDeliverySchedulers() {
 func startAdministrativeMailScheduler(wake <-chan struct{}) {
 	launchServiceWorker(func(ctx context.Context) {
 		runDeliveryScheduler(ctx, wake, &model.NotificationDelivery{},
-			3, 60, ProcessNotificationQueue, "administrative email")
+			3, 60, func(limit int) (int, error) {
+				return processNotificationQueueContext(ctx, limit)
+			}, "administrative email")
 	})
 }
 
