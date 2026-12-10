@@ -1912,7 +1912,7 @@ test("group membership saves are serialized and do not close a newer drawer",asy
 
 
 test("device group search invalidates pending results and prevents mutations until a successful response",async()=>{
-  const timers=new Map(),pending=[],state={page:"devicegroups",rows:[{id:3,name:"Group"}],modal:null};
+  const timers=new Map(),pending=[],presence=[],state={page:"devicegroups",rows:[{id:3,name:"Group"}],modal:null,devicePresence:{}};
   let timerID=0,renders=0;
   const document={activeElement:null,querySelector:()=>null};
   const window={confirm:()=>true};
@@ -1922,7 +1922,7 @@ test("device group search invalidates pending results and prevents mutations unt
     clearTimeout(id){timers.delete(id);}
   },{filename:path.join(__dirname,"device-group-manager.js")});
   const manager=window.RustDeskDeviceGroupManager({
-    state,request:(url,method,body)=>new Promise((resolve,reject)=>pending.push({url,method,body,resolve,reject})),
+    state,request:(url,method,body)=>new Promise((resolve,reject)=>(url==="/geoip/lookup"?presence:pending).push({url,method,body,resolve,reject})),
     render(){renders++;},modal:(_title,_name,body,footer)=>body+footer,toast(){},esc:String,dateTime:String,
     deviceStatusDot:()=>"",referenceText:()=>"",canPageAction:()=>true,reloadDirectory:async()=>{}
   });
@@ -1946,6 +1946,10 @@ test("device group search invalidates pending results and prevents mutations unt
   pending[1].resolve({list:[{row_id:12,id:"new",group_id:3}],total:21});
   await settle();
   assert.equal(state.modal.rows[0].id,"new");
+  assert.equal(state.devicePresence.new,null);
+  assert.equal(presence.length,1);
+  assert.equal(presence[0].method,"POST");
+  assert.deepEqual(Array.from(presence[0].body.device_ids),["new"]);
   manager.handleChange({classList:{contains:()=>true},value:"12",checked:true});
   const pageRequest=manager.handleAction("device-group-page",{dataset:{page:"next"}});
   pending[2].resolve({list:[],total:1});
@@ -1956,6 +1960,9 @@ test("device group search invalidates pending results and prevents mutations unt
   assert.equal(state.modal.loading,false);
   assert.equal(state.modal.page,1);
   assert.equal(state.modal.error,"Unavailable");
+  presence[0].resolve({device_status:{new:true}});
+  await settle();
+  assert.equal(state.devicePresence.new,null);
   await manager.handleAction("device-group-submit",{});
   assert.equal(pending.length,4);
   assert.match(manager.renderModal(state.modal),/data-action="device-group-submit" disabled/);
@@ -2618,6 +2625,8 @@ test("device list renders while name and presence lookups are pending",async()=>
   assert.match(app.root.innerHTML,/device-status-dot online/);
   names(responseData({list:[{id:44,name:"Engineering group"}],total:1}));
   await app.settle();await app.settle();
+  assert.equal(app.hooks.state.referenceNames.device_group[44],"Engineering group");
+  await app.action("edit",4);
   assert.match(app.root.innerHTML,/Engineering group/);
 });
 
