@@ -266,3 +266,62 @@ test("clipboard requests rejected by the transport clear their pending replies",
     clipboard.close();
   }
 });
+
+test("invalid clipboard selections leave the previous file offer unchanged",async()=>{
+  const {BrowserFileClipboard,parseClipboardDescriptors}=await lib();
+  const {clipboard,sent}=mock(BrowserFileClipboard);
+  clipboard.enable();
+  const previous=new File(["original"],"original.txt");
+  assert.equal(clipboard.offerFiles([previous]),true);
+  assert.throws(()=>clipboard.offerFiles([new File(["a"],"same.txt"),new File(["b"],"SAME.txt")]),/Duplicate clipboard file name/);
+  await clipboard.handle({format_data_request:{requested_format_id:49334}});
+  const descriptor=sent.at(-1).cliprdr.format_data_response;
+  assert.equal(parseClipboardDescriptors(descriptor.format_data)[0].name,"original.txt");
+  assert.equal(clipboard.localFiles[0],previous);
+  clipboard.close();
+  assert.equal(clipboard.descriptors,null);
+  assert.equal(clipboard.remoteDescriptorFormat,null);
+});
+
+test("clipboard offers rejected by the transport preserve the last successful offer",async()=>{
+  const {BrowserFileClipboard}=await lib();
+  let rejected=false,throws=false;
+  const notes=[];
+  const clipboard=new BrowserFileClipboard({send:msg=>{
+    if(rejected&&msg.cliprdr.format_list){
+      if(throws)throw Error("connection lost");
+      return false;
+    }
+    return true;
+  },notify:(kind,value)=>notes.push([kind,value])});
+  clipboard.enable();
+  const original=new File(["a"],"original.txt");
+  clipboard.offerFiles([original]);
+  rejected=true;
+  let pasted=0;
+  assert.equal(clipboard.offerFiles([new File(["b"],"second.txt")],()=>pasted++),false);
+  assert.equal(clipboard.localFiles[0],original);
+  assert.equal(clipboard.pendingPaste,null);
+  throws=true;
+  assert.throws(()=>clipboard.offerFiles([new File(["c"],"third.txt")],()=>pasted++),/connection lost/);
+  await clipboard.handle({format_list_response:{msg_flags:1}});
+  assert.equal(pasted,0);
+  assert.equal(notes.filter(([kind])=>kind==="local-files").length,1);
+  clipboard.close();
+});
+
+test("replacing clipboard files during an asynchronous read invalidates that response",async()=>{
+  const {BrowserFileClipboard}=await lib();
+  const {clipboard,sent}=mock(BrowserFileClipboard);
+  clipboard.enable();
+  let finishRead;
+  clipboard.offerFiles([{name:"first.txt",size:3,slice(){return {arrayBuffer(){return new Promise(resolve=>{finishRead=resolve;})}}}}]);
+  const reading=clipboard.handle({file_contents_request:{stream_id:7,list_index:0,dw_flags:2,cb_requested:3}});
+  clipboard.offerFiles([new File(["new"],"second.txt")]);
+  finishRead(Uint8Array.of(1,2,3).buffer);
+  await reading;
+  const response=sent.at(-1).cliprdr.file_contents_response;
+  assert.equal(response.msg_flags,2);
+  assert.equal(response.requested_data.length,0);
+  clipboard.close();
+});

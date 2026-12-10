@@ -422,9 +422,14 @@ function openLocalFilePicker(folder=false) {
     input.style.cssText="position:fixed;left:-9999px;opacity:0;pointer-events:none";
     document.body.append(input);
     const clean=()=>input.remove();
+    const connection=getConn(),transfer=currentBrowserTransfer;
     input.addEventListener("change",()=>{
-        withFileTransfer({},(_conn,transfer)=>transfer.register(input.files,folder));
-        clean();
+        try{
+            if(getConn()!==connection||currentBrowserTransfer!==transfer)
+                throw Error("文件传输会话已变更，请重新选择文件");
+            withFileTransfer({},(_conn,active)=>active.register(input.files,folder));
+        }catch(error){fileTransferError({},error);}
+        finally{clean();}
     },{once:true});
     input.addEventListener("cancel",clean,{once:true});
     input.click();
@@ -432,13 +437,18 @@ function openLocalFilePicker(folder=false) {
 
 async function collectDroppedFiles(transfer) {
     const files=[],items=[...(transfer?.items||[])];
+    const fallback=[...(transfer?.files||[])];
     let directory=false;
+    function append(file){
+        if(files.length>=4096)throw Error("每次最多传输 4096 个文件");
+        files.push(file);
+    }
     async function walk(entry,prefix="",depth=0) {
-        if(depth>20 || files.length>=4096)return;
+        if(depth>20)throw Error("目录层级超过 20 层");
         if(entry.isFile){
             const file=await new Promise((resolve,reject)=>entry.file(resolve,reject));
             const relative=prefix+file.name;
-            files.push({name:file.name,size:file.size,lastModified:file.lastModified,
+            append({name:file.name,size:file.size,lastModified:file.lastModified,
                 webkitRelativePath:relative,slice:file.slice.bind(file)});
             return;
         }
@@ -451,14 +461,19 @@ async function collectDroppedFiles(transfer) {
             for(const item of batch)await walk(item,prefix+entry.name+"/",depth+1);
         }
     }
-    for(const item of items){
-        const entry=item.kind==="file"&&item.webkitGetAsEntry?.();
-        if(entry)await walk(entry);
+    const selections=items.filter(item=>item.kind==="file").map(item=>{
+        const entry=item.webkitGetAsEntry?.();
+        return {entry,file:entry?null:item.getAsFile?.()};
+    });
+    if(selections.some(item=>item.entry||item.file)){
+        for(const {entry,file} of selections){
+            if(entry)await walk(entry);
+            else if(file)append(file);
+        }
+    }else{
+        for(const file of fallback)append(file);
     }
-    if(!files.length){
-        for(const file of [...(transfer?.files||[])])files.push(file);
-        directory=files.some(file=>file.webkitRelativePath?.includes("/"));
-    }
+    directory ||= files.some(file=>file.webkitRelativePath?.includes("/"));
     return {files,directory};
 }
 
@@ -502,14 +517,19 @@ function installFileDrop(){
         event.preventDefault();
         event.stopPropagation();
         overlay.hidden=true;depth=0;
+        const connection=getConn(),transfer=currentBrowserTransfer,clipboard=currentFileClipboard;
+        const current=()=>getConn()===connection&&currentBrowserTransfer===transfer&&currentFileClipboard===clipboard;
         try{
             const selected=await collectDroppedFiles(event.dataTransfer);
-            if(getConn()?._sessionMode==="desktop"){
+            if(!current())return;
+            if(!selected.files.length)throw Error("所选目录没有可传输的文件");
+            if(connection?._sessionMode==="desktop"){
                 if(!currentFileClipboard?.offerFiles(selected.files,pasteIntoRemoteExplorer))
                     throw Error("远程文件剪贴板尚未准备好");
             }else window.__rustdeskReceiveFiles(selected.files,selected.directory);
         }catch(error){
-            if(getConn()?._sessionMode==="desktop")
+            if(!current())return;
+            if(connection?._sessionMode==="desktop")
                 msgbox("error","文件剪贴板",String(error?.message||error));
             else fileTransferError({},error);
         }

@@ -838,16 +838,16 @@ export default class Connection {
           onFailure:(error:any)=>this.fallbackFromNativeDecoder(codec,error),
           onDecoded:()=>{this._performanceStats.decoded++},
           onDropped:()=>{this._performanceStats.dropped++},
-          display:async(frame:any,decodeMs:number)=>{
+          display:async(frame:any,decodeMs:number,_bytes:number,displayIndex:number)=>{
             const started=performance.now();
-            const transferred=await this.drawNativeFrame(frame,display);
+            const transferred=await this.drawNativeFrame(frame,displayIndex);
             this.reportVideoPerformance(decodeMs,performance.now()-started,codec,
               transferred?"WebCodecs · 直接显示":"WebCodecs");
             return transferred;
           }
         });
       }
-      this._nativeDecoder.decode(frames);
+      this._nativeDecoder.decode(frames,display);
       return;
     }
 

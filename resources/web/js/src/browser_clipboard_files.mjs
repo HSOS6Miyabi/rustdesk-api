@@ -34,9 +34,13 @@ function makeDescriptors(files) {
   const result=new Uint8Array(4+DESCRIPTOR_LENGTH*files.length);
   const view=new DataView(result.buffer);
   view.setUint32(0,files.length,true);
+  const names=new Set();
   files.forEach((file,i)=>{
     const offset=4+i*DESCRIPTOR_LENGTH, name=fileName(file.relativePath||file.webkitRelativePath||file.name);
     if(name.length>259)throw new Error("Clipboard file name is too long");
+    const key=name.toLowerCase();
+    if(names.has(key))throw new Error("Duplicate clipboard file name");
+    names.add(key);
     const size=number(file.size);
     if(size===null||size>MAX_TOTAL_BYTES)throw new Error("Invalid clipboard file size");
     view.setUint32(offset,0x44,true);
@@ -171,8 +175,8 @@ export class BrowserFileClipboard {
     this.downloading=false;
   }
   announce(){
-    if(!this.localFiles.length)return;
-    this.emit({format_list:{formats:[
+    if(!this.localFiles.length)return false;
+    return this.emit({format_list:{formats:[
       {id:FORMAT_DESCRIPTOR_ID,format:"FileGroupDescriptorW"},
       {id:FORMAT_CONTENT_ID,format:"FileContents"}
     ]}});
@@ -187,9 +191,10 @@ export class BrowserFileClipboard {
       total+=Number(file.size||0);
       if(total>MAX_TOTAL_BYTES)throw new Error("Copied files exceed browser memory limit");
     }
+    const descriptors=makeDescriptors(entries);
+    const previous={files:this.localFiles,descriptors:this.descriptors,pending:this.pendingPaste};
     this.localFiles=entries;
-    this.descriptors=makeDescriptors(entries);
-    if(this.pendingPaste)clearTimeout(this.pendingPaste.timer);
+    this.descriptors=descriptors;
     if(typeof onAccepted==="function"){
       const pending={callback:onAccepted,timer:null};
       pending.timer=setTimeout(()=>{
@@ -199,7 +204,17 @@ export class BrowserFileClipboard {
       },4000);
       this.pendingPaste=pending;
     }else this.pendingPaste=null;
-    this.announce();
+    const offered=this.pendingPaste;
+    const restore=()=>{
+      if(offered)clearTimeout(offered.timer);
+      this.localFiles=previous.files;
+      this.descriptors=previous.descriptors;
+      this.pendingPaste=previous.pending;
+    };
+    try{
+      if(!this.announce()){restore();return false;}
+    }catch(error){restore();throw error;}
+    if(previous.pending)clearTimeout(previous.pending.timer);
     this.notify("local-files",entries.length);
     return true;
   }
@@ -252,7 +267,8 @@ export class BrowserFileClipboard {
   }
   async serveFileContents(request){
     const id=Number(request.stream_id||0),index=Number(request.list_index||0);
-    const file=this.localFiles[index],offset=Number(request.n_position_low>>>0)+
+    const files=this.localFiles;
+    const file=files[index],offset=Number(request.n_position_low>>>0)+
       Number(request.n_position_high>>>0)*0x100000000;
     // FileContents requests without an explicit lock use the current list.
     let data=new Uint8Array(),success=Boolean(file);
@@ -268,7 +284,8 @@ export class BrowserFileClipboard {
         data=new Uint8Array(await file.slice(offset,offset+size).arrayBuffer());
       }else throw new Error("Unknown clipboard file request");
     }catch{success=false}
-    this.emit({file_contents_response:{msg_flags:success?1:2,stream_id:id,requested_data:data}});
+    if(files!==this.localFiles)success=false;
+    this.emit({file_contents_response:{msg_flags:success?1:2,stream_id:id,requested_data:success?data:new Uint8Array()}});
   }
   async requestContents(index,offset,length){
     const stream=this.nextStream++;
@@ -361,6 +378,7 @@ export class BrowserFileClipboard {
       if(generation!==this.generation||!this.active)throw new Error("剪贴板文件下载已取消");
       if(!entries.length)throw new Error("远程剪贴板中没有可下载的文件");
       this.notify("saving",{count:entries.length,total:totalBytes});
+      if(generation!==this.generation||!this.active)throw new Error("剪贴板文件下载已取消");
       const simple=entries.length===1&&!entries[0].directory&&!entries[0].name.includes("/");
       const blob=simple?new Blob(entries[0].chunks,{type:"application/octet-stream"}):packageZip(entries);
       const name=simple?entries[0].name:"rustdesk-clipboard-files.zip";
@@ -373,12 +391,8 @@ export class BrowserFileClipboard {
     }
   }
   close(){
+    if(this.closed)return;
+    this.disable();
     this.closed=true;
-    this.active=false;
-    if(this.pendingPaste)clearTimeout(this.pendingPaste.timer);
-    this.pendingPaste=null;
-    this.resolveRemoteFormatWaiters(false);
-    this.cancelPending(new Error("Clipboard session closed"));
-    this.localFiles=[];
   }
 }

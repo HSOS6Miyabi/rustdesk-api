@@ -100,6 +100,10 @@ export class BrowserFileTransfer {
     this.closed = false;
   }
 
+  sendChecked(message) {
+    if(this.send(message)===false)throw new Error("File transfer message could not be sent");
+  }
+
   retire(job) {
     clearTimeout(job.idleTimer);
     this.jobs.delete(job.id);
@@ -122,20 +126,35 @@ export class BrowserFileTransfer {
     const chosen = Array.from(files || []).filter(file => file && typeof file.slice === "function");
     if (!chosen.length) return 0;
     if (chosen.length > MAX_ENTRIES) throw new Error("Too many files in one transfer");
-    const groups = new Map();
+    const groups = [], folders = new Map();
     for (const file of chosen) {
+      if(!Number.isSafeInteger(file.size)||file.size<0)throw new Error("Invalid selected file size");
       const relative = folder && file.webkitRelativePath ? validRelativePath(file.webkitRelativePath) :
         validRelativePath(file.name);
       const segments = relative.split("/");
-      const root = folder && segments.length > 1 ? segments[0] : relative;
-      const label = folder && segments.length > 1 ? root : file.name;
-      const key = (folder && segments.length > 1 ? "folder:" : "file:") + label;
-      if (!groups.has(key)) groups.set(key, {name:label, folder:folder && segments.length > 1, files:[]});
-      groups.get(key).files.push({file, relative:folder && segments.length > 1 ?
-        validRelativePath(segments.slice(1).join("/")) : ""});
+      if(folder&&segments.length>1){
+        const root=segments[0], path=validRelativePath(segments.slice(1).join("/"));
+        let selection=folders.get(root);
+        if(!selection){
+          selection={name:root,folder:true,files:[],paths:new Set()};
+          folders.set(root,selection);
+          groups.push(selection);
+        }
+        if(selection.paths.has(path))throw new Error("Duplicate selected file path");
+        selection.paths.add(path);
+        selection.files.push({file,relative:path});
+      }else{
+        groups.push({name:relative,folder:false,files:[{file,relative:""}]});
+      }
     }
-    for (const selection of groups.values()) {
-      if (this.handles.size >= MAX_ENTRIES) this.handles.delete(this.handles.keys().next().value);
+    if(this.handles.size+groups.length>MAX_ENTRIES)
+      throw new Error("Too many pending file selections");
+    for(const selection of groups){
+      const total=selection.files.reduce((n,item)=>n+item.file.size,0);
+      if(!Number.isSafeInteger(total))throw new Error("Invalid selected file size");
+    }
+    for (const selection of groups) {
+      delete selection.paths;
       const id = this.nextHandle++;
       this.handles.set(id, selection);
       const total = selection.files.reduce((n, item) => n + item.file.size, 0);
@@ -145,7 +164,7 @@ export class BrowserFileTransfer {
           name:selection.name,size:total,modified_time:0})
       });
     }
-    return groups.size;
+    return groups.length;
   }
 
   startUpload(request) {
@@ -167,7 +186,7 @@ export class BrowserFileTransfer {
     this.retiredJobs.delete(id);
     this.jobs.set(id,job);
     try {
-      this.send({file_action:{receive:{
+      this.sendChecked({file_action:{receive:{
         id, path:destination,
         files:files.map(x=>({entry_type:4,name:x.path,is_hidden:false,
           size:x.size,modified_time:x.modified_time})),
@@ -195,7 +214,7 @@ export class BrowserFileTransfer {
       });
       let reply;
       try {
-        this.send({file_response:{digest:{id:job.id,file_num:index,last_modified:entry.modified_time,
+        this.sendChecked({file_response:{digest:{id:job.id,file_num:index,last_modified:entry.modified_time,
           file_size:entry.size,is_upload:true}}});
         reply=await confirmed;
       } finally {
@@ -215,13 +234,15 @@ export class BrowserFileTransfer {
       const start=Math.min(entry.size,resumeBlock*BLOCK_BYTES);
       job.sent+=start;
       if(entry.size===0){
-        this.send({file_response:{block:{id:job.id,file_num:index,
+        this.sendChecked({file_response:{block:{id:job.id,file_num:index,
           data:new Uint8Array(),compressed:false,blk_id:0}}});
       }
       for (let offset=start,blk=resumeBlock;offset<entry.size;offset+=BLOCK_BYTES,blk++) {
         if (job.cancelled || this.closed) return;
         const slice=entry.file.slice(offset,Math.min(offset+BLOCK_BYTES,entry.size));
         const bytes=new Uint8Array(await slice.arrayBuffer());
+        if(bytes.length!==Math.min(BLOCK_BYTES,entry.size-offset))
+          throw new Error("Selected file could not be read completely");
         let buffered=this.pendingBytes(),lastProgress=Date.now();
         while (buffered > 256 * 1024 && !this.closed && !job.cancelled) {
           await new Promise(done=>setTimeout(done,16));
@@ -232,7 +253,7 @@ export class BrowserFileTransfer {
           buffered=next;
         }
         if (this.closed || job.cancelled) return;
-        this.send({file_response:{block:{id:job.id,file_num:index,data:bytes,
+        this.sendChecked({file_response:{block:{id:job.id,file_num:index,data:bytes,
           compressed:false,blk_id:blk}}});
         job.sent+=bytes.length;
         if(blk%8===0)this.progress(job,index);
@@ -240,7 +261,7 @@ export class BrowserFileTransfer {
       }
     }
     if (job.cancelled || this.closed) return;
-    this.send({file_response:{done:{id:job.id,file_num:job.files.length-1}}});
+    this.sendChecked({file_response:{done:{id:job.id,file_num:job.files.length-1}}});
     this.progress(job,job.files.length-1);
     this.emit("job_done",{id:job.id,file_num:job.files.length-1,speed:0});
     this.retire(job);
@@ -266,7 +287,7 @@ export class BrowserFileTransfer {
     this.retiredJobs.delete(id);
     this.jobs.set(id,job);
     try {
-      this.send({file_action:{send:{id,path:remote,file_num:Number(request.file_num||0),
+      this.sendChecked({file_action:{send:{id,path:remote,file_num:Number(request.file_num||0),
         include_hidden:!!request.include_hidden}}});
       this.watchDownload(job);
     } catch (error) {
@@ -308,7 +329,7 @@ export class BrowserFileTransfer {
     if(response.digest){
       const index=result.file_num;
       if(!job.entries[index])throw new Error("Unexpected downloaded file");
-      this.send({file_action:{send_confirm:{id:job.id,file_num:index,offset_blk:0}}});
+      this.sendChecked({file_action:{send_confirm:{id:job.id,file_num:index,offset_blk:0}}});
       this.watchDownload(job);
       return true;
     }
@@ -320,7 +341,7 @@ export class BrowserFileTransfer {
       const bytes=result.compressed?await this.decompress(encoded):encoded;
       if(job.cancelled||this.closed||this.jobs.get(job.id)!==job)return true;
       const entry=job.entries[index];
-      if(!bytes || bytes.length>BLOCK_BYTES * 2 ||
+      if(entry.directory || !bytes || bytes.length>BLOCK_BYTES * 2 ||
          entry.received+bytes.length>entry.size ||
          job.received+bytes.length>MAX_DOWNLOAD_BYTES)throw new Error("Invalid download payload");
       if(bytes.length){
