@@ -60,12 +60,11 @@ func BatchRestoreAddressBookEntries(ownerID uint, ids []uint) (int, error) {
 		}
 		// Compare device IDs in the database so duplicate detection follows
 		// the same collation as the active address book lookup.
-		var duplicateCount int64
-		duplicates := tx.Unscoped().Model(&model.AddressBook{}).
+		var duplicates []model.AddressBook
+		if err := tx.Unscoped().Model(&model.AddressBook{}).
 			Select("collection_id, id").Where("user_id = ? AND row_id IN ?", ownerID, selected).
-			Group("collection_id, id").Having("COUNT(*) > 1")
-		if err := tx.Table("(?) AS duplicates", duplicates).Count(&duplicateCount).Error; err != nil { return err }
-		if duplicateCount != 0 { return errors.New("restored entries would duplicate a device") }
+			Group("collection_id, id").Having("COUNT(*) > 1").Limit(1).Find(&duplicates).Error; err != nil { return err }
+		if len(duplicates) != 0 { return errors.New("restored entries would duplicate a device") }
 		var conflicts int64
 		if err := tx.Table("address_books AS active").
 			Joins("JOIN address_books AS archived ON archived.user_id = active.user_id AND archived.collection_id = active.collection_id AND archived.id = active.id").

@@ -3145,14 +3145,22 @@ test("device groups show useful columns and edit registered devices without dele
     await page.route('**/api/admin/geoip/lookup',route=>route.fulfill({json:{code:0,data:{device_status:{"lab-workstation-1":true}}}}));
     await page.locator('#device-group-query').press('Enter');
     await page.locator('.device-group-identity [data-device-id="lab-workstation-1"] .device-status-dot.online').waitFor();
-    await page.locator('.device-group-selected').first().check();
-    await page.locator('[data-action="device-group-submit"]').click();
-    assert.deepEqual(deviceGroupBatchPayload,{group_id:3,peer_row_ids:[501],action:"remove"});
+    const submitBatch=async expected=>{
+      await page.locator('.device-group-selected[value="'+expected.peer_row_ids[0]+'"]').check();
+      const [response]=await Promise.all([
+        page.waitForResponse(response=>response.url().endsWith("/api/admin/device_group/devices/batch")&&response.request().method()==="POST"),
+        page.locator('[data-action="device-group-submit"]').click()
+      ]);
+      assert.ok(response.ok());
+      assert.deepEqual(response.request().postDataJSON(),expected);
+      assert.deepEqual(deviceGroupBatchPayload,expected);
+      await page.getByRole('button',{name:'移出选中设备',exact:true}).waitFor();
+      await page.locator('.device-group-table tbody tr').first().waitFor();
+    };
+    await submitBatch({group_id:3,peer_row_ids:[501],action:"remove"});
     await page.locator('[data-action="device-group-tab"][data-mode="add"]').click();
-    await page.locator('.device-group-table tbody tr').first().waitFor();
-    await page.locator('.device-group-selected').first().check();
-    await page.locator('[data-action="device-group-submit"]').click();
-    assert.deepEqual(deviceGroupBatchPayload,{group_id:3,peer_row_ids:[101],action:"add"});
+    await page.locator('[data-action="device-group-tab"][data-mode="add"][aria-pressed="true"]').waitFor();
+    await submitBatch({group_id:3,peer_row_ids:[101],action:"add"});
     const shot=path.join(__dirname,"test-screenshots","device-group-editor-desktop.png");
     fs.mkdirSync(path.dirname(shot),{recursive:true});
     await page.screenshot({path:shot,animations:"disabled"});
