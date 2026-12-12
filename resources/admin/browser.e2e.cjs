@@ -3333,8 +3333,8 @@ test("member, public member, contact and user search portraits span both text li
   for(const width of [1440,768,320]){
     const {context,page}=await pageForViewport(width,900,false);
     try{
-      // Both owned and joined public groups, with a long display name and an actual portrait.
-      const member={id:11,username:"alice",nickname:"Alice "+ "很长的账户显示名称".repeat(5),avatar:avatarVersion};
+      const memberAvatar="/avatar/11/"+"a".repeat(48)+".webp";
+      const member={id:11,username:"alice",nickname:"Alice "+"很长的账户显示名称".repeat(5),avatar:memberAvatar};
       const owner={id:3,username:"owner",nickname:"Owner",avatar:""};
       const reply=(route,data)=>route.fulfill({json:{code:0,data}});
       await page.route("**/api/admin/my/group/list?*",route=>reply(route,{list:[{id:7,name:"我的家庭设备",type:3,owner_user_id:3},{id:8,name:"已加入的群组",type:3,owner_user_id:11}],total:2}));
@@ -3343,12 +3343,22 @@ test("member, public member, contact and user search portraits span both text li
       await page.route("**/api/admin/contact/list",route=>reply(route,{outgoing:[{...member,user_id:11}],incoming:[{...owner,user_id:3}]}));
       await page.route("**/api/admin/my/directory/users?*",route=>reply(route,{list:[member],total:1}));
       const webp=Buffer.from("UklGRsAAAABXRUJQVlA4ILQAAAAwEQCdASoAAQABPnk8nEskoyKhoCgAkA8JaW7hdrEe3AAAFZu14uTkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ycfwAD+/z5Vf//iHOhzoczGf//Ys5bAtKd1tdwIAAAAAAAAAAA=","base64");
-      await page.route("**"+avatarVersion,route=>route.fulfill({contentType:"image/webp",body:webp}));
+      await page.route("**"+memberAvatar,route=>route.fulfill({contentType:"image/webp",body:webp}));
       const navigate=async(view)=>{
         if(await page.locator('button[data-action="mobile-open"]').isVisible())await page.locator('button[data-action="mobile-open"]').click();
         await page.locator('nav.side-scroll button[data-view="'+view+'"]').click();
         await page.waitForFunction(()=>!document.querySelector(".content .loading-table"));
       };
+      const metric=await page.locator(".metric-identity").evaluate(node=>{
+        const avatar=node.querySelector(":scope > .user-avatar").getBoundingClientRect();
+        const value=node.querySelector(".metric-value").getBoundingClientRect();
+        const label=node.querySelector(".metric-label").getBoundingClientRect();
+        return {size:avatar.width,avatarRight:avatar.right,center:avatar.y+avatar.height/2,
+          textLeft:value.x,labelLeft:label.x,textCenter:(value.y+label.bottom)/2};
+      });
+      assert.equal(metric.size,32);
+      assert.ok(metric.textLeft>=metric.avatarRight+5&&Math.abs(metric.textLeft-metric.labelLeft)<=1);
+      assert.ok(Math.abs(metric.center-metric.textCenter)<=2,JSON.stringify(metric));
       await navigate("mygroups");
       for(const id of [8,7]){
         for(const action of ["members","anchors"]){
