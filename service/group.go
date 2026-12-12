@@ -43,25 +43,25 @@ func (us *GroupService) Delete(u *model.Group) error {
 	return us.deleteGroup(u, 0)
 }
 
-func (us *GroupService) deleteGroup(u *model.Group, ownerId uint) error {
+func (us *GroupService) deleteGroup(u *model.Group, actorId uint) error {
 	if u == nil || u.Id <= 1 { return errors.New("cannot delete the default group") }
 	return DB.Transaction(func(tx *gorm.DB) error {
 		group, err := lockMembershipGroup(tx, u.Id)
-		if ownerId != 0 && errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrGroupOwnership
+		if actorId != 0 && errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrGroupManagement
 		}
 		if err != nil {
 			return err
 		}
-		if ownerId != 0 {
-			if _, err := requireGroupManagement(tx, group, ownerId); err != nil {
+		if actorId != 0 {
+			if _, err := requireGroupManagement(tx, group, actorId); err != nil {
 				return err
 			}
 			members, err := groupMembershipIDs(tx, u.Id)
 			if err != nil {
 				return err
 			}
-			if err := verifyNonAdminMembers(tx, members, ownerId); err != nil {
+			if err := verifyNonAdminMembers(tx, members, actorId); err != nil {
 				return err
 			}
 		}

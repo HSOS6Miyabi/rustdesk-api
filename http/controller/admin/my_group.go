@@ -93,7 +93,7 @@ func (m *MyGroup) SetRoles(c *gin.Context) {
 	var input groupRolesRequest
 	if err := c.ShouldBindJSON(&input); err != nil { response.Fail(c, 101, err.Error()); return }
 	user := service.AllService.UserService.CurUser(c)
-	if err := service.AllService.GroupService.ChangePersonalGroupRoles(user.Id, input.GroupId, input.Changes); err != nil {
+	if err := service.AllService.GroupService.ChangePersonalGroupRoles(user.Id, input.GroupId, input.roleChanges()); err != nil {
 		response.Fail(c, 101, err.Error()); return
 	}
 	response.Success(c, nil)

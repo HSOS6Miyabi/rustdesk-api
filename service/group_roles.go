@@ -12,8 +12,8 @@ var ErrGroupManagement = errors.New("您没有管理该群组的权限")
 var ErrGroupRoleManagement = errors.New("您没有设置群组管理员的权限")
 
 type GroupRoleChange struct {
-	UserId uint `json:"user_id" binding:"required"`
-	Role int `json:"role"`
+	UserId uint
+	Role   int
 }
 
 func groupRole(tx *gorm.DB, group *model.Group, userId uint) (int, error) {
@@ -183,26 +183,31 @@ func (gs *GroupService) changeGroupRoles(actorId, groupId uint, changes []GroupR
 				return errors.New("所选用户不存在")
 			}
 		}
+		var demoted []uint
+		var memberships []model.GroupMembership
 		for _, change := range changes {
 			if roles[change.UserId] == change.Role {
 				continue
 			}
 			if change.Role == model.GroupRoleMember {
-				if err := tx.Model(&model.GroupMembership{}).
-					Where("group_id = ? AND user_id = ?", groupId, change.UserId).
-					Update("group_role", model.GroupRoleMember).Error; err != nil {
-					return err
-				}
+				demoted = append(demoted, change.UserId)
 				continue
 			}
-			membership := model.GroupMembership{GroupId: groupId, UserId: change.UserId, GroupRole: change.Role}
-			if err := tx.Clauses(clause.OnConflict{
-				Columns: []clause.Column{{Name: "group_id"}, {Name: "user_id"}},
-				DoUpdates: clause.AssignmentColumns([]string{"group_role"}),
-			}).Create(&membership).Error; err != nil {
+			memberships = append(memberships, model.GroupMembership{GroupId: groupId, UserId: change.UserId, GroupRole: change.Role})
+		}
+		if len(demoted) > 0 {
+			if err := tx.Model(&model.GroupMembership{}).
+				Where("group_id = ? AND user_id IN ?", groupId, demoted).
+				Update("group_role", model.GroupRoleMember).Error; err != nil {
 				return err
 			}
 		}
-		return nil
+		if len(memberships) == 0 {
+			return nil
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "group_id"}, {Name: "user_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"group_role"}),
+		}).CreateInBatches(&memberships, 200).Error
 	})
 }

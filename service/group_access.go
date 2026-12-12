@@ -230,22 +230,22 @@ func (gs *GroupService) ChangeMembers(groupId uint, ids []uint, action string) e
 	return gs.changeMembers(groupId, ids, action, 0)
 }
 
-func (gs *GroupService) changeMembers(groupId uint, ids []uint, action string, ownerId uint) error {
+func (gs *GroupService) changeMembers(groupId uint, ids []uint, action string, actorId uint) error {
 	if action != "add" && action != "remove" && action != "replace" {
 		return errors.New("invalid member operation")
 	}
 	ids = distinctUserIDs(ids)
 	return DB.Transaction(func(tx *gorm.DB) error {
 		group, err := lockMembershipGroup(tx, groupId)
-		if ownerId != 0 && errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrGroupOwnership
+		if actorId != 0 && errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrGroupManagement
 		}
 		if err != nil {
 			return err
 		}
 		actorRole := model.GroupRoleOwner
-		if ownerId != 0 {
-			actorRole, err = requireGroupManagement(tx, group, ownerId)
+		if actorId != 0 {
+			actorRole, err = requireGroupManagement(tx, group, actorId)
 			if err != nil { return err }
 			if action == "replace" && group.OwnerUserId != 0 {
 				ids = distinctUserIDs(append(ids, group.OwnerUserId))
@@ -271,15 +271,15 @@ func (gs *GroupService) changeMembers(groupId uint, ids []uint, action string, o
 					obsolete = append(obsolete, id)
 				}
 			}
-			if ownerId != 0 {
-				if err := checkGroupMemberRemoval(tx, group, ownerId, actorRole, obsolete); err != nil { return err }
+			if actorId != 0 {
+				if err := checkGroupMemberRemoval(tx, group, actorId, actorRole, obsolete); err != nil { return err }
 				changed := append([]uint{}, obsolete...)
 				for _, id := range ids {
 					if !existing[id] {
 						changed = append(changed, id)
 					}
 				}
-				if err := verifyNonAdminMembers(tx, changed, ownerId); err != nil {
+				if err := verifyNonAdminMembers(tx, changed, actorId); err != nil {
 					return err
 				}
 			}
@@ -287,13 +287,13 @@ func (gs *GroupService) changeMembers(groupId uint, ids []uint, action string, o
 				return err
 			}
 		} else {
-			if ownerId != 0 {
-				if err := verifyNonAdminMembers(tx, ids, ownerId); err != nil {
+			if actorId != 0 {
+				if err := verifyNonAdminMembers(tx, ids, actorId); err != nil {
 					return err
 				}
 			}
 			if action == "remove" {
-				if err := checkGroupMemberRemoval(tx, group, ownerId, actorRole, ids); err != nil { return err }
+				if err := checkGroupMemberRemoval(tx, group, actorId, actorRole, ids); err != nil { return err }
 				return removeMemberships(tx, groupId, ids)
 			}
 		}

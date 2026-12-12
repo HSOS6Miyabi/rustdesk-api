@@ -115,29 +115,29 @@ func (gs *GroupService) CreateOwnedGroup(ownerId uint, name string, kind int) (*
 	return group, nil
 }
 
-func (gs *GroupService) UpdateOwnedGroup(ownerId, groupId uint, name string, kind int) error {
+func (gs *GroupService) UpdateOwnedGroup(actorId, groupId uint, name string, kind int) error {
 	if !validGroupName(name) || !validGroupType(kind) {
 		return errors.New("invalid group configuration")
 	}
-	if ownerId == 0 || groupId == 0 { return ErrGroupOwnership }
+	if actorId == 0 || groupId == 0 { return ErrGroupManagement }
 	return DB.Transaction(func(tx *gorm.DB) error {
 		group, err := lockMembershipGroup(tx, groupId)
-		if errors.Is(err, gorm.ErrRecordNotFound) { return ErrGroupOwnership }
+		if errors.Is(err, gorm.ErrRecordNotFound) { return ErrGroupManagement }
 		if err != nil { return err }
-		if _, err := requireGroupManagement(tx, group, ownerId); err != nil { return err }
+		if _, err := requireGroupManagement(tx, group, actorId); err != nil { return err }
 		if err := tx.Model(group).Updates(map[string]interface{}{"name":strings.TrimSpace(name), "type":kind}).Error; err != nil { return err }
 		if kind != model.GroupTypeAnchor { return tx.Where("group_id = ?", groupId).Delete(&model.GroupAnchor{}).Error }
 		return nil
 	})
 }
 
-func (gs *GroupService) DeleteOwnedGroup(ownerId, groupId uint) error {
-	if ownerId == 0 || groupId == 0 {
-		return ErrGroupOwnership
+func (gs *GroupService) DeleteOwnedGroup(actorId, groupId uint) error {
+	if actorId == 0 || groupId == 0 {
+		return ErrGroupManagement
 	}
 	group := &model.Group{}
 	group.Id = groupId
-	return gs.deleteGroup(group, ownerId)
+	return gs.deleteGroup(group, actorId)
 }
 
 func (gs *GroupService) OwnedGroupMembers(ownerId, groupId uint) ([]uint, error) {
@@ -173,14 +173,14 @@ func verifyNonAdminMembers(tx *gorm.DB, ids []uint, ownerId uint) error {
 	return nil
 }
 
-func (gs *GroupService) ChangeOwnedMembers(ownerId, groupId uint, ids []uint, action string) error {
-	if ownerId == 0 || groupId == 0 {
-		return ErrGroupOwnership
+func (gs *GroupService) ChangeOwnedMembers(actorId, groupId uint, ids []uint, action string) error {
+	if actorId == 0 || groupId == 0 {
+		return ErrGroupManagement
 	}
-	return gs.changeMembers(groupId, ids, action, ownerId)
+	return gs.changeMembers(groupId, ids, action, actorId)
 }
 
-func (gs *GroupService) ChangeOwnedAnchors(ownerId, groupId uint, ids []uint) error {
-	if ownerId == 0 || groupId == 0 { return ErrGroupManagement }
-	return gs.replaceAnchors(groupId, ids, ownerId)
+func (gs *GroupService) ChangeOwnedAnchors(actorId, groupId uint, ids []uint) error {
+	if actorId == 0 || groupId == 0 { return ErrGroupManagement }
+	return gs.replaceAnchors(groupId, ids, actorId)
 }

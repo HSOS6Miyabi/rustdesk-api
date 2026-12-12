@@ -69,7 +69,7 @@
     addressbooks: {name:"地址簿",icon:"book",section:"工作空间",endpoint:"address_book",search:"keyword",columns:[["id","设备 ID"],["alias","备注"],["hostname","主机名"],["username","登录账户"],["platform","平台"]],fields:[["id","设备 ID","text",true],["alias","备注"],["hostname","主机名"],["username","登录账户"],["password","连接密码","password"],["platform","平台"],["user_id","所有者 ID","number"],["collection_id","地址簿 ID","number"],["forceAlwaysRelay","强制使用中继","checkbox"]]},
     collections: {name:"地址簿分类",icon:"folder",section:"工作空间",endpoint:"address_book_collection",search:"keyword",columns:[["id","编号"],["name","分类名称"],["user_id","所有者 ID"],["created_at","创建时间"]],fields:[["name","名称","text",true],["user_id","所有者 ID","number",true]]},
     tags: {name:"设备标签",icon:"tag",section:"工作空间",endpoint:"tag",columns:[["id","编号"],["name","标签名称"],["color","颜色"],["collection_id","地址簿 ID"],["created_at","创建时间"]],fields:[["name","名称","text",true],["color","颜色","color",true],["user_id","所有者 ID","number"],["collection_id","地址簿 ID","number"]]},
-    mygroups: {name:"我的群组",icon:"layers",section:"个人管理",endpoint:"my/group",columns:[["id","编号"],["name","群组名称"],["type","分组类型"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
+    mygroups: {name:"我的群组",icon:"layers",section:"个人管理",endpoint:"my/group",columns:[["id","编号"],["name","群组名称"],["type","分组类型"],["personal_role","我的角色"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
     groups: {name:"用户分组",icon:"layers",section:"成员管理",endpoint:"group",admin:true,columns:[["id","编号"],["name","分组名称"],["type","分组类型"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["owner_user_id","创建者"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
     users: {name:"用户账户",icon:"users",section:"成员管理",endpoint:"user",admin:true,search:"keyword",columns:[["id","编号"],["username","用户名"],["nickname","昵称"],["email","邮箱"],["group_id","主要分组"],["device_count","设备数"],["is_admin","账户类型"],["status","状态"],["created_at","创建时间"]],fields:[["username","用户名","text",true],["password","初始密码","password",true],["nickname","昵称"],["email","邮箱","email"],["group_id","主要分组 ID","number",true],["is_admin","管理员","checkbox"],["status","账户状态","status"],["remark","备注","textarea"]]},
     deployed: {name:"设备部署记录",icon:"monitor",section:"设备管理",endpoint:"device_deployment",admin:true,readonly:true,columns:[["id","编号"],["device_id","设备 ID"],["owner_user_id","部署账户 ID"],["status","部署状态"],["created_at","部署时间"]]},
@@ -499,6 +499,7 @@
     if(geoIPFields.has(k))return showIP(v);
     if(k==="ip_whitelist")return showIPList(v);
     if(k==="sources"&&Array.isArray(v))return v.map(x=>'<span class="pill '+(x.type==="contact"?"good":"")+'" style="margin:2px">'+(x.type==="contact"?userAvatar(x.id||x.name,x.name,"",{url:x.avatar,byName:!x.id}):"")+esc(x.type==="contact"?"联系人："+x.name:"群组："+x.name)+'</span>').join("");
+    if(k==="personal_role")return groupRoleLabel(personalGroupRole(row));
     if(k==="type"&&(v===1||v===2||v===3))return ["","普通组","共享组","公共锚点组"][v];
     if(permissionFieldNames.has(k))return ["沿用设备设置","禁止","允许"][Number(v)]||"—";
     if(k==="target_type")return ({device:"单台设备",user:"设备所有者",device_group:"设备组"}[v]||v);
@@ -1315,8 +1316,8 @@
     const id=esc(rowIdentifier(row));
     let out=["mydevices","shared"].includes(state.page)?'<button type="button" class="btn btn-sm btn-primary" data-action="device-connect" data-device-id="'+esc(row.id)+'" data-device-name="'+esc(row.alias||row.hostname||"")+'">连接设备</button>':"";
     if(state.page==="users"&&row.is_admin&&!state.isAdmin)return "";
-    const personalOwner=state.page!=="mygroups"||canManagePersonalGroup(row);
-    const editable=personalOwner&&(pages[state.page]?.admin?canPageAction(state.page,"edit"):true);
+    const personalManager=state.page!=="mygroups"||canManagePersonalGroup(row);
+    const editable=personalManager&&(pages[state.page]?.admin?canPageAction(state.page,"edit"):true);
     if(state.page==="shared")return out;
     if(editable)out+='<button class="btn btn-sm" data-action="edit" data-id="'+id+'">编辑</button>';
     if(state.page==="devices"&&(state.isAdmin||hasPrivilege("devices.transfer"))){
@@ -1324,8 +1325,8 @@
     }
 
     if(state.page==="devicegroups"&&canPageAction("devices","view"))out+='<button class="btn btn-sm btn-primary" data-action="device-group-devices" data-id="'+id+'">管理设备</button>';
-    if(state.page==="groups"||state.page==="mygroups"){out+='<button class="btn btn-sm" data-action="members" data-id="'+id+'">'+(personalOwner?"成员":"查看成员")+'</button>';if(row.type===3)out+='<button class="btn btn-sm" data-action="anchors" data-id="'+id+'">公共成员</button>';if(canManageGroupRoles(row,state.page==="mygroups"))out+='<button class="btn btn-sm" data-action="group-administrators" data-id="'+id+'">管理员</button>';}
-    const deletable=personalOwner&&(pages[state.page]?.admin?canPageAction(state.page,"delete"):true);
+    if(state.page==="groups"||state.page==="mygroups"){out+='<button class="btn btn-sm" data-action="members" data-id="'+id+'">'+(personalManager?"成员":"查看成员")+'</button>';if(row.type===3)out+='<button class="btn btn-sm" data-action="anchors" data-id="'+id+'">公共成员</button>';if(canManageGroupRoles(row,state.page==="mygroups"))out+='<button class="btn btn-sm" data-action="group-administrators" data-id="'+id+'">管理员</button>';}
+    const deletable=personalManager&&(pages[state.page]?.admin?canPageAction(state.page,"delete"):true);
     if(deletable)out+='<button class="btn btn-sm btn-danger" data-action="delete" data-id="'+id+'">删除</button>';
     return out;
   }
@@ -1333,7 +1334,7 @@
     const deviceIDPages=new Set(["devices","mydevices","shared","addressbooks","trash"]);
     const widths={
       id:deviceIDPages.has(page)?164:78,
-      member_count:94,device_count:94,anchor_count:108,policy_name:190,control_role_name:180,
+      member_count:94,device_count:94,anchor_count:108,personal_role:108,policy_name:190,control_role_name:180,
       auto_register:106,pkce_enable:94,is_admin:110,
       device_id:200,peer_id:176,from_peer:176,
       device_uuid:176,conn_id:145,conn_audit_ref:190,
@@ -1481,7 +1482,7 @@
     }
     const tableMinWidth=visible.reduce((sum,col)=>sum+fittedWidths[desktopCols.indexOf(col)],actionSize);
     const order=state.sort[activeKey()]||{};
-    const computedColumns=new Set(["member_count","device_count","anchor_count","policy_name","control_role_name"]);
+    const computedColumns=new Set(["member_count","device_count","anchor_count","personal_role","policy_name","control_role_name"]);
     const sortableColumns=allCols.filter(([key])=>!computedColumns.has(key));
     const colgroup='<colgroup>'+visible.map(col=>'<col data-column="'+esc(col[0])+'" style="width:'+fittedWidths[desktopCols.indexOf(col)]+'px">').join("")+
       (hasActions?'<col style="width:'+actionSize+'px">':"")+'</colgroup>';
@@ -3196,7 +3197,7 @@
         '<button type="button" class="btn" data-action="close-modal">关闭</button>');
       const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username,false,"",{hide:true})+' · ID '+esc(u.id)+(!anchor&&rosterRole(m.group,u)>0?' · '+groupRoleLabel(rosterRole(m.group,u)):"")+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+(!anchor&&m.selected.has(Number(u.id))&&protectedGroupMember(m,u)?" disabled":"")+'></div>').join("");
       if(m.readOnly){
-        const list=m.users.map(u=>'<div class="status-row"><span>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'<small class="cell-sub">@'+esc(u.username)+' · ID '+esc(u.id)+'</small></span></div>').join("");
+        const list=m.users.map(u=>'<div class="status-row"><span>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'<small class="cell-sub">@'+esc(u.username)+' · ID '+esc(u.id)+'</small></span>'+(!anchor&&rosterRole(m.group,u)>0?'<span>'+groupRoleLabel(rosterRole(m.group,u))+'</span>':"")+'</div>').join("");
         return modal(anchor?"公共成员":"群组成员",m.group.name,list||'<p class="empty">暂无成员</p>','<button class="btn" data-action="close-modal">关闭</button>');
       }
       const personalHint="";
@@ -3331,7 +3332,8 @@
   async function saveGroupRoles(){
     const m=state.modal;
     if(m?.kind!=="group-administrators"||m.loading||m.saving||m.error||!canManageGroupRoles(m.group,m.personal))return;
-    const changes=m.users.map(user=>({user_id:Number(user.id),role:m.roles.get(Number(user.id))})).filter(change=>change.role!==rosterRole(m.group,m.users.find(user=>Number(user.id)===change.user_id)));
+    const changes=m.users.filter(user=>m.roles.get(Number(user.id))!==rosterRole(m.group,user))
+      .map(user=>({user_id:Number(user.id),role:m.roles.get(Number(user.id))}));
     if(!changes.length){state.modal=null;render();return;}
     const epoch=accountEpoch;
     const buttons=[...(root.querySelector(".drawer-footer")?.querySelectorAll("button")||[])];
