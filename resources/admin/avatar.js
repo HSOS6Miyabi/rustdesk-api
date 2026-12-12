@@ -93,6 +93,38 @@
     else{source.width=0;source.height=0;}
   }
 
+  // Canvas is rendered in sRGB. Some browsers attach a color profile or
+  // other metadata to the encoded image; keep only the static image chunks.
+  async function normalizeCanvasWebP(blob){
+    const bytes=new Uint8Array(await blob.arrayBuffer());
+    const input=new DataView(bytes.buffer);
+    const fourCC=offset=>String.fromCharCode(...bytes.subarray(offset,offset+4));
+    if(bytes.length<20||fourCC(0)!=="RIFF"||fourCC(8)!=="WEBP"||input.getUint32(4,true)+8!==bytes.length)
+      throw Error("无法生成有效的 WebP 头像");
+    const output=new Uint8Array(bytes.length);
+    output.set(bytes.subarray(0,12));
+    let written=12,hasImage=false;
+    for(let offset=12;offset<bytes.length;){
+      if(bytes.length-offset<8)throw Error("无法生成有效的 WebP 头像");
+      const type=fourCC(offset),size=input.getUint32(offset+4,true),end=offset+8+size,next=end+(size&1);
+      if(next>bytes.length)throw Error("无法生成有效的 WebP 头像");
+      if(!["ICCP","EXIF","XMP "].includes(type)){
+        if(!["VP8X","ALPH","VP8 ","VP8L"].includes(type))throw Error("无法生成静态 WebP 头像");
+        output.set(bytes.subarray(offset,end),written);
+        if(type==="VP8X"){
+          if(size!==10)throw Error("无法生成有效的 WebP 头像");
+          output[written+8]&=~0x2c;
+        }
+        if(type==="VP8 "||type==="VP8L")hasImage=true;
+        written+=next-offset;
+      }
+      offset=next;
+    }
+    if(!hasImage)throw Error("无法生成有效的 WebP 头像");
+    new DataView(output.buffer).setUint32(4,written-8,true);
+    return new Blob([output.subarray(0,written)],{type:"image/webp"});
+  }
+
   async function encodeCrop(source,rect){
     const output=document.createElement("canvas");
     output.width=SIZE;output.height=SIZE;
@@ -115,8 +147,9 @@
     try{
       const blob=await new Promise(resolve=>output.toBlob(resolve,"image/webp",QUALITY));
       if(!blob||blob.type!=="image/webp")throw Error("当前浏览器不支持 WebP 编码，请使用支持 WebP 的浏览器");
-      if(blob.size>256*1024)throw Error("编码后的头像超过 256 KiB");
-      return blob;
+      const normalized=await normalizeCanvasWebP(blob);
+      if(normalized.size>256*1024)throw Error("编码后的头像超过 256 KiB");
+      return normalized;
     }finally{output.width=0;output.height=0;}
   }
 
@@ -129,7 +162,7 @@
       '<div class="avatar-crop-controls"><label>缩放<input data-avatar-zoom type="range" min="1" max="1" step="0.01" value="1" disabled></label>'+
       '<label>水平位置<input data-avatar-x type="range" min="0" max="1000" step="1" value="500" disabled></label>'+
       '<label>垂直位置<input data-avatar-y type="range" min="0" max="1000" step="1" value="500" disabled></label></div>'+
-      '<p class="avatar-crop-hint">拖动预览可调整取景位置，也可使用滑块精确调整。保存为 256 × 256 WebP 图片。</p>'+
+      '<p class="avatar-crop-hint">拖动预览可调整取景位置，滚动鼠标滚轮或双指捏合可缩放，也可使用滑块精确调整。保存为 256 × 256 WebP 图片。</p>'+
       '<p class="avatar-crop-error" role="alert" aria-live="polite" hidden></p></div>'+
       '<footer class="avatar-editor-footer"><button type="button" class="btn" data-avatar-close>取消</button><button type="button" class="btn btn-primary" data-avatar-save disabled>保存头像</button></footer>';
     document.body.append(dialog);
@@ -138,7 +171,8 @@
       horizontal=dialog.querySelector("[data-avatar-x]"),vertical=dialog.querySelector("[data-avatar-y]"),
       button=dialog.querySelector("[data-avatar-save]"),error=dialog.querySelector(".avatar-crop-error"),
       closeButtons=[...dialog.querySelectorAll("[data-avatar-close]")];
-    let source=null,cx=0,cy=0,rect=null,serial=0,busy=false,loading=false,ended=false,drag=null;
+    let source=null,cx=0,cy=0,rect=null,serial=0,busy=false,loading=false,ended=false,gesture=null;
+    const pointers=new Map();
     function showError(message){error.textContent=message||"";error.hidden=!message;}
     function sync(){
       file.disabled=busy;
@@ -162,7 +196,7 @@
     }
     function finish(force=false){
       if(ended||busy&&!force)return;
-      ended=true;serial++;disposeImage(source);source=null;drag=null;
+      ended=true;serial++;disposeImage(source);source=null;pointers.clear();gesture=null;
       dialog.close();dialog.remove();closed?.();
     }
     for(const item of closeButtons)item.addEventListener("click",()=>finish());
@@ -170,7 +204,7 @@
     file.addEventListener("change",async()=>{
       if(!file.files?.[0]||busy)return;
       const generation=++serial;loading=true;showError("");
-      disposeImage(source);source=null;preview();
+      disposeImage(source);source=null;pointers.clear();gesture=null;preview();
       try{
         const decoded=await decodeFile(file.files[0]);
         if(ended||generation!==serial){disposeImage(decoded);return;}
@@ -182,19 +216,49 @@
     zoom.addEventListener("input",preview);
     horizontal.addEventListener("input",()=>{if(source&&rect){cx=Number(horizontal.value)/1000*(source.width-rect.size)+rect.size/2;preview();}});
     vertical.addEventListener("input",()=>{if(source&&rect){cy=Number(vertical.value)/1000*(source.height-rect.size)+rect.size/2;preview();}});
-    canvas.addEventListener("pointerdown",event=>{
-      if(!source||busy||event.button!==0)return;
+    function pointerGeometry(){
+      const [a,b]=pointers.values();
+      if(!a)return null;
+      return b?{x:(a.x+b.x)/2,y:(a.y+b.y)/2,distance:Math.hypot(a.x-b.x,a.y-b.y)}:{...a,distance:0};
+    }
+    function startGesture(){
+      const point=pointerGeometry();
+      gesture=point&&rect?{point,zoom:Number(zoom.value),rect:{...rect}}:null;
+    }
+    function transformCrop(original,requestedZoom,from,to){
       const bounds=canvas.getBoundingClientRect();
       if(!bounds.width||!bounds.height)return;
-      drag={id:event.pointerId,x:event.clientX,y:event.clientY,cx,cy,scaleX:rect.size/bounds.width,scaleY:rect.size/bounds.height};
+      zoom.value=String(clamp(requestedZoom,1,Number(zoom.max)));
+      const size=cropRect(source.width,source.height,zoom.value,cx,cy).size;
+      const sourceX=original.x+(from.x-bounds.left)*original.size/bounds.width;
+      const sourceY=original.y+(from.y-bounds.top)*original.size/bounds.height;
+      cx=sourceX-((to.x-bounds.left)/bounds.width-0.5)*size;
+      cy=sourceY-((to.y-bounds.top)/bounds.height-0.5)*size;
+      preview();
+    }
+    canvas.addEventListener("wheel",event=>{
+      if(!source||busy||loading||!rect)return;
+      event.preventDefault();
+      const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?canvas.clientHeight:1);
+      const point={x:event.clientX,y:event.clientY};
+      transformCrop(rect,Number(zoom.value)*Math.exp(-delta/500),point,point);
+      startGesture();
+    },{passive:false});
+    canvas.addEventListener("pointerdown",event=>{
+      if(!source||busy||loading||event.button!==0||pointers.size>=2)return;
+      pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
       canvas.setPointerCapture(event.pointerId);event.preventDefault();
+      startGesture();
     });
     canvas.addEventListener("pointermove",event=>{
-      if(!drag||drag.id!==event.pointerId||busy)return;
-      cx=drag.cx-(event.clientX-drag.x)*drag.scaleX;cy=drag.cy-(event.clientY-drag.y)*drag.scaleY;preview();
+      if(!gesture||!pointers.has(event.pointerId)||busy||loading)return;
+      pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+      const point=pointerGeometry();
+      const scale=gesture.point.distance>0?point.distance/gesture.point.distance:1;
+      transformCrop(gesture.rect,gesture.zoom*scale,gesture.point,point);
     });
     for(const type of ["pointerup","pointercancel","lostpointercapture"])
-      canvas.addEventListener(type,()=>{drag=null;});
+      canvas.addEventListener(type,event=>{if(pointers.delete(event.pointerId))startGesture();});
     button.addEventListener("click",async()=>{
       if(busy||loading||!source||!rect)return;
       busy=true;showError("");sync();
@@ -292,7 +356,7 @@
     },true);
   }
 
-  const api={SIZE,QUALITY,safeURL,initial,areaResize,cropRect,encodeCrop,openEditor,directory,applyImage};
+  const api={SIZE,QUALITY,safeURL,initial,areaResize,cropRect,normalizeCanvasWebP,encodeCrop,openEditor,directory,applyImage};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;
   else root.RustDeskAvatar=api;
 })(typeof window!=="undefined"?window:globalThis);

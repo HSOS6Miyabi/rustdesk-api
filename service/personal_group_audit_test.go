@@ -188,3 +188,82 @@ func TestOwnedGroupCannotRemoveAdministratorMembership(t *testing.T) {
 		t.Fatalf("administrator owner membership: %v %v", members, err)
 	}
 }
+
+func TestPersonalGroupReadsIncludePrimaryAndAdditionalMembership(t *testing.T) {
+	cleanup := setupGroupDB(t)
+	defer cleanup()
+	users := seedGroups(t)
+	svc := AllService.GroupService
+	member, other, stranger := users["member"], users["other"], users["contact"]
+	owned, err := svc.CreateOwnedGroup(member.Id, "Owned", model.GroupTypeShare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined, err := svc.CreateOwnedGroup(other.Id, "Joined", model.GroupTypeShare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ChangeOwnedMembers(other.Id, joined.Id, []uint{member.Id}, "add"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := svc.PersonalGroupsWithError(member.Id, 1, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list.Total != 3 || len(list.Groups) != 3 {
+		t.Fatalf("personal groups: %+v", list)
+	}
+	found := map[uint]bool{}
+	for _, group := range list.Groups {
+		found[group.Id] = true
+	}
+	if !found[member.GroupId] || !found[owned.Id] || !found[joined.Id] {
+		t.Fatalf("missing groups: %v", found)
+	}
+	for _, groupId := range []uint{member.GroupId, owned.Id, joined.Id} {
+		if _, err := svc.PersonalGroup(member.Id, groupId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids, err := svc.PersonalGroupMembers(member.Id, joined.Id)
+	if err != nil || !includeID(ids, member.Id) || !includeID(ids, other.Id) {
+		t.Fatalf("joined group roster: %v %v", ids, err)
+	}
+	if _, err := svc.PersonalGroupMembers(stranger.Id, joined.Id); err == nil {
+		t.Fatal("unrelated user read group roster")
+	}
+	if _, err := svc.PersonalGroupMembers(0, joined.Id); err == nil {
+		t.Fatal("anonymous user read group roster")
+	}
+	if _, err := svc.PersonalGroup(stranger.Id, joined.Id); err == nil {
+		t.Fatal("unrelated user read group details")
+	}
+	if err := svc.UpdateOwnedGroup(member.Id, joined.Id, "Renamed", model.GroupTypeShare); err == nil {
+		t.Fatal("member modified group")
+	}
+	if err := svc.DeleteOwnedGroup(member.Id, joined.Id); err == nil {
+		t.Fatal("member deleted group")
+	}
+	if err := svc.ChangeOwnedMembers(member.Id, joined.Id, []uint{stranger.Id}, "add"); err == nil {
+		t.Fatal("member changed membership")
+	}
+	if err := svc.ChangeOwnedMembers(other.Id, joined.Id, []uint{member.Id}, "remove"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PersonalGroupMembers(member.Id, joined.Id); err == nil {
+		t.Fatal("former member read group roster")
+	}
+	if err := svc.ReplaceAnchors(member.GroupId, []uint{users["anchor"].Id}); err != nil {
+		t.Fatal(err)
+	}
+	anchors, err := svc.PersonalGroupAnchors(member.Id, member.GroupId)
+	if err != nil || !includeID(anchors, users["anchor"].Id) {
+		t.Fatalf("joined anchor group: %v %v", anchors, err)
+	}
+	if _, err := svc.PersonalGroupAnchors(stranger.Id, member.GroupId); err == nil {
+		t.Fatal("unrelated user read public members")
+	}
+	if err := svc.ChangeOwnedAnchors(member.Id, member.GroupId, []uint{member.Id}); err == nil {
+		t.Fatal("member modified public members")
+	}
+}

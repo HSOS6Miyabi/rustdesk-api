@@ -143,7 +143,7 @@ function serve(req, res) {
         user_id:3,owner_username:"owner",owned:true,last_online_time:1710000000});
     }
     if(route==="/my/group/list")return answer(res, {
-      list:[{id:7,name:"我的家庭设备",type:3,owner_user_id:3}],total:1
+      list:[{id:7,name:"我的家庭设备",type:3,owner_user_id:3},{id:8,name:"已加入的群组",type:2,owner_user_id:11}],total:2
     });
     if(route==="/group/list"){
       if(requestUrl.searchParams.get("sort_by")==="name"){
@@ -515,6 +515,13 @@ test("desktop: ordinary users see owned groups and audit records, not global adm
     await page.locator('nav.side-scroll button[data-view="mygroups"]').click();
     await page.waitForFunction(()=>document.querySelector("h1")?.textContent==="我的群组");
     assert.match(await page.locator(".content").innerText(),/我的家庭设备/);
+    const joined=page.locator(".data-table tbody tr").filter({hasText:"已加入的群组"}).first();
+    await joined.waitFor();
+    assert.equal(await joined.locator('[data-action="edit"],[data-action="delete"]').count(),0);
+    await joined.locator('[data-action="members"]').click();
+    await page.locator(".drawer").getByText("@alice · ID 11").waitFor();
+    assert.equal(await page.locator('[data-action="member-replace"]').count(),0);
+    await page.locator('.drawer-footer [data-action="close-modal"]').click();
     await page.locator('nav.side-scroll button[data-view="myconnections"]').click();
     await page.waitForFunction(()=>document.querySelector("h1")?.textContent==="我的连接记录");
     await page.locator(".table-scroll tbody tr:not(.table-detail-row)").first().waitFor({state:"visible"});
@@ -3216,7 +3223,7 @@ test("avatar editor crops locally, uploads a WebP and removes it",async()=>{
   uploadedAvatar=null;
   const {context,page}=await pageForViewport(1440,900,false);
   try{
-    await page.locator('button[data-view="profile"]').first().click();
+    await page.locator('button.side-avatar[data-view="profile"] .user-avatar').click();
     await page.locator('[data-action="avatar-edit"]').click();
     const dialog=page.locator("dialog.avatar-editor");
     await dialog.waitFor({state:"visible"});
@@ -3226,7 +3233,24 @@ test("avatar editor crops locally, uploads a WebP and removes it",async()=>{
       return canvas.toDataURL("image/png").split(",")[1];
     });
     await dialog.locator('input[type="file"]').setInputFiles({name:"source.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")});
-    await dialog.locator("canvas").waitFor({state:"visible"});
+    const preview=dialog.locator("canvas");
+    await preview.waitFor({state:"visible"});
+    await preview.hover();
+    await page.mouse.wheel(0,-200);
+    await page.waitForFunction(()=>Number(document.querySelector("[data-avatar-zoom]").value)>1);
+    await dialog.locator("[data-avatar-zoom]").fill("1");
+    const box=await preview.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+    const touch=await context.newCDPSession(page);
+    try{
+      await touch.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:2});
+      await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:x-20,y,id:1},{x:x+20,y,id:2}]});
+      await touch.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x-55,y,id:1},{x:x+55,y,id:2}]});
+      await page.waitForFunction(()=>Number(document.querySelector("[data-avatar-zoom]").value)>1.5);
+      await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    }finally{
+      await touch.send("Emulation.setTouchEmulationEnabled",{enabled:false});
+      await touch.detach();
+    }
     await dialog.locator("[data-avatar-zoom]").fill("2");
     await dialog.locator("[data-avatar-x]").fill("1000");
     assert.equal(uploadedAvatar,null);
@@ -3236,6 +3260,14 @@ test("avatar editor crops locally, uploads a WebP and removes it",async()=>{
     assert.equal(uploadedAvatar.subarray(0,4).toString(),"RIFF");
     assert.equal(uploadedAvatar.subarray(8,12).toString(),"WEBP");
     assert.ok(uploadedAvatar.length<256*1024);
+    assert.equal(uploadedAvatar.readUInt32LE(4)+8,uploadedAvatar.length);
+    for(let offset=12;offset<uploadedAvatar.length;){
+      const kind=uploadedAvatar.toString("ascii",offset,offset+4),size=uploadedAvatar.readUInt32LE(offset+4);
+      assert.ok(["VP8X","ALPH","VP8 ","VP8L"].includes(kind),kind);
+      if(kind==="VP8X")assert.equal(uploadedAvatar[offset+8]&~0x10,0);
+      offset+=8+size+(size&1);
+      assert.ok(offset<=uploadedAvatar.length);
+    }
     await page.locator(".profile-avatar img").waitFor({state:"visible"});
     const result=await page.locator(".profile-avatar img").evaluate(async img=>{
       await img.decode();
@@ -3253,26 +3285,22 @@ test("avatar editor crops locally, uploads a WebP and removes it",async()=>{
   }finally{await context.close();uploadedAvatar=null;}
 });
 
-test("user avatars fit the existing table row height",async()=>{
+test("table avatars adapt to single and double line rows",async()=>{
   for(const width of [1440,1920]){
     const {context,page}=await pageForViewport(width,900,true);
     try{
       await page.locator('nav.side-scroll button[data-view="users"]').click();
       await page.locator('.data-table tbody .user-avatar').first().waitFor();
-      const geometry=await page.evaluate(()=>{
-        const rows=[...document.querySelectorAll('.data-table tbody tr:not(.table-detail-row)')];
-        const heights=()=>rows.map(row=>row.getBoundingClientRect().height);
-        const withAvatars=heights();
-        const style=document.createElement("style");
-        style.textContent=".data-table .user-avatar{display:none!important}";
-        document.head.append(style);
-        const withoutAvatars=heights();
-        style.remove();
-        return {withAvatars,withoutAvatars};
-      });
-      assert.ok(geometry.withAvatars.length>0);
-      for(let i=0;i<geometry.withAvatars.length;i++)
-        assert.ok(geometry.withAvatars[i]<=geometry.withoutAvatars[i]+0.5,JSON.stringify({width,...geometry}));
+      const geometry=await page.evaluate(()=>[...document.querySelectorAll(".data-table tbody tr:not(.table-detail-row) .user-avatar")].map(avatar=>{
+        const row=avatar.closest("tr"),bounds=avatar.getBoundingClientRect();
+        return {width:bounds.width,height:bounds.height,rowHeight:row.getBoundingClientRect().height,double:!!row.querySelector(".date-time-stack,.entity-link-text,.cell-sub,.ip-location")};
+      }));
+      assert.ok(geometry.length>0);
+      for(const item of geometry){
+        assert.equal(item.width,item.double?32:24);
+        assert.equal(item.height,item.width);
+        assert.ok(item.height<item.rowHeight,JSON.stringify({width,item}));
+      }
     }finally{await context.close();}
   }
 });

@@ -98,3 +98,15 @@ func TestDisabledAvatarIsNotAccessible(t *testing.T) {
 	if err:=DB.Model(&user).Update("status",model.COMMON_STATUS_DISABLED).Error;err!=nil {t.Fatal(err)}
 	if _,err=OpenUserAvatar(ctx,user.Id,avatarVersion(avatar));!errors.Is(err,storage.ErrNotFound){t.Fatal(err)}
 }
+
+func TestBrowserCanvasAvatarValidation(t *testing.T) {
+	// Chromium sRGB canvas output with metadata removed, with and without alpha.
+	for _, fixture := range []string{
+		"UklGRtwAAABXRUJQVlA4WAoAAAAAAAAA/wAA/wAAVlA4IL4AAABwEQCdASoAAQABPnk8nEskoyKhoCgAkA8JaW7hdrEe3AfgAAAT2Ae+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ycKAAP7/a63///FnIxHZ5v//8Ka+FNfCmv+EZe/9uuZcrdAgAAAAAAAAAAAA",
+		"UklGRjoBAABXRUJQVlA4WAoAAAAQAAAA/wAA/wAAQUxQSBcAAAABDzD/ERFCSED4f1o0QUT/J8BM3n+DDwBWUDgg/AAAAFATAJ0BKgABAAE+eTybSqSjIqGiKACQDwlpbuF2AQccB+AAARcb6lsaBoN8Hl4hbsYMmoArxC4vvzrMvELjfTf8rzGIXG+pbS2Lo31NQBVNfDfU1AFeH+MGTUAV4hcX351mXiFxvpv+V5jELjfUtpbF0b6moAqmvhvqagCvD/GDJqAK8QuL786zLxC4303/K8xiFxvqW0ti6N9TUAVTXw31LQAA/v8hzj//izkYjs83//wpr4U18Ka/4Rlr5qbf/WXtNvE7u3Zd27Lu0JuEkIjB4IAdvA5rWQmnwOa1kJp8DmtZCafA5rWQmnwOa1kJp8DmtZCafA5rWQgAAA==",
+	} {
+		if err := ValidateAvatar(avatarTestData(t, fixture)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

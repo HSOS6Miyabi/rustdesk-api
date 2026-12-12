@@ -708,3 +708,11 @@ label.field:has(>input[type=checkbox])>span{font-size:13px;font-weight:700}
 .avatar-editor-header,.avatar-editor-footer{flex-shrink:0}
 .avatar-editor-body{min-height:0;overflow:auto}
 @media(max-width:800px){.top-user{display:none}.top-actions{max-width:none}}
+
+/* Account navigation and portraits in table rows and mobile record cards. */
+button.side-avatar{width:100%;padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
+button.side-avatar:hover .side-account strong,button.side-avatar:focus-visible .side-account strong{text-decoration:underline}
+table .user-avatar,.mobile-item dd .user-avatar{width:24px;height:24px;flex:0 0 24px;font-size:12px}
+table tr:has(.date-time-stack,.entity-link-text,.cell-sub,.ip-location) .user-avatar,
+.mobile-item .mobile-title .user-avatar{width:32px;height:32px;flex:0 0 32px;font-size:14px}
+table .entity-link[data-entity-type="user"]{gap:7px;align-items:center}

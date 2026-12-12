@@ -45,6 +45,54 @@ func (gs *GroupService) OwnedGroupsWithError(ownerId, page, pageSize uint, sort 
 	},sort...)
 }
 
+var ErrPersonalGroupAccess = errors.New("群组不存在或您未加入该群组")
+
+// Personal group reads include the owner's groups and both membership types.
+// Mutation methods continue to require ownership.
+func personalGroupQuery(tx *gorm.DB, userId uint) *gorm.DB {
+	primary := DB.Model(&model.User{}).Select("group_id").Where("id = ?", userId)
+	additional := DB.Model(&model.GroupMembership{}).Select("group_id").Where("user_id = ?", userId)
+	return tx.Where("(owner_user_id = ? OR id IN (?) OR id IN (?))", userId, primary, additional)
+}
+
+func (gs *GroupService) PersonalGroupsWithError(userId, page, pageSize uint, sort ...string) (*model.GroupList, error) {
+	if userId == 0 {
+		return nil, ErrPersonalGroupAccess
+	}
+	return gs.ListWithError(page, pageSize, func(tx *gorm.DB) {
+		personalGroupQuery(tx, userId)
+	}, sort...)
+}
+
+func (gs *GroupService) PersonalGroup(userId, groupId uint) (*model.Group, error) {
+	if userId == 0 || groupId == 0 {
+		return nil, ErrPersonalGroupAccess
+	}
+	group := &model.Group{}
+	err := personalGroupQuery(DB.Model(&model.Group{}), userId).Where("id = ?", groupId).Take(group).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrPersonalGroupAccess
+	}
+	if err != nil {
+		return nil, err
+	}
+	return group, nil
+}
+
+func (gs *GroupService) PersonalGroupMembers(userId, groupId uint) ([]uint, error) {
+	if _, err := gs.PersonalGroup(userId, groupId); err != nil {
+		return nil, err
+	}
+	return gs.MemberIds(groupId)
+}
+
+func (gs *GroupService) PersonalGroupAnchors(userId, groupId uint) ([]uint, error) {
+	if _, err := gs.PersonalGroup(userId, groupId); err != nil {
+		return nil, err
+	}
+	return gs.AnchorIds(groupId)
+}
+
 func (gs *GroupService) CreateOwnedGroup(ownerId uint, name string, kind int) (*model.Group, error) {
 	if ownerId == 0 || !validGroupName(name) || !validGroupType(kind) {
 		return nil, errors.New("invalid group configuration")

@@ -32,6 +32,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
     assign(url) {assigned.push(url);}
   };
   const user = {
+    id: 12,
     username: "demo-user",
     nickname: "Demo",
     route_names: isAdmin ? ["*"] : [],
@@ -1872,7 +1873,7 @@ test("delegated account editors show only permitted account and session operatio
 
 test("delayed group membership queries cannot reopen a dismissed drawer",async()=>{
   const app=createConsole();
-  app.fixtures["/my/group/list"]={list:[{id:7,name:"Support",type:2}],total:1};
+  app.fixtures["/my/group/list"]={list:[{id:7,name:"Support",type:2,owner_user_id:12}],total:1};
   await app.settle();await app.open("mygroups");
   let release;
   app.behavior.beforeRequest=endpoint=>endpoint==="/my/group/members"?new Promise(resolve=>{release=resolve;}):undefined;
@@ -1889,7 +1890,7 @@ test("delayed group membership queries cannot reopen a dismissed drawer",async()
 
 test("group membership saves are serialized and do not close a newer drawer",async()=>{
   const app=createConsole();
-  app.fixtures["/my/group/list"]={list:[{id:7,name:"Support",type:2}],total:1};
+  app.fixtures["/my/group/list"]={list:[{id:7,name:"Support",type:2,owner_user_id:12}],total:1};
   app.fixtures["/my/group/members"]={user_ids:[12],users:[{id:12,username:"member"}]};
   await app.settle();await app.open("mygroups");await app.action("members",7);
   const prior=app.hooks.state.modal;
@@ -2651,4 +2652,18 @@ test("table search waits for input method composition to finish",async()=>{
   const calls=app.calls.filter(call=>call.endpoint==="/peer/list");
   assert.equal(calls.length,before+1);
   assert.equal(new URLSearchParams(calls.at(-1).query).get("keyword"),"办公室");
+});
+
+test("joined personal groups show a read-only roster and hide owner operations",async()=>{
+  const app=createConsole();
+  app.fixtures["/my/group/list"]={list:[{id:7,name:"Joined",type:2,owner_user_id:21}],total:1};
+  app.fixtures["/my/group/members"]={user_ids:[12,21],users:[{id:12,username:"demo-user"},{id:21,username:"group-owner"}]};
+  await app.settle();await app.open("mygroups");
+  assert.match(app.root.innerHTML,/查看成员/);
+  assert.doesNotMatch(app.root.innerHTML,/data-action="(?:edit|delete)" data-id="7"/);
+  await app.action("members",7);
+  assert.equal(app.hooks.state.modal.readOnly,true);
+  assert.match(app.root.innerHTML,/group-owner/);
+  assert.doesNotMatch(app.root.innerHTML,/data-action="member-replace"/);
+  assert.doesNotMatch(app.root.innerHTML,/id="member-form"/);
 });

@@ -733,7 +733,7 @@
       }
       nav+="</div>";
     }
-    return '<div class="workspace"><div class="sidebar-backdrop '+(state.mobile?"show":"")+'" data-action="mobile-close"></div><aside class="sidebar '+(state.mobile?"open":"")+'"><div class="side-head">'+brand()+'</div><nav class="side-scroll" aria-label="导航">'+nav+'</nav><div class="side-bottom"><div class="side-avatar">'+userAvatar(state.user.id||state.user.username,username,"avatar",{url:state.user.avatar,byName:!state.user.id})+'<div class="side-account"><strong>'+esc(username)+'</strong><small>'+(state.isAdmin?"系统管理员":"普通用户")+'</small></div></div></div></aside><div class="main"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-only" data-action="mobile-open" aria-label="打开导航">'+icon("menu")+'</button><span>'+esc(pages[state.page].section)+'</span><span>/</span><span class="crumb-current">'+esc(pages[state.page].name)+'</span></div><div class="top-actions"><button class="icon-btn" data-action="refresh" title="刷新">'+icon("refresh")+'</button><button class="icon-btn" data-action="theme" title="切换主题">'+icon(state.theme==="dark"?"sun":"moon")+'</button><button class="top-user" data-view="profile">'+userAvatar(state.user.id||state.user.username,username,"mini-avatar",{url:state.user.avatar,byName:!state.user.id})+'<span class="top-user-name">'+esc(username)+'</span></button><button class="icon-btn" data-action="logout" title="退出登录">'+icon("logout")+'</button></div></header><main class="content">'+renderPage()+'<footer class="data-attribution">IP 地理位置数据：<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a><span class="console-revision"> · 控制台资源版本：'+esc(document.querySelector('meta[name="rustdesk-console-revision"]')?.content?.slice(0,12)||"当前版本")+'</span></footer></main></div></div>'+renderModal();
+    return '<div class="workspace"><div class="sidebar-backdrop '+(state.mobile?"show":"")+'" data-action="mobile-close"></div><aside class="sidebar '+(state.mobile?"open":"")+'"><div class="side-head">'+brand()+'</div><nav class="side-scroll" aria-label="导航">'+nav+'</nav><div class="side-bottom"><button type="button" class="side-avatar" data-view="profile" aria-label="打开个人设置">'+userAvatar(state.user.id||state.user.username,username,"avatar",{url:state.user.avatar,byName:!state.user.id})+'<div class="side-account"><strong>'+esc(username)+'</strong><small>'+(state.isAdmin?"系统管理员":"普通用户")+'</small></div></button></div></aside><div class="main"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-only" data-action="mobile-open" aria-label="打开导航">'+icon("menu")+'</button><span>'+esc(pages[state.page].section)+'</span><span>/</span><span class="crumb-current">'+esc(pages[state.page].name)+'</span></div><div class="top-actions"><button class="icon-btn" data-action="refresh" title="刷新">'+icon("refresh")+'</button><button class="icon-btn" data-action="theme" title="切换主题">'+icon(state.theme==="dark"?"sun":"moon")+'</button><button class="top-user" data-view="profile">'+userAvatar(state.user.id||state.user.username,username,"mini-avatar",{url:state.user.avatar,byName:!state.user.id})+'<span class="top-user-name">'+esc(username)+'</span></button><button class="icon-btn" data-action="logout" title="退出登录">'+icon("logout")+'</button></div></header><main class="content">'+renderPage()+'<footer class="data-attribution">IP 地理位置数据：<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a><span class="console-revision"> · 控制台资源版本：'+esc(document.querySelector('meta[name="rustdesk-console-revision"]')?.content?.slice(0,12)||"当前版本")+'</span></footer></main></div></div>'+renderModal();
   }
   let clientInstallerFile = null;
   function syncInstallerSource(){
@@ -1315,7 +1315,8 @@
     const id=esc(rowIdentifier(row));
     let out=["mydevices","shared"].includes(state.page)?'<button type="button" class="btn btn-sm btn-primary" data-action="device-connect" data-device-id="'+esc(row.id)+'" data-device-name="'+esc(row.alias||row.hostname||"")+'">连接设备</button>':"";
     if(state.page==="users"&&row.is_admin&&!state.isAdmin)return "";
-    const editable=pages[state.page]?.admin?canPageAction(state.page,"edit"):true;
+    const personalOwner=state.page!=="mygroups"||ownsPersonalGroup(row);
+    const editable=personalOwner&&(pages[state.page]?.admin?canPageAction(state.page,"edit"):true);
     if(state.page==="shared")return out;
     if(editable)out+='<button class="btn btn-sm" data-action="edit" data-id="'+id+'">编辑</button>';
     if(state.page==="devices"&&(state.isAdmin||hasPrivilege("devices.transfer"))){
@@ -1323,8 +1324,8 @@
     }
 
     if(state.page==="devicegroups"&&canPageAction("devices","view"))out+='<button class="btn btn-sm btn-primary" data-action="device-group-devices" data-id="'+id+'">管理设备</button>';
-    if(state.page==="groups"||state.page==="mygroups"){out+='<button class="btn btn-sm" data-action="members" data-id="'+id+'">成员</button>';if(row.type===3)out+='<button class="btn btn-sm" data-action="anchors" data-id="'+id+'">公共成员</button>';}
-    const deletable=pages[state.page]?.admin?canPageAction(state.page,"delete"):true;
+    if(state.page==="groups"||state.page==="mygroups"){out+='<button class="btn btn-sm" data-action="members" data-id="'+id+'">'+(personalOwner?"成员":"查看成员")+'</button>';if(row.type===3)out+='<button class="btn btn-sm" data-action="anchors" data-id="'+id+'">公共成员</button>';}
+    const deletable=personalOwner&&(pages[state.page]?.admin?canPageAction(state.page,"delete"):true);
     if(deletable)out+='<button class="btn btn-sm btn-danger" data-action="delete" data-id="'+id+'">删除</button>';
     return out;
   }
@@ -1749,7 +1750,7 @@
       "为远程会话设置键盘、剪贴板、文件传输、终端等权限。未指定的操作沿用设备自身设置。":
       state.page==="controlAssignments"?
       "给设备、设备所有者或设备组分配控制角色。单台设备的设置优先级最高。":
-      state.page==="relayNodes"?"配置多个 hbbr 节点及各自优先服务的 IP 网络。hbbs 会在启用自动同步后更新中继列表，并保留节点不可用时的替代选择。":isBook?"在一个页面中管理地址簿分类及其中的设备，原有数据将继续保留。":state.page==="mygroups"?"创建和管理您拥有的群组。其他人的群组需要由其所有者或系统管理员管理。":state.page==="trash"?"找回误删的设备条目，也可以永久删除指定条目。删除整个地址簿分类时将永久清除该分类下的记录。":state.page==="apiTokens"?"创建可随时撤销的管理令牌，用于设备部署、只读查询和自动化管理。权限名称及接口请参阅 API 文档。":state.page==="policies"?"为自行管理的 RustDesk 客户端制定设备 ID 白名单、IP 白名单、WebRTC 和可信设备有效期设置。":state.page==="policyAssignments"?"选择设备并分配安全策略。支持策略读取接口的客户端可自动应用设置。":state.page.startsWith("my")&&p.readonly?"这里只显示与您本人或您名下设备有关的记录。":"查看、编辑和管理相关数据。";
+      state.page==="relayNodes"?"配置多个 hbbr 节点及各自优先服务的 IP 网络。hbbs 会在启用自动同步后更新中继列表，并保留节点不可用时的替代选择。":isBook?"在一个页面中管理地址簿分类及其中的设备，原有数据将继续保留。":state.page==="mygroups"?"查看您创建或加入的群组及其成员。您可以管理自己创建的群组。":state.page==="trash"?"找回误删的设备条目，也可以永久删除指定条目。删除整个地址簿分类时将永久清除该分类下的记录。":state.page==="apiTokens"?"创建可随时撤销的管理令牌，用于设备部署、只读查询和自动化管理。权限名称及接口请参阅 API 文档。":state.page==="policies"?"为自行管理的 RustDesk 客户端制定设备 ID 白名单、IP 白名单、WebRTC 和可信设备有效期设置。":state.page==="policyAssignments"?"选择设备并分配安全策略。支持策略读取接口的客户端可自动应用设置。":state.page.startsWith("my")&&p.readonly?"这里只显示与您本人或您名下设备有关的记录。":"查看、编辑和管理相关数据。";
     const exportKinds={loginlogs:"login_log",connections:"audit_conn",transfers:"audit_file",alarms:"audit_alarm",operations:"audit_operation"};
     const exportBtn=exportKinds[state.page]?'<button type="button" class="btn" data-action="audit-export" data-id="'+exportKinds[state.page]+'">筛选并导出 CSV</button>':
       state.page==="devices"&&canPageAction("devices","view")?
@@ -3200,6 +3201,7 @@
       row=state.rows.find(r=>rowIdentifier(r)===rowId)||{};
       if(!Object.keys(row).length){toast("未找到记录",true);return;}
       if(state.page==="users"&&row.is_admin&&!state.isAdmin)return;
+      if(state.page==="mygroups"&&!ownsPersonalGroup(row))return;
     }
     state.modal={kind:"edit",action,data:row};render();
   }
@@ -3257,7 +3259,7 @@
   }
   async function deleteEntry(id){
     const p=pages[activeKey()],r=state.rows.find(x=>rowIdentifier(x)===id);
-    if(!r||!window.confirm("确定删除这条记录吗？"))return;
+    if(!r||(state.page==="mygroups"&&!ownsPersonalGroup(r))||!window.confirm("确定删除这条记录吗？"))return;
     const epoch=accountEpoch,key=activeKey();
     try{
       await request(endpoint(key)+"/delete","POST",{id:r.id,row_id:r.row_id});
@@ -3266,11 +3268,15 @@
       toast("已删除");await load();
     }catch(e){if(epoch===accountEpoch)toast(e.message,true);}
   }
+  function ownsPersonalGroup(group){
+    const userId=Number(state.user?.id);
+    return userId>0&&Number(group?.owner_user_id)===userId;
+  }
   async function groupMembers(id,anchor){
     const group=state.rows.find(r=>String(r.id)===String(id));
     if(!group)return;
     const personal=state.page==="mygroups",epoch=accountEpoch;
-    const readOnly=!personal&&!canPageAction("groups","edit");
+    const readOnly=personal?!ownsPersonalGroup(group):!canPageAction("groups","edit");
     const m={kind:anchor?"anchors":"members",group,personal,readOnly,loading:true,error:"",selected:new Set(),users:[]};
     const current=()=>state.modal===m&&epoch===accountEpoch;
     state.modal=m;render();

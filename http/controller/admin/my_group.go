@@ -31,7 +31,7 @@ func (m *MyGroup) List(c *gin.Context) {
 	querySize, _ := strconv.ParseUint(c.DefaultQuery("page_size", "20"), 10, 32)
 	if querySize > 100 { querySize = 100 }
 	user := service.AllService.UserService.CurUser(c)
-	result, err := service.AllService.GroupService.OwnedGroupsWithError(user.Id, uint(queryPage), uint(querySize),c.Query("sort_by"),c.Query("sort_dir"))
+	result, err := service.AllService.GroupService.PersonalGroupsWithError(user.Id, uint(queryPage), uint(querySize),c.Query("sort_by"),c.Query("sort_dir"))
 	if err != nil { response.Error(c, "数据库查询失败"); return }
 	if err := service.EnrichGroupDirectory(result.Groups); err != nil {
 		response.Error(c, err.Error())
@@ -44,7 +44,7 @@ func (m *MyGroup) Detail(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 { response.Fail(c, 101, "群组 ID 无效"); return }
 	user := service.AllService.UserService.CurUser(c)
-	group, err := service.AllService.GroupService.OwnedGroup(user.Id, uint(id))
+	group, err := service.AllService.GroupService.PersonalGroup(user.Id, uint(id))
 	if err != nil { response.Fail(c, 101, err.Error()); return }
 	response.Success(c, group)
 }
@@ -82,7 +82,7 @@ func (m *MyGroup) Members(c *gin.Context) {
 	id, ok := myGroupId(c)
 	if !ok { return }
 	user := service.AllService.UserService.CurUser(c)
-	ids, err := service.AllService.GroupService.OwnedGroupMembers(user.Id, id)
+	ids, err := service.AllService.GroupService.PersonalGroupMembers(user.Id, id)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
 	users, err := publicUsers(ids)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
@@ -103,7 +103,7 @@ func (m *MyGroup) Anchors(c *gin.Context) {
 	id, ok := myGroupId(c)
 	if !ok { return }
 	user := service.AllService.UserService.CurUser(c)
-	ids, err := service.AllService.GroupService.OwnedGroupAnchors(user.Id, id)
+	ids, err := service.AllService.GroupService.PersonalGroupAnchors(user.Id, id)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
 	users, err := publicUsers(ids)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
