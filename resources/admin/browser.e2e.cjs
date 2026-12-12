@@ -2605,6 +2605,7 @@ test("user details show related groups and devices with navigable entries",async
     await captureManagementScreenshot(page,"desktop-user-related-devices.png");
     await page.locator('.drawer [data-action="entity-detail"][data-entity-type="group"][data-entity-id="2"]').click();
     await page.locator(".drawer").getByText("分组成员").waitFor();
+    await assertTwoLineUserIdentities(page.locator(".drawer .entity-related-item > .user-identity"));
     await captureManagementScreenshot(page,"desktop-user-group-detail.png");
     await page.locator('.drawer [data-action="entity-back"]').click();
     await page.locator(".drawer").getByText("名下设备").waitFor();
@@ -3301,6 +3302,86 @@ test("table avatars adapt to single and double line rows",async()=>{
         assert.equal(item.height,item.width);
         assert.ok(item.height<item.rowHeight,JSON.stringify({width,item}));
       }
+    }finally{await context.close();}
+  }
+});
+
+
+async function assertTwoLineUserIdentities(locator){
+  await locator.first().waitFor({state:"visible"});
+  const layouts=await locator.evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).map(node=>{
+    const avatar=node.querySelector(":scope > .user-avatar"),
+      name=node.querySelector(".user-identity-name"),secondary=node.querySelector(".user-identity-secondary");
+    const box=el=>{const {x,y,width,height}=el.getBoundingClientRect();return {x,y,width,height};};
+    return {avatar:box(avatar),name:box(name),secondary:box(secondary),avatarCount:node.querySelectorAll(".user-avatar").length,
+      nameText:name.textContent,secondaryText:secondary.textContent};
+  }));
+  assert.ok(layouts.length>0);
+  for(const layout of layouts){
+    const {avatar,name,secondary,avatarCount}=layout;
+    assert.equal(avatarCount,1,JSON.stringify(layout));
+    assert.equal(avatar.width,32,JSON.stringify(layout));
+    assert.equal(avatar.height,32,JSON.stringify(layout));
+    assert.ok(name.x>=avatar.x+avatar.width+5,JSON.stringify(layout));
+    assert.ok(Math.abs(name.x-secondary.x)<=1,JSON.stringify(layout));
+    assert.ok(secondary.y>=name.y+name.height,JSON.stringify(layout));
+    assert.ok(Math.abs(avatar.y+avatar.height/2-(name.y+secondary.y+secondary.height)/2)<=2,JSON.stringify(layout));
+    assert.ok(name.width>0&&secondary.width>0,JSON.stringify(layout));
+  }
+}
+test("member, public member, contact and user search portraits span both text lines",async()=>{
+  for(const width of [1440,768,320]){
+    const {context,page}=await pageForViewport(width,900,false);
+    try{
+      const memberAvatar="/avatar/11/"+"a".repeat(48)+".webp";
+      const member={id:11,username:"alice",nickname:"Alice "+"很长的账户显示名称".repeat(5),avatar:memberAvatar};
+      const owner={id:3,username:"owner",nickname:"Owner",avatar:""};
+      const reply=(route,data)=>route.fulfill({json:{code:0,data}});
+      await page.route("**/api/admin/my/group/list?*",route=>reply(route,{list:[{id:7,name:"我的家庭设备",type:3,owner_user_id:3},{id:8,name:"已加入的群组",type:3,owner_user_id:11}],total:2}));
+      await page.route("**/api/admin/my/group/members?*",route=>reply(route,{user_ids:[3,11],users:[owner,member]}));
+      await page.route("**/api/admin/my/group/anchors?*",route=>reply(route,{user_ids:[11],users:[member]}));
+      await page.route("**/api/admin/contact/list",route=>reply(route,{outgoing:[{...member,user_id:11}],incoming:[{...owner,user_id:3}]}));
+      await page.route("**/api/admin/my/directory/users?*",route=>reply(route,{list:[member],total:1}));
+      const webp=Buffer.from("UklGRiwBAABXRUJQVlA4TB8BAAAv/8A/AA/wU98rcR+Cdv7jAY5r23aSCxiGlEAplgalUQolMDRn3//HH8yuiP47ctvIkTinnGfW3icc/g0MhaC51COtJG2J+mJg8y8DG4ejtQRHq2sdnSOROXBGc2sES8IF57d6sCRcUIa995pwxYVlCbcljd5rwhUrSxdGYZHvZYcXvrVtPS87vPCNbQyhtg2etw3euMrWhVDYFIIEb2zrsr2/hcsyPo3LeH+1yxCfuUsfn8qlS0/hovyS0/71k/33Iv3vSvzfzfi/++F/l+L/3Qz/u85zQ/BcEj4X8dzFc1v4XMhzJ8+tPPfi3Bw+l/Pcz3sD7x28t/Deg3sT7128t/Hex3sj7p28t/Ley3sz7t28t/Pej/834P87/NgPBwA=","base64");
+      await page.route("**"+memberAvatar,route=>route.fulfill({contentType:"image/webp",body:webp}));
+      const navigate=async(view)=>{
+        if(await page.locator('button[data-action="mobile-open"]').isVisible())await page.locator('button[data-action="mobile-open"]').click();
+        await page.locator('nav.side-scroll button[data-view="'+view+'"]').click();
+        await page.waitForFunction(()=>!document.querySelector(".content .loading-table"));
+      };
+      const metric=await page.locator(".metric-identity").evaluate(node=>{
+        const avatar=node.querySelector(":scope > .user-avatar").getBoundingClientRect();
+        const value=node.querySelector(".metric-value").getBoundingClientRect();
+        const label=node.querySelector(".metric-label").getBoundingClientRect();
+        return {size:avatar.width,avatarRight:avatar.right,center:avatar.y+avatar.height/2,
+          textLeft:value.x,labelLeft:label.x,textCenter:(value.y+label.bottom)/2};
+      });
+      assert.equal(metric.size,32);
+      assert.ok(metric.textLeft>=metric.avatarRight+5&&Math.abs(metric.textLeft-metric.labelLeft)<=1);
+      assert.ok(Math.abs(metric.center-metric.textCenter)<=2,JSON.stringify(metric));
+      await navigate("mygroups");
+      for(const id of [8,7]){
+        for(const action of ["members","anchors"]){
+          await page.locator('[data-action="'+action+'"][data-id="'+id+'"]:visible').first().click();
+          const identities=page.locator(".drawer-body .status-row > .user-identity");
+          await assertTwoLineUserIdentities(identities);
+          await page.locator(".drawer-body .user-identity .user-avatar img").first().waitFor({state:"visible"});
+          await page.waitForFunction(()=>!!document.querySelector(".drawer-body .user-identity .avatar-loaded img"));
+          if(id===7)assert.ok(await page.locator("#member-choices input[name=selected]").count()>0);
+          else assert.equal(await page.locator("#member-choices input[name=selected]").count(),0);
+          await page.locator('.drawer-footer [data-action="close-modal"]').click();
+        }
+      }
+      await navigate("contacts");
+      await assertTwoLineUserIdentities(page.locator(".content .status-row > .user-identity"));
+      await page.locator('#contact-form [data-action="picker-open"]').click();
+      await page.locator(".picker-dialog .picker-query").fill("Ali");
+      await page.locator('.picker-dialog [data-action="picker-search"]').click();
+      await assertTwoLineUserIdentities(page.locator(".picker-dialog .picker-result.user-identity"));
+      await page.locator('.picker-dialog [data-action="picker-select"][data-id="11"]').click();
+      assert.equal(await page.locator('#contact-form input[name="user_id"]').inputValue(),"11");
+      const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
+      assert.ok(overflow<=2,"account layouts must fit the viewport");
     }finally{await context.close();}
   }
 });

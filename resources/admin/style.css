@@ -644,10 +644,7 @@ label.field:has(>input[type=checkbox])>span{font-size:13px;font-weight:700}
 .authorization-card h1{font-size:27px;line-height:1.35;letter-spacing:-.5px;margin:0 0 12px;overflow-wrap:anywhere}
 .authorization-intro{color:var(--muted);font-size:14px;line-height:1.8;margin:0 auto 25px;max-width:390px;overflow-wrap:anywhere}
 .authorization-account{display:flex;align-items:center;gap:12px;padding:16px;background:var(--panel2);border:1px solid var(--line);border-radius:14px;text-align:left;margin-bottom:20px}
-.authorization-account>.avatar{flex:0 0 38px}
-.authorization-account>div{min-width:0;flex:1}
-.authorization-account strong,.authorization-account>div>span{display:block;overflow-wrap:anywhere}
-.authorization-account>div>span{font-size:12px;color:var(--muted);margin-top:3px}
+.authorization-account>.user-identity{min-width:0;flex:1 1 0}
 .authorization-account .btn{flex-shrink:0}
 .authorization-details{margin:0 0 26px;text-align:left}
 .authorization-details>div{display:grid;grid-template-columns:102px minmax(0,1fr);gap:16px;padding:11px 0;border-bottom:1px solid var(--line)}
@@ -665,7 +662,7 @@ label.field:has(>input[type=checkbox])>span{font-size:13px;font-weight:700}
 .authorization-error-details{padding:16px;border:1px solid var(--line);background:var(--panel2);border-radius:12px;text-align:left;overflow-wrap:anywhere;font-size:14px;line-height:1.8}
 .authorization-error-details p{margin:0}
 .authorization-error-details p+p{margin-top:8px;color:var(--muted);font-size:13px}
-@media(max-width:560px){.authorization-shell{padding:0 18px 20px}.authorization-header{padding:24px 2px 30px}.authorization-header>span{font-size:12px}.authorization-card{padding:28px 22px;border-radius:20px}.authorization-card h1{font-size:24px}.authorization-account{padding:12px;gap:10px}.authorization-account>.avatar{display:none}.authorization-details>div{grid-template-columns:88px minmax(0,1fr);gap:12px}.authorization-actions{gap:10px}.authorization-actions .btn{padding:10px 12px;font-size:13px}.authorization-footer{padding-top:28px}}
+@media(max-width:560px){.authorization-shell{padding:0 18px 20px}.authorization-header{padding:24px 2px 30px}.authorization-header>span{font-size:12px}.authorization-card{padding:28px 22px;border-radius:20px}.authorization-card h1{font-size:24px}.authorization-account{padding:12px;gap:10px}.authorization-details>div{grid-template-columns:88px minmax(0,1fr);gap:12px}.authorization-actions{gap:10px}.authorization-actions .btn{padding:10px 12px;font-size:13px}.authorization-footer{padding-top:28px}}
 
 /* User portraits use the existing text line height in compact tables. */
 .user-avatar{position:relative;display:inline-grid;place-items:center;width:16px;height:16px;flex:0 0 16px;border-radius:50%;overflow:hidden;background:var(--main-soft);color:var(--main);vertical-align:middle;font-size:10px;font-weight:750;line-height:1;isolation:isolate;box-sizing:border-box}
@@ -678,7 +675,7 @@ label.field:has(>input[type=checkbox])>span{font-size:13px;font-weight:700}
 .user-avatar.mini-avatar{width:25px;height:25px;flex:0 0 25px;font-size:11px}
 .user-avatar.profile-avatar{width:62px;height:62px;flex:0 0 62px;font-size:27px}
 .user-avatar.entity-avatar{width:26px;height:26px;flex:0 0 26px;font-size:13px;margin-right:7px}
-.picker-result strong>.user-avatar,.picker-trigger-label>.user-avatar,.cell-sub>.user-avatar,.metric-value>.user-avatar,.pill>.user-avatar,small>.user-avatar{margin-right:5px}
+.picker-trigger-label>.user-avatar,.cell-sub>.user-avatar,.pill>.user-avatar,small>.user-avatar{margin-right:5px}
 .profile-avatar-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
 .avatar-editor{width:min(460px,calc(100vw - 28px));max-height:calc(100dvh - 28px);padding:0;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);box-shadow:0 18px 65px #0004;overflow:auto}
 .avatar-editor::backdrop{background:#11182788}
@@ -701,7 +698,10 @@ label.field:has(>input[type=checkbox])>span{font-size:13px;font-weight:700}
 .top-user{display:inline-flex;max-width:clamp(100px,20vw,240px);overflow:hidden;white-space:nowrap}
 .top-user>.top-user-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .metric-value{overflow-wrap:anywhere}
-.metric:last-child .metric-value{display:flex;align-items:center;gap:5px;flex-wrap:wrap;white-space:normal}
+.metric-identity{display:flex;align-items:center;gap:8px;min-width:0}
+.metric-identity-text{flex:1 1 0;min-width:0}
+.metric-identity>.user-avatar{width:32px;height:32px;flex:0 0 32px;font-size:14px}
+.metric-identity .metric-value{white-space:normal;overflow-wrap:anywhere}
 .drawer-footer,.picker-page-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .picker-page-actions{justify-content:center;padding:10px;color:var(--muted);font-size:12px}
 .avatar-editor[open]{display:flex;flex-direction:column;overflow:hidden}
@@ -716,3 +716,23 @@ table .user-avatar,.mobile-item dd .user-avatar{width:24px;height:24px;flex:0 0 
 table tr:has(.date-time-stack,.entity-link-text,.cell-sub,.ip-location) .user-avatar,
 .mobile-item .mobile-title .user-avatar{width:32px;height:32px;flex:0 0 32px;font-size:14px}
 table .entity-link[data-entity-type="user"]{gap:7px;align-items:center}
+
+/* A two-line user identity shares one portrait and one text column. */
+.user-identity{display:flex;flex-direction:row;align-items:center;gap:9px;min-width:0;max-width:100%;text-align:left}
+.user-identity>.user-avatar{width:32px;height:32px;flex:0 0 32px;font-size:14px;color:var(--main)}
+.user-identity .user-avatar-initial{font-size:inherit;color:inherit}
+.user-identity>span.user-identity-text{display:grid;grid-template-columns:minmax(0,1fr);flex:1 1 0;gap:3px;min-width:0;overflow:hidden;white-space:normal;text-overflow:clip;color:inherit}
+.user-identity-name,.user-identity-secondary{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:1.45}
+.user-identity-name{font-weight:650}
+.user-identity .user-identity-secondary{font-size:11px;color:var(--muted);font-weight:400}
+.status-row>.user-identity{flex:1 1 0}
+.status-row>.user-identity~button,.status-row>.user-identity~input{flex-shrink:0}
+.entity-related-item>.user-identity{align-items:center;gap:9px}
+.entity-link.user-identity{gap:9px}
+.entity-link.user-identity .user-identity-name{color:inherit}
+.picker-result.user-identity{flex-direction:row;align-items:center;gap:9px}
+@media(max-width:360px){
+  .authorization-account{flex-wrap:wrap}
+  .authorization-account>.user-identity{flex:1 1 100%}
+  .authorization-account>.btn{margin-left:auto}
+}
