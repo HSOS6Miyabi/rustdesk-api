@@ -54,8 +54,8 @@ func (us *GroupService) deleteGroup(u *model.Group, ownerId uint) error {
 			return err
 		}
 		if ownerId != 0 {
-			if group.OwnerUserId != ownerId {
-				return ErrGroupOwnership
+			if _, err := requireGroupManagement(tx, group, ownerId); err != nil {
+				return err
 			}
 			members, err := groupMembershipIDs(tx, u.Id)
 			if err != nil {

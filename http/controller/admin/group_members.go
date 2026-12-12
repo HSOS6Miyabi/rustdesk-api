@@ -20,6 +20,7 @@ type groupUser struct {
 	Username string `json:"username"`
 	Nickname string `json:"nickname"`
 	Avatar string `json:"avatar"`
+	GroupRole int `json:"group_role"`
 }
 
 func memberGroupID(c *gin.Context) (uint, bool) {
@@ -42,12 +43,39 @@ func publicUsers(ids []uint) ([]groupUser, error) {
 	return users, err
 }
 
+func groupRoster(groupId uint, ids []uint) ([]groupUser, error) {
+	users, err := publicUsers(ids)
+	if err != nil { return nil, err }
+	roles, err := service.AllService.GroupService.GroupMemberRoles(groupId)
+	if err != nil { return nil, err }
+	for i := range users {
+		users[i].GroupRole = roles[users[i].Id]
+	}
+	return users, nil
+}
+
+type groupRolesRequest struct {
+	GroupId uint `json:"group_id" binding:"required"`
+	Changes []service.GroupRoleChange `json:"changes" binding:"required,max=10000,dive"`
+}
+
+func (ct *Group) SetRoles(c *gin.Context) {
+	var req groupRolesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, 101, err.Error()); return
+	}
+	if err := service.AllService.GroupService.ChangeGroupRoles(req.GroupId, req.Changes); err != nil {
+		response.Fail(c, 101, err.Error()); return
+	}
+	response.Success(c, nil)
+}
+
 func (ct *Group) Members(c *gin.Context) {
 	id, ok := memberGroupID(c)
 	if !ok { return }
 	ids, err := service.AllService.GroupService.MemberIds(id)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
-	users, err := publicUsers(ids)
+	users, err := groupRoster(id, ids)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
 	response.Success(c, gin.H{"group_id": id, "user_ids": ids, "users": users})
 }

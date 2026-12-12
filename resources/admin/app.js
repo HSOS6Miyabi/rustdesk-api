@@ -1315,7 +1315,7 @@
     const id=esc(rowIdentifier(row));
     let out=["mydevices","shared"].includes(state.page)?'<button type="button" class="btn btn-sm btn-primary" data-action="device-connect" data-device-id="'+esc(row.id)+'" data-device-name="'+esc(row.alias||row.hostname||"")+'">连接设备</button>':"";
     if(state.page==="users"&&row.is_admin&&!state.isAdmin)return "";
-    const personalOwner=state.page!=="mygroups"||ownsPersonalGroup(row);
+    const personalOwner=state.page!=="mygroups"||canManagePersonalGroup(row);
     const editable=personalOwner&&(pages[state.page]?.admin?canPageAction(state.page,"edit"):true);
     if(state.page==="shared")return out;
     if(editable)out+='<button class="btn btn-sm" data-action="edit" data-id="'+id+'">编辑</button>';
@@ -1324,7 +1324,7 @@
     }
 
     if(state.page==="devicegroups"&&canPageAction("devices","view"))out+='<button class="btn btn-sm btn-primary" data-action="device-group-devices" data-id="'+id+'">管理设备</button>';
-    if(state.page==="groups"||state.page==="mygroups"){out+='<button class="btn btn-sm" data-action="members" data-id="'+id+'">'+(personalOwner?"成员":"查看成员")+'</button>';if(row.type===3)out+='<button class="btn btn-sm" data-action="anchors" data-id="'+id+'">公共成员</button>';}
+    if(state.page==="groups"||state.page==="mygroups"){out+='<button class="btn btn-sm" data-action="members" data-id="'+id+'">'+(personalOwner?"成员":"查看成员")+'</button>';if(row.type===3)out+='<button class="btn btn-sm" data-action="anchors" data-id="'+id+'">公共成员</button>';if(canManageGroupRoles(row,state.page==="mygroups"))out+='<button class="btn btn-sm" data-action="group-administrators" data-id="'+id+'">管理员</button>';}
     const deletable=personalOwner&&(pages[state.page]?.admin?canPageAction(state.page,"delete"):true);
     if(deletable)out+='<button class="btn btn-sm btn-danger" data-action="delete" data-id="'+id+'">删除</button>';
     return out;
@@ -1750,7 +1750,7 @@
       "为远程会话设置键盘、剪贴板、文件传输、终端等权限。未指定的操作沿用设备自身设置。":
       state.page==="controlAssignments"?
       "给设备、设备所有者或设备组分配控制角色。单台设备的设置优先级最高。":
-      state.page==="relayNodes"?"配置多个 hbbr 节点及各自优先服务的 IP 网络。hbbs 会在启用自动同步后更新中继列表，并保留节点不可用时的替代选择。":isBook?"在一个页面中管理地址簿分类及其中的设备，原有数据将继续保留。":state.page==="mygroups"?"查看您创建或加入的群组及其成员。您可以管理自己创建的群组。":state.page==="trash"?"找回误删的设备条目，也可以永久删除指定条目。删除整个地址簿分类时将永久清除该分类下的记录。":state.page==="apiTokens"?"创建可随时撤销的管理令牌，用于设备部署、只读查询和自动化管理。权限名称及接口请参阅 API 文档。":state.page==="policies"?"为自行管理的 RustDesk 客户端制定设备 ID 白名单、IP 白名单、WebRTC 和可信设备有效期设置。":state.page==="policyAssignments"?"选择设备并分配安全策略。支持策略读取接口的客户端可自动应用设置。":state.page.startsWith("my")&&p.readonly?"这里只显示与您本人或您名下设备有关的记录。":"查看、编辑和管理相关数据。";
+      state.page==="relayNodes"?"配置多个 hbbr 节点及各自优先服务的 IP 网络。hbbs 会在启用自动同步后更新中继列表，并保留节点不可用时的替代选择。":isBook?"在一个页面中管理地址簿分类及其中的设备，原有数据将继续保留。":state.page==="mygroups"?"查看您创建或加入的群组及其成员，管理您有权限编辑的群组。":state.page==="trash"?"找回误删的设备条目，也可以永久删除指定条目。删除整个地址簿分类时将永久清除该分类下的记录。":state.page==="apiTokens"?"创建可随时撤销的管理令牌，用于设备部署、只读查询和自动化管理。权限名称及接口请参阅 API 文档。":state.page==="policies"?"为自行管理的 RustDesk 客户端制定设备 ID 白名单、IP 白名单、WebRTC 和可信设备有效期设置。":state.page==="policyAssignments"?"选择设备并分配安全策略。支持策略读取接口的客户端可自动应用设置。":state.page.startsWith("my")&&p.readonly?"这里只显示与您本人或您名下设备有关的记录。":"查看、编辑和管理相关数据。";
     const exportKinds={loginlogs:"login_log",connections:"audit_conn",transfers:"audit_file",alarms:"audit_alarm",operations:"audit_operation"};
     const exportBtn=exportKinds[state.page]?'<button type="button" class="btn" data-action="audit-export" data-id="'+exportKinds[state.page]+'">筛选并导出 CSV</button>':
       state.page==="devices"&&canPageAction("devices","view")?
@@ -3178,12 +3178,23 @@
       const body='<form id="reset-password-form"><input type="hidden" name="id" value="'+esc(m.user.id)+'"><div class="form-grid"><div class="field full"><label for="new-user-password">新密码 <span class="required">*</span></label><input id="new-user-password" name="password" type="password" required minlength="8" maxlength="72" autocomplete="new-password"></div></div></form>';
       return modal("重设用户密码","账户："+m.user.username,body,'<button class="btn" type="button" data-action="close-modal">取消</button><button class="btn btn-primary" type="submit" form="reset-password-form">保存新密码</button>',m.user);
     }
+    if(m.kind==="group-administrators"){
+      const footer='<button class="btn" data-action="close-modal">关闭</button>';
+      if(m.loading||m.error)return modal("群组管理员",m.group.name,m.loading?'<div class="loading-table"><span class="spinner"></span>正在读取成员…</div>':'<div class="empty"><p>'+esc(m.error)+'</p></div>',footer);
+      const rows=m.users.map(user=>{
+        const id=Number(user.id),role=rosterRole(m.group,user);
+        const locked=role===3||(m.personal&&personalGroupRole(m.group)===2&&id===Number(state.user?.id));
+        const control=locked?'<span>'+groupRoleLabel(role)+'</span>':'<select name="group-role" data-user-id="'+esc(id)+'" aria-label="设置 '+esc(user.username)+' 的群组角色">'+[0,1,2].map(value=>'<option value="'+value+'" '+(m.roles.get(id)===value?"selected":"")+'>'+groupRoleLabel(value)+'</option>').join("")+'</select>';
+        return '<div class="status-row"><span>'+entityLink("user",user.id,user.nickname||user.username,false,"",{url:user.avatar})+'<small class="cell-sub">@'+esc(user.username)+' · ID '+esc(user.id)+'</small></span>'+control+'</div>';
+      }).join("");
+      return modal("群组管理员",m.group.name,'<p class="subtitle">为本组成员设置管理员身份。高级管理员可以管理其他管理员。</p><div id="member-choices">'+(rows||'<p class="empty">暂无成员</p>')+'</div>',footer+'<button class="btn btn-primary" data-action="group-roles-save">保存管理员设置</button>');
+    }
     if(m.kind==="members"||m.kind==="anchors"){
       const anchor=m.kind==="anchors";
       if(m.loading||m.error)return modal(anchor?"公共成员":"群组成员",m.group.name,
         m.loading?'<div class="loading-table"><span class="spinner"></span>正在读取成员…</div>':'<div class="empty"><h3>读取成员失败</h3><p>'+esc(m.error)+'</p></div>',
         '<button type="button" class="btn" data-action="close-modal">关闭</button>');
-      const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username,false,"",{hide:true})+' · ID '+esc(u.id)+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+'></div>').join("");
+      const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username,false,"",{hide:true})+' · ID '+esc(u.id)+(!anchor&&rosterRole(m.group,u)>0?' · '+groupRoleLabel(rosterRole(m.group,u)):"")+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+(!anchor&&m.selected.has(Number(u.id))&&protectedGroupMember(m,u)?" disabled":"")+'></div>').join("");
       if(m.readOnly){
         const list=m.users.map(u=>'<div class="status-row"><span>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'<small class="cell-sub">@'+esc(u.username)+' · ID '+esc(u.id)+'</small></span></div>').join("");
         return modal(anchor?"公共成员":"群组成员",m.group.name,list||'<p class="empty">暂无成员</p>','<button class="btn" data-action="close-modal">关闭</button>');
@@ -3201,7 +3212,7 @@
       row=state.rows.find(r=>rowIdentifier(r)===rowId)||{};
       if(!Object.keys(row).length){toast("未找到记录",true);return;}
       if(state.page==="users"&&row.is_admin&&!state.isAdmin)return;
-      if(state.page==="mygroups"&&!ownsPersonalGroup(row))return;
+      if(state.page==="mygroups"&&!canManagePersonalGroup(row))return;
     }
     state.modal={kind:"edit",action,data:row};render();
   }
@@ -3259,7 +3270,7 @@
   }
   async function deleteEntry(id){
     const p=pages[activeKey()],r=state.rows.find(x=>rowIdentifier(x)===id);
-    if(!r||(state.page==="mygroups"&&!ownsPersonalGroup(r))||!window.confirm("确定删除这条记录吗？"))return;
+    if(!r||(state.page==="mygroups"&&!canManagePersonalGroup(r))||!window.confirm("确定删除这条记录吗？"))return;
     const epoch=accountEpoch,key=activeKey();
     try{
       await request(endpoint(key)+"/delete","POST",{id:r.id,row_id:r.row_id});
@@ -3268,35 +3279,69 @@
       toast("已删除");await load();
     }catch(e){if(epoch===accountEpoch)toast(e.message,true);}
   }
-  function ownsPersonalGroup(group){
+  function personalGroupRole(group){
     const userId=Number(state.user?.id);
-    return userId>0&&Number(group?.owner_user_id)===userId;
+    if(userId>0&&Number(group?.owner_user_id)===userId)return 3;
+    const role=Number(group?.personal_role);
+    return role===1||role===2?role:0;
   }
-  async function groupMembers(id,anchor){
+  function canManagePersonalGroup(group){return personalGroupRole(group)>=1;}
+  function canManageGroupRoles(group,personal){return personal?personalGroupRole(group)>=2:canPageAction("groups","edit");}
+  function rosterRole(group,user){
+    if(Number(group?.owner_user_id)>0&&Number(group.owner_user_id)===Number(user.id))return 3;
+    const role=Number(user.group_role);
+    return role===1||role===2?role:0;
+  }
+  function groupRoleLabel(role){return ["普通成员","普通管理员","高级管理员","创建者"][role]||"普通成员";}
+  function protectedGroupMember(m,user){
+    if(!m.personal)return false;
+    const role=personalGroupRole(m.group),target=rosterRole(m.group,user);
+    return target===3||(role===2&&Number(user.id)===Number(state.user?.id))||(role===1&&target>=1);
+  }
+  async function groupMembers(id,anchor,administrators=false){
     const group=state.rows.find(r=>String(r.id)===String(id));
     if(!group)return;
     const personal=state.page==="mygroups",epoch=accountEpoch;
-    const readOnly=personal?!ownsPersonalGroup(group):!canPageAction("groups","edit");
-    const m={kind:anchor?"anchors":"members",group,personal,readOnly,loading:true,error:"",selected:new Set(),users:[]};
+    const readOnly=personal?!canManagePersonalGroup(group):!canPageAction("groups","edit");
+    if(administrators&&!canManageGroupRoles(group,personal))return;
+    const m={kind:administrators?"group-administrators":anchor?"anchors":"members",group,personal,readOnly,loading:true,error:"",selected:new Set(),users:[],roles:new Map()};
     const current=()=>state.modal===m&&epoch===accountEpoch;
     state.modal=m;render();
     try{
       const rootPath=personal?"/my/group":"/group";
       const selected=await request(rootPath+"/"+(anchor?"anchors":"members")+"?group_id="+encodeURIComponent(id));
       if(!current())return;
-      const candidates=readOnly?selected.users:anchor?
+      const candidates=administrators||readOnly?selected.users:anchor?
         (await request(rootPath+"/members?group_id="+encodeURIComponent(id))).users:
         (personal||!canPageAction("users","view"))?selected.users:
         (await request("/user/list?page=1&page_size=500")).list;
       if(!current())return;
       const rows=[...(candidates||[])];
-      const displayed=new Set(rows.map(x=>Number(x.id)));
+      const displayed=new Map(rows.map((x,i)=>[Number(x.id),i]));
       for(const member of anchor?[]:(selected.users||[])){
-        if(!displayed.has(Number(member.id))){rows.push(member);displayed.add(Number(member.id));}
+        const index=displayed.get(Number(member.id));
+        if(index===undefined){displayed.set(Number(member.id),rows.length);rows.push(member);}
+        else rows[index]={...rows[index],...member};
       }
       m.selected=new Set((selected.user_ids||[]).map(Number));m.users=rows;
+      m.roles=new Map(rows.map(user=>[Number(user.id),rosterRole(group,user)]));
     }catch(e){if(!current())return;m.error=e.message;}
     if(current()){m.loading=false;render();}
+  }
+  async function saveGroupRoles(){
+    const m=state.modal;
+    if(m?.kind!=="group-administrators"||m.loading||m.saving||m.error||!canManageGroupRoles(m.group,m.personal))return;
+    const changes=m.users.map(user=>({user_id:Number(user.id),role:m.roles.get(Number(user.id))})).filter(change=>change.role!==rosterRole(m.group,m.users.find(user=>Number(user.id)===change.user_id)));
+    if(!changes.length){state.modal=null;render();return;}
+    const epoch=accountEpoch;
+    const buttons=[...(root.querySelector(".drawer-footer")?.querySelectorAll("button")||[])];
+    m.saving=true;for(const button of buttons)button.disabled=true;
+    try{
+      await request((m.personal?"/my/group":"/group")+"/administrators","POST",{group_id:m.group.id,changes});
+      if(epoch!==accountEpoch||state.modal!==m)return;
+      state.modal=null;toast("群组管理员已更新");await load();
+    }catch(e){if(epoch===accountEpoch&&state.modal===m)toast(e.message,true);}
+    finally{m.saving=false;for(const button of buttons)button.disabled=false;}
   }
   function parseIds(value){
     if(!value.trim())return [];
@@ -4337,7 +4382,8 @@
       if(user){state.modal={kind:"reset-password",user,previous:state.modal,savedView:saveCurrentView()};render();}
       return;
     }
-    if(a==="members"||a==="anchors"){await groupMembers(el.dataset.id,a==="anchors");return;}
+    if(a==="members"||a==="anchors"||a==="group-administrators"){await groupMembers(el.dataset.id,a==="anchors",a==="group-administrators");return;}
+    if(a==="group-roles-save"){await saveGroupRoles();return;}
     if(a==="lookup-user"){
       const m=state.modal,field=document.getElementById("lookup-username");
       if(!m?.personal||!field)return;
@@ -4646,6 +4692,10 @@
     const el=event.target;
     if(el.id==='client-local-file'){
       clientInstallerFile=el.files?.[0]||null;syncInstallerSource();return;
+    }
+    if(el.matches('#member-choices select[name="group-role"]')&&state.modal?.kind==="group-administrators"){
+      state.modal.roles.set(Number(el.dataset.userId),Number(el.value));
+      return;
     }
     if(el.matches('#member-choices input[name="selected"]') && ["members","anchors"].includes(state.modal?.kind)){
       const id=Number(el.value);

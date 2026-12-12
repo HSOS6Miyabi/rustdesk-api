@@ -84,9 +84,19 @@ func (m *MyGroup) Members(c *gin.Context) {
 	user := service.AllService.UserService.CurUser(c)
 	ids, err := service.AllService.GroupService.PersonalGroupMembers(user.Id, id)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
-	users, err := publicUsers(ids)
+	users, err := groupRoster(id, ids)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
 	response.Success(c, gin.H{"group_id": id, "user_ids": ids, "users": users})
+}
+
+func (m *MyGroup) SetRoles(c *gin.Context) {
+	var input groupRolesRequest
+	if err := c.ShouldBindJSON(&input); err != nil { response.Fail(c, 101, err.Error()); return }
+	user := service.AllService.UserService.CurUser(c)
+	if err := service.AllService.GroupService.ChangePersonalGroupRoles(user.Id, input.GroupId, input.Changes); err != nil {
+		response.Fail(c, 101, err.Error()); return
+	}
+	response.Success(c, nil)
 }
 
 func (m *MyGroup) BatchMembers(c *gin.Context) {
