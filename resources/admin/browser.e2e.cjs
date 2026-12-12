@@ -3613,6 +3613,7 @@ test("group administrator permissions and shared management dialogs across viewp
       assert.equal(await drawer.locator('select[name="group-role"][data-user-id="'+account+'"]').count(),Number(global));
       const memberRole=drawer.locator('select[name="group-role"][data-user-id="22"]');
       assert.equal(await memberRole.inputValue(),"0");
+      assert.ok((await memberRole.boundingBox()).height>=42,"group role selector must have a full-height touch target");
       const bounds=await drawer.evaluate(node=>({
         scroll:node.scrollWidth,client:node.clientWidth,document:document.documentElement.scrollWidth,viewport:innerWidth
       }));
@@ -3622,6 +3623,7 @@ test("group administrator permissions and shared management dialogs across viewp
       await drawer.getByRole("button",{name:"保存管理员设置"}).click();
       await drawer.waitFor({state:"detached"});
       assert.deepEqual(submitted,{group_id:8,changes:[{user_id:22,role:1}]});
+      await page.locator(".toast").waitFor({state:"hidden"});
       if(!global){
         await action(9,"members").click();
         await drawer.locator("#member-form").waitFor();
