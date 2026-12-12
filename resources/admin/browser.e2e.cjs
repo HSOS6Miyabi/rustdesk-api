@@ -3342,7 +3342,7 @@ test("member, public member, contact and user search portraits span both text li
       await page.route("**/api/admin/my/group/anchors?*",route=>reply(route,{user_ids:[11],users:[member]}));
       await page.route("**/api/admin/contact/list",route=>reply(route,{outgoing:[{...member,user_id:11}],incoming:[{...owner,user_id:3}]}));
       await page.route("**/api/admin/my/directory/users?*",route=>reply(route,{list:[member],total:1}));
-      const webp=Buffer.from("UklGRsAAAABXRUJQVlA4ILQAAAAwEQCdASoAAQABPnk8nEskoyKhoCgAkA8JaW7hdrEe3AAAFZu14uTkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ycfwAD+/z5Vf//iHOhzoczGf//Ys5bAtKd1tdwIAAAAAAAAAAA=","base64");
+      const webp=Buffer.from("UklGRiwBAABXRUJQVlA4TB8BAAAv/8A/AA/wU98rcR+Cdv7jAY5r23aSCxiGlEAplgalUQolMDRn3//HH8yuiP47ctvIkTinnGfW3icc/g0MhaC51COtJG2J+mJg8y8DG4ejtQRHq2sdnSOROXBGc2sES8IF57d6sCRcUIa995pwxYVlCbcljd5rwhUrSxdGYZHvZYcXvrVtPS87vPCNbQyhtg2etw3euMrWhVDYFIIEb2zrsr2/hcsyPo3LeH+1yxCfuUsfn8qlS0/hovyS0/71k/33Iv3vSvzfzfi/++F/l+L/3Qz/u85zQ/BcEj4X8dzFc1v4XMhzJ8+tPPfi3Bw+l/Pcz3sD7x28t/Deg3sT7128t/Hex3sj7p28t/Ley3sz7t28t/Pej/834P87/NgPBwA=","base64");
       await page.route("**"+memberAvatar,route=>route.fulfill({contentType:"image/webp",body:webp}));
       const navigate=async(view)=>{
         if(await page.locator('button[data-action="mobile-open"]').isVisible())await page.locator('button[data-action="mobile-open"]').click();
