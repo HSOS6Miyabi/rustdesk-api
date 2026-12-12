@@ -78,6 +78,16 @@ test("client consent and completion fit desktop, tablet and phone layouts",async
   for(const [name,viewport,dark] of [["desktop",{width:1440,height:960},false],["tablet",{width:768,height:1024},false],["mobile",{width:390,height:844},false],["mobile-dark",{width:390,height:844},true]]){
     await t.test(name,async t=>{
       const {page,calls,errors}=await openConsent(t,{viewport,dark});
+      const layout=await page.locator(".authorization-account > .user-identity").evaluate(node=>{
+        const avatar=node.querySelector(":scope > .user-avatar").getBoundingClientRect();
+        const name=node.querySelector(".user-identity-name").getBoundingClientRect();
+        const username=node.querySelector(".user-identity-secondary").getBoundingClientRect();
+        return {width:avatar.width,height:avatar.height,avatarRight:avatar.right,
+          textLeft:name.x,usernameLeft:username.x,textCenter:(name.y+username.bottom)/2,avatarCenter:avatar.y+avatar.height/2};
+      });
+      assert.equal(layout.width,32);assert.equal(layout.height,32);
+      assert.ok(layout.textLeft>=layout.avatarRight+5&&Math.abs(layout.textLeft-layout.usernameLeft)<=1);
+      assert.ok(Math.abs(layout.textCenter-layout.avatarCenter)<=2,JSON.stringify(layout));
       await screenshot(page,name+"-consent");
       assert.equal(calls.some(x=>x.endpoint==="/oauth/confirm"),false);
       await page.getByRole("button",{name:"确认授权",exact:true}).focus();

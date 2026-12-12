@@ -369,14 +369,21 @@
     if(key==="account")return {byName:!row?.user_id};
     return {};
   }
+  function userIdentityContent(id,label,secondary,options={}){
+    return userAvatar(id,options.avatarLabel||label,"",options)+
+      '<span class="user-identity-text"><strong class="user-identity-name" title="'+esc(label)+'">'+esc(label)+'</strong>'+
+      '<span class="user-identity-secondary" title="'+esc(secondary)+'">'+esc(secondary)+'</span></span>';
+  }
   function entityLink(kind,id,text,showStatus=false,secondary="",avatarOptions={}){
     if(id===undefined||id===null||String(id).trim()==="")return esc(txt(text));
     const label=String(text??id);
-    return '<button type="button" class="entity-link" data-action="entity-detail" data-entity-type="'+esc(kind)+
+    const stackedUser=kind==="user"&&secondary&&!avatarOptions.hide;
+    return '<button type="button" class="entity-link'+(stackedUser?' user-identity':'')+'" data-action="entity-detail" data-entity-type="'+esc(kind)+
       '" data-entity-id="'+esc(id)+'" data-entity-label="'+esc(label)+'" title="查看'+({device:"设备",user:"用户",group:"用户分组",device_group:"设备分组"}[kind]||"对象")+'信息">'+
-      (showStatus?deviceStatusDot(id):"")+(kind==="user"&&!avatarOptions.hide?userAvatar(id,label,"",avatarOptions):"")+(secondary?
-        '<span class="entity-link-text"><span class="entity-link-name">'+esc(label)+'</span><span class="entity-link-id">'+esc(secondary)+'</span></span>':
-        '<span>'+esc(label)+'</span>')+'</button>';
+      (showStatus?deviceStatusDot(id):"")+(stackedUser?userIdentityContent(id,label,secondary,avatarOptions):
+        (kind==="user"&&!avatarOptions.hide?userAvatar(id,label,"",avatarOptions):"")+(secondary?
+          '<span class="entity-link-text"><span class="entity-link-name">'+esc(label)+'</span><span class="entity-link-id">'+esc(secondary)+'</span></span>':
+          '<span>'+esc(label)+'</span>'))+'</button>';
   }
   function linkedDeviceID(row,k,v){
     if(deviceReferenceFields.has(k))return String(v??"");
@@ -851,7 +858,7 @@
       failed?auth.error:loading?"正在读取客户端的授权请求…":auth.bind?"将以下身份关联到当前账户，并继续原来的登录请求。":"确认下方设备由你操作，再授权它使用当前账户登录。";
     const account=state.user?.nickname||state.user?.username||"当前账户";
     const detailValue=(value,classes="")=>{const label=String(value||"未提供");return '<dd class="'+classes+'"'+(label.length>48?' tabindex="0" title="'+esc(label)+'"':"")+'>'+esc(label)+'</dd>';};
-    const details=!done&&!cancelled&&!failed&&!loading?'<div class="authorization-account"><span class="avatar">'+esc(account[0])+'</span><div><strong>'+esc(account)+'</strong><span>'+esc(state.user?.username||"")+'</span></div><button type="button" class="btn btn-sm" data-action="authorization-switch" '+(auth.busy?'disabled':'')+'>切换账户</button></div>'+
+    const details=!done&&!cancelled&&!failed&&!loading?'<div class="authorization-account"><div class="user-identity">'+userIdentityContent(state.user?.id||state.user?.username,account,state.user?.username||"",{url:state.user?.avatar,byName:!state.user?.id})+'</div><button type="button" class="btn btn-sm" data-action="authorization-switch" '+(auth.busy?'disabled':'')+'>切换账户</button></div>'+
       '<dl class="authorization-details">'+(auth.bind?'<div><dt>身份认证服务</dt>'+detailValue(info.op)+'</div><div><dt>关联身份</dt>'+detailValue(info.name||info.username||info.email||"已验证的身份")+'</div>':"")+
       '<div><dt>设备名称</dt>'+detailValue(info.device_name)+'</div><div><dt>设备 ID</dt>'+detailValue(info.id,"authorization-device-id")+'</div><div><dt>操作系统</dt>'+detailValue(info.device_os)+'</div></dl>':"";
     const finish=done||cancelled;
@@ -1274,7 +1281,9 @@
     await Promise.all(pending);
   }
   function metric(name,value,ic,identity=""){
-    return '<div class="metric"><span class="metric-icon">'+icon(ic)+'</span><div class="metric-value">'+identity+esc(value===undefined?"—":value)+'</div><div class="metric-label">'+esc(name)+'</div></div>';
+    const text='<div class="metric-value">'+esc(value===undefined?"—":value)+'</div><div class="metric-label">'+esc(name)+'</div>';
+    return '<div class="metric"><span class="metric-icon">'+icon(ic)+'</span>'+
+      (identity?'<div class="metric-identity">'+identity+'<div class="metric-identity-text">'+text+'</div></div>':text)+'</div>';
   }
   function overview(){
     const m=state.metrics||{};
@@ -1776,7 +1785,7 @@
     function accountRows(rows,canDelete){
       if(state.loading)return '<div class="loading-table"><span class="spinner"></span>加载中…</div>';
       if(!rows.length)return '<div class="empty"><h3>暂无联系人</h3><p>'+(canDelete?"您还没有主动向其他用户公开设备。":"目前没有用户向您公开设备。")+'</p></div>';
-      return rows.map(x=>'<div class="status-row"><span><strong>'+entityLink("user",x.user_id||x.id||x.username,x.nickname||x.username,false,"",{url:x.avatar,byName:!(x.user_id||x.id)})+'</strong><span class="cell-sub">@'+entityLink("user",x.user_id||x.id||x.username,x.username,false,"",{hide:true,byName:!(x.user_id||x.id)})+' · 用户 ID '+esc(x.user_id)+'</span></span>'+(canDelete?'<button class="btn btn-sm btn-danger" data-action="contact-delete" data-id="'+esc(x.user_id)+'">撤销共享</button>':'<button class="btn btn-sm" data-action="contact-devices" data-id="'+esc(x.user_id)+'">查看设备</button>')+'</div>').join("");
+      return rows.map(x=>'<div class="status-row">'+entityLink("user",x.user_id||x.id||x.username,x.nickname||x.username,false,"@"+x.username+" · 用户 ID "+x.user_id,{url:x.avatar,byName:!(x.user_id||x.id)})+(canDelete?'<button class="btn btn-sm btn-danger" data-action="contact-delete" data-id="'+esc(x.user_id)+'">撤销共享</button>':'<button class="btn btn-sm" data-action="contact-devices" data-id="'+esc(x.user_id)+'">查看设备</button>')+'</div>').join("");
     }
     return pageHeading("联系人","添加联系人即表示向对方开放您名下的所有设备，对方无须确认。",
       '<button class="btn" data-action="contact-batch-add">批量添加联系人</button>'+
@@ -2754,8 +2763,10 @@
           [item.name,item.nickname||item.username,item.email].filter(Boolean).join(" · ");
         if(!state.referenceNames[kind])state.referenceNames[kind]={};
         state.referenceNames[kind][String(id)]=name||String(id);
-        return '<div role="option" class="picker-result-row"><button type="button" class="picker-result" data-action="picker-select" data-id="'+esc(id)+'" data-username="'+esc(item.username||"")+'" data-title="'+esc(name)+'">'+
-          '<strong>'+(kind==="device"?deviceStatusDot(id):kind==="user"?userAvatar(id,item.nickname||item.username||name,"",{url:item.avatar}):"")+esc(name||id)+'</strong><span>编号：'+esc(id)+(name?" · "+esc(item.email||item.hostname||item.os||""):"")+'</span></button>'+
+        const secondary="编号："+id+(name?" · "+(item.email||item.hostname||item.os||""):"");
+        return '<div role="option" class="picker-result-row"><button type="button" class="picker-result'+(kind==="user"?' user-identity':'')+'" data-action="picker-select" data-id="'+esc(id)+'" data-username="'+esc(item.username||"")+'" data-title="'+esc(name)+'">'+
+          (kind==="user"?userIdentityContent(id,name||id,secondary,{url:item.avatar,avatarLabel:item.nickname||item.username||name}):
+            '<strong>'+(kind==="device"?deviceStatusDot(id):"")+esc(name||id)+'</strong><span>'+esc(secondary)+'</span>')+'</button>'+
           (["user","device"].includes(kind)?'<button type="button" class="picker-result-detail" data-action="entity-detail" data-entity-type="'+kind+'" data-entity-id="'+esc(id)+'" data-entity-label="'+esc(name||id)+'">查看信息</button>':"")+'</div>';
       }).join(""):'<p class="picker-empty">没有找到匹配项，请尝试其他关键词。</p>';
       if(hasNext||hasPrevious)results.innerHTML+='<div class="picker-page-actions">'+(hasPrevious?'<button type="button" class="btn btn-sm" data-action="picker-page" data-direction="-1" data-page="'+(page-1)+'">上一页</button>':"")+'<span>第 '+page+' 页</span>'+(hasNext?'<button type="button" class="btn btn-sm" data-action="picker-page" data-page="'+(page+1)+'">继续搜索</button>':"")+'</div>';
@@ -2886,8 +2897,8 @@
     const memberCards=m.entityType==="group"&&Array.isArray(m.members)?
       '<section class="entity-related-section"><h3>分组成员 <span>'+m.members.length+' 人</span></h3>'+
       (m.members.length?'<div class="entity-related-list">'+m.members.map(item=>
-        '<div class="entity-related-item">'+entityLink("user",item.id,item.nickname||item.username||item.id,false,"",{url:item.avatar})+
-        '<small>'+esc(item.username||"")+'</small></div>').join("")+'</div>':
+        '<div class="entity-related-item">'+entityLink("user",item.id,item.nickname||item.username||item.id,false,"@"+(item.username||item.id),{url:item.avatar})+
+        '</div>').join("")+'</div>':
         '<p class="entity-related-empty">没有关联成员。</p>')+'</section>':"";
     const owned=Boolean(info.owned||state.page==="mydevices"&&state.rows.some(row=>String(row.id)===id)||info.user_id&&Number(info.user_id)===Number(state.user?.id));
     const editable=device?
@@ -3186,7 +3197,7 @@
         const id=Number(user.id),role=rosterRole(m.group,user);
         const locked=role===3||(m.personal&&personalGroupRole(m.group)===2&&id===Number(state.user?.id));
         const control=locked?'<span>'+groupRoleLabel(role)+'</span>':'<select name="group-role" data-user-id="'+esc(id)+'" aria-label="设置 '+esc(user.username)+' 的群组角色">'+[0,1,2].map(value=>'<option value="'+value+'" '+(m.roles.get(id)===value?"selected":"")+'>'+groupRoleLabel(value)+'</option>').join("")+'</select>';
-        return '<div class="status-row"><span>'+entityLink("user",user.id,user.nickname||user.username,false,"",{url:user.avatar})+'<small class="cell-sub">@'+esc(user.username)+' · ID '+esc(user.id)+'</small></span>'+control+'</div>';
+        return '<div class="status-row">'+entityLink("user",user.id,user.nickname||user.username,false,"@"+user.username+" · ID "+user.id,{url:user.avatar})+control+'</div>';
       }).join("");
       return modal("群组管理员",m.group.name,'<p class="subtitle">为本组成员设置管理员身份。高级管理员可以管理其他管理员。</p><div id="member-choices">'+(rows||'<p class="empty">暂无成员</p>')+'</div>',footer+'<button class="btn btn-primary" data-action="group-roles-save">保存管理员设置</button>');
     }
@@ -3195,9 +3206,9 @@
       if(m.loading||m.error)return modal(anchor?"公共成员":"群组成员",m.group.name,
         m.loading?'<div class="loading-table"><span class="spinner"></span>正在读取成员…</div>':'<div class="empty"><h3>读取成员失败</h3><p>'+esc(m.error)+'</p></div>',
         '<button type="button" class="btn" data-action="close-modal">关闭</button>');
-      const rows=(m.users||[]).map(u=>'<div class="status-row"><span><strong>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'</strong><span class="cell-sub">@'+entityLink("user",u.id,u.username,false,"",{hide:true})+' · ID '+esc(u.id)+(!anchor&&rosterRole(m.group,u)>0?' · '+groupRoleLabel(rosterRole(m.group,u)):"")+'</span></span><input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+(!anchor&&m.selected.has(Number(u.id))&&protectedGroupMember(m,u)?" disabled":"")+'></div>').join("");
+      const rows=(m.users||[]).map(u=>'<div class="status-row">'+entityLink("user",u.id,u.nickname||u.username,false,"@"+u.username+" · ID "+u.id+(!anchor&&rosterRole(m.group,u)>0?" · "+groupRoleLabel(rosterRole(m.group,u)):""),{url:u.avatar})+'<input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+(!anchor&&m.selected.has(Number(u.id))&&protectedGroupMember(m,u)?" disabled":"")+'></div>').join("");
       if(m.readOnly){
-        const list=m.users.map(u=>'<div class="status-row"><span>'+entityLink("user",u.id,u.nickname||u.username,false,"",{url:u.avatar})+'<small class="cell-sub">@'+esc(u.username)+' · ID '+esc(u.id)+'</small></span>'+(!anchor&&rosterRole(m.group,u)>0?'<span>'+groupRoleLabel(rosterRole(m.group,u))+'</span>':"")+'</div>').join("");
+        const list=m.users.map(u=>'<div class="status-row">'+entityLink("user",u.id,u.nickname||u.username,false,"@"+u.username+" · ID "+u.id,{url:u.avatar}) +(!anchor&&rosterRole(m.group,u)>0?'<span>'+groupRoleLabel(rosterRole(m.group,u))+'</span>':"")+'</div>').join("");
         return modal(anchor?"公共成员":"群组成员",m.group.name,list||'<p class="empty">暂无成员</p>','<button class="btn" data-action="close-modal">关闭</button>');
       }
       const personalHint="";
