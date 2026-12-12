@@ -2667,3 +2667,67 @@ test("joined personal groups show a read-only roster and hide owner operations",
   assert.doesNotMatch(app.root.innerHTML,/data-action="member-replace"/);
   assert.doesNotMatch(app.root.innerHTML,/id="member-form"/);
 });
+
+
+test("ordinary and senior group administrators share the group editor and member management",async()=>{
+  const app=createConsole();
+  app.fixtures["/my/group/list"]={list:[
+    {id:7,name:"Ordinary",type:3,owner_user_id:21,personal_role:1},
+    {id:8,name:"Senior",type:3,owner_user_id:21,personal_role:2},
+    {id:9,name:"Joined",type:2,owner_user_id:21,personal_role:0}
+  ],total:3};
+  app.behavior.beforeRequest=(endpoint,_options,url)=>{
+    if(endpoint==="/my/group/members"){
+      const role=url.searchParams.get("group_id")==="7"?1:2;
+      return responseData({user_ids:[12,21,25,26],users:[
+        {id:12,username:"demo-user",group_role:role},
+        {id:21,username:"creator",group_role:3},
+        {id:25,username:"other-admin",group_role:1},
+        {id:26,username:"ordinary-member",group_role:0}
+      ]});
+    }
+  };
+  app.fixtures["/my/group/administrators"]={};
+  await app.settle();await app.open("mygroups");
+  assert.match(app.root.innerHTML,/data-action="edit" data-id="7"/);
+  assert.match(app.root.innerHTML,/data-action="delete" data-id="7"/);
+  assert.match(app.root.innerHTML,/data-action="edit" data-id="8"/);
+  assert.match(app.root.innerHTML,/data-action="group-administrators" data-id="8"/);
+  assert.doesNotMatch(app.root.innerHTML,/data-action="group-administrators" data-id="7"/);
+  assert.doesNotMatch(app.root.innerHTML,/data-action="(?:edit|delete|group-administrators)" data-id="9"/);
+  await app.action("edit",7);
+  assert.equal(app.hooks.state.modal.kind,"edit");
+  await app.action("close-modal");
+  await app.action("members",7);
+  assert.equal(app.hooks.state.modal.readOnly,false);
+  assert.match(app.root.innerHTML,/value="21" checked disabled/);
+  assert.match(app.root.innerHTML,/value="25" checked disabled/);
+  assert.match(app.root.innerHTML,/value="26" checked>/);
+  await app.action("close-modal");
+  await app.action("group-administrators",7);
+  assert.equal(app.hooks.state.modal,null);
+  await app.action("group-administrators",8);
+  assert.equal(app.hooks.state.modal.kind,"group-administrators");
+  assert.doesNotMatch(app.root.innerHTML,/name="group-role" data-user-id="(?:12|21)"/);
+  assert.match(app.root.innerHTML,/name="group-role" data-user-id="25"/);
+  assert.match(app.root.innerHTML,/name="group-role" data-user-id="26"/);
+  app.hooks.state.modal.roles.set(25,2);
+  app.hooks.state.modal.roles.set(26,1);
+  await app.action("group-roles-save");
+  const request=app.calls.find(call=>call.endpoint==="/my/group/administrators");
+  assert.deepEqual(request.body,{group_id:8,changes:[{user_id:25,role:2},{user_id:26,role:1}]});
+});
+
+test("global group management uses the same administrator settings",async()=>{
+  const app=createConsole(true);
+  app.fixtures["/group/list"]={list:[{id:3,name:"System group",type:2,owner_user_id:21}],total:1};
+  app.fixtures["/group/members"]={user_ids:[21,25],users:[{id:21,username:"creator",group_role:3},{id:25,username:"member",group_role:0}]};
+  app.fixtures["/group/administrators"]={};
+  await app.settle();await app.open("groups");
+  await app.action("group-administrators",3);
+  assert.equal(app.hooks.state.modal.kind,"group-administrators");
+  assert.doesNotMatch(app.root.innerHTML,/name="group-role" data-user-id="21"/);
+  app.hooks.state.modal.roles.set(25,2);
+  await app.action("group-roles-save");
+  assert.deepEqual(app.calls.find(call=>call.endpoint==="/group/administrators").body,{group_id:3,changes:[{user_id:25,role:2}]});
+});

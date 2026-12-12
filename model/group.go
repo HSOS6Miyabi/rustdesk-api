@@ -15,6 +15,7 @@ type Group struct {
 	MemberCount int64 `json:"member_count" gorm:"-"`
 	DeviceCount int64 `json:"device_count" gorm:"-"`
 	AnchorCount int64 `json:"anchor_count" gorm:"-"`
+	PersonalRole int `json:"personal_role" gorm:"-"`
 }
 
 type GroupList struct {
