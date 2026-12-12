@@ -53,10 +53,11 @@ jobs:
           node --test resources/admin/app.test.cjs resources/admin/client-local.test.cjs resources/web2/app.test.cjs
       - name: Install browser tests and fonts
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y fonts-noto-cjk
+          bash scripts/ci_ubuntu_apt.sh apt-get update -qq
+          bash scripts/ci_ubuntu_apt.sh apt-get install -y fonts-noto-cjk
           npm --prefix resources/admin install --no-save --no-package-lock --no-audit --no-fund playwright@1.56.0
-          resources/admin/node_modules/.bin/playwright install --with-deps chromium
+          bash scripts/ci_ubuntu_apt.sh resources/admin/node_modules/.bin/playwright install-deps chromium
+          PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=120000 resources/admin/node_modules/.bin/playwright install chromium
       - name: Test client authorization and inspect responsive pages
         run: node --test resources/admin/webauth.e2e.cjs
       - name: Save authorization screenshots and rendered pages
