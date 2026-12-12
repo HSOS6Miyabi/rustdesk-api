@@ -3556,3 +3556,92 @@ test("object picker controls remain reachable in short viewports",async()=>{
     }
   }finally{await page.close();}
 });
+
+
+test("group administrator permissions and shared management dialogs across viewports",async()=>{
+  for(const [width,height,global] of [[1848,900,false],[1440,900,false],[390,844,false],[1440,900,true]]){
+    const {context,page}=await pageForViewport(width,height,global);
+    try{
+      const account=global?1:3;
+      const groups=[
+        {id:7,name:"实验室",type:3,owner_user_id:account,personal_role:3},
+        {id:8,name:"技术支持",type:3,owner_user_id:11,personal_role:2},
+        {id:9,name:"研发协作",type:3,owner_user_id:11,personal_role:1},
+        {id:10,name:"已加入的群组",type:2,owner_user_id:11,personal_role:0}
+      ].map(group=>({...group,member_count:5,device_count:12,anchor_count:1,created_at:"2026-12-12 10:00:00"}));
+      const roster=group=>[
+        {id:group.owner_user_id,username:"creator",nickname:"创建者账户",group_role:3},
+        {id:21,username:"support",nickname:"技术支持人员",group_role:1},
+        {id:22,username:"engineer",nickname:"研发人员",group_role:0},
+        {id:23,username:"senior",nickname:"另一位高级管理员",group_role:2},
+        ...(group.owner_user_id===account?[]:[{id:account,username:"current",nickname:"当前账户",group_role:group.personal_role}])
+      ];
+      const root=global?"/group":"/my/group";
+      let submitted=null;
+      await page.route("**/api/admin"+root+"/**",async route=>{
+        const request=route.request(),url=new URL(request.url());
+        const group=groups.find(item=>item.id===Number(url.searchParams.get("group_id")))||groups[0];
+        const users=roster(group);
+        let data={};
+        if(url.pathname.endsWith("/list"))data={list:groups,total:groups.length};
+        else if(url.pathname.endsWith("/members"))data={user_ids:users.map(user=>user.id),users};
+        else if(url.pathname.endsWith("/anchors"))data={user_ids:[22],users:users.filter(user=>user.id===22)};
+        else if(url.pathname.endsWith("/administrators")&&request.method()==="POST"){
+          submitted=request.postDataJSON();
+        }else return route.continue();
+        await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({code:0,data})});
+      });
+      if(width<600)await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav.side-scroll button[data-view="'+(global?"groups":"mygroups")+'"]').click();
+      await page.waitForFunction(title=>document.querySelector("h1")?.textContent===title,global?"用户分组":"我的群组");
+      const action=(id,name)=>page.locator('button[data-action="'+name+'"][data-id="'+id+'"]:visible');
+      const prefix="group-roles-"+(global?"global":"personal")+"-"+width;
+      const close=async()=>page.locator('.drawer-footer [data-action="close-modal"]').click();
+      await action(8,"group-administrators").waitFor();
+      if(!global){
+        for(const group of groups){
+          assert.equal(await action(group.id,"edit").count(),Number(group.personal_role>0));
+          assert.equal(await action(group.id,"delete").count(),Number(group.personal_role>0));
+          assert.equal(await action(group.id,"group-administrators").count(),Number(group.personal_role>=2));
+        }
+      }
+      await captureManagementScreenshot(page,prefix+"-list.png");
+      await action(8,"group-administrators").click();
+      const drawer=page.locator("section.drawer");
+      await drawer.getByRole("button",{name:"保存管理员设置"}).waitFor();
+      assert.equal(await drawer.locator('select[name="group-role"][data-user-id="11"]').count(),0);
+      assert.equal(await drawer.locator('select[name="group-role"][data-user-id="'+account+'"]').count(),Number(global));
+      const memberRole=drawer.locator('select[name="group-role"][data-user-id="22"]');
+      assert.equal(await memberRole.inputValue(),"0");
+      const bounds=await drawer.evaluate(node=>({
+        scroll:node.scrollWidth,client:node.clientWidth,document:document.documentElement.scrollWidth,viewport:innerWidth
+      }));
+      assert.ok(bounds.scroll<=bounds.client+2&&bounds.document<=bounds.viewport+2,JSON.stringify(bounds));
+      await captureManagementScreenshot(page,prefix+"-administrators.png");
+      await memberRole.selectOption("1");
+      await drawer.getByRole("button",{name:"保存管理员设置"}).click();
+      await drawer.waitFor({state:"detached"});
+      assert.deepEqual(submitted,{group_id:8,changes:[{user_id:22,role:1}]});
+      if(!global){
+        await action(9,"members").click();
+        await drawer.locator("#member-form").waitFor();
+        for(const id of [11,3,21,23]){
+          assert.equal(await drawer.locator('input[name="selected"][value="'+id+'"]').isDisabled(),true);
+        }
+        assert.equal(await drawer.locator('input[name="selected"][value="22"]').isEnabled(),true);
+        await captureManagementScreenshot(page,prefix+"-ordinary-admin-members.png");
+        await close();
+        await action(9,"edit").click();
+        await drawer.locator("#edit-form").waitFor();
+        assert.equal(await drawer.locator('[name="name"]').inputValue(),"研发协作");
+        await captureManagementScreenshot(page,prefix+"-editor.png");
+        await close();
+        await action(10,"members").click();
+        await drawer.getByText("创建者账户",{exact:true}).waitFor();
+        assert.equal(await drawer.locator("#member-form").count(),0);
+        await captureManagementScreenshot(page,prefix+"-ordinary-member.png");
+        await close();
+      }
+    }finally{await context.close();}
+  }
+});
