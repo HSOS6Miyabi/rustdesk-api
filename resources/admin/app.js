@@ -666,8 +666,14 @@
       before=root.querySelector("#modal-overlay .drawer-footer");
       parent=before?.parentElement;
     }else if(scope==="login"){
-      before=root.querySelector("#login-form .login-submit")||root.querySelector(".login-card .login-options");
-      parent=before?.parentElement||root.querySelector(".login-card");
+      const form=root.querySelector("#login-form");
+      if(form){
+        parent=form;
+        before=null;
+      }else{
+        before=root.querySelector(".login-card .login-options");
+        parent=before?.parentElement||root.querySelector(".login-card");
+      }
     }else if(scope===state.authorization){
       before=root.querySelector(".authorization-actions");
       parent=before?.parentElement;
@@ -702,7 +708,7 @@
     if(!duration)return;
     const expire=()=>{
       if(!toastMessages.get(scope)?.includes(entry))return;
-      if(entry.node?.isConnected&&entry.node.contains(document.activeElement)){
+      if(entry.node?.isConnected&&(entry.node.contains(document.activeElement)||document.activeElement===toastRegion)){
         entry.timer=setTimeout(expire,1000);
         return;
       }
@@ -729,7 +735,7 @@
     if(entry.messageNode.textContent!==message)entry.messageNode.textContent=message;
     return entry.node;
   }
-  function syncToastRegion(){
+  function syncToastRegion(reveal=false){
     const scope=toastScope(),retained=retainedToastScopes();
     for(const [key,entries] of toastMessages){
       if(retained.has(key))continue;
@@ -753,15 +759,19 @@
     nodes.forEach((node,index)=>{
       if(toastRegion.children[index]!==node)toastRegion.insertBefore(node,toastRegion.children[index]||null);
     });
-    if(toastRegion.parentElement!==host.parent||toastRegion.nextElementSibling!==host.before){
-      host.parent.insertBefore(toastRegion,host.before);
+    const moved=toastRegion.parentElement!==host.parent||toastRegion.nextElementSibling!==host.before;
+    if(moved)host.parent.insertBefore(toastRegion,host.before);
+    if(scope==="login"&&(moved||reveal)){
+      // Login uses document scrolling. Reveal the message immediately after
+      // the submit button, keeping both in view whenever the viewport fits.
+      toastRegion.scrollIntoView?.({block:"nearest",inline:"nearest",behavior:"instant"});
     }
     if(focused?.isConnected&&toastRegion.contains(focused)&&document.activeElement!==focused)focused.focus?.({preventScroll:true});
   }
   function toast(message,error=false){
     const kind=typeof error==="string"&&Object.hasOwn(toastDurations,error)?error:error?"error":"success";
     const value=String(message??"").trim();
-    if(!value)return;
+    if(!value||value==="登录状态已变更")return;
     const scope=toastScope(),entries=toastMessages.get(scope)||[];
     let entry=entries.find(item=>item.kind===kind&&item.message===value);
     if(entry){entry.count++;entry.order=++toastSequence;}
@@ -770,10 +780,16 @@
       entries.push(entry);
     }
     entries.sort((a,b)=>toastPriority[b.kind]-toastPriority[a.kind]||b.order-a.order);
-    while(entries.length>2)disposeToast(entries.pop());
+    let removedFocused=false;
+    while(entries.length>2){
+      const removed=entries.pop();
+      removedFocused=removedFocused||!!removed.node?.contains(document.activeElement);
+      disposeToast(removed);
+    }
     toastMessages.set(scope,entries);
     if(entries.includes(entry))armToast(scope,entry);
-    syncToastRegion();
+    syncToastRegion(entries.includes(entry));
+    if(removedFocused&&toastRegion?.isConnected)toastRegion.querySelector("button")?.focus({preventScroll:true});
   }
   function hasPrivilege(permission){
     if(state.isAdmin)return true;
@@ -934,12 +950,16 @@
     const keptPicker=preserveDialog?root.querySelector(".picker-overlay"):null;
     const pickerForm=keptPicker&&!keptOverlay?.contains(state.pickerDialog?.picker)?state.pickerDialog?.picker?.closest("form"):null;
     const active=document.activeElement,focusID=active?.id;
+    const messageFocus=toastRegion?.contains(active)?active:null;
+    const loginSubmitFocused=active?.matches?.("#login-form .login-submit");
     if(state.modal&&!root.querySelector("#modal-overlay")&&active?.dataset?.action)dialogOpener={id:focusID,action:active.dataset.action,record:active.dataset.id};
     const selection=active?.selectionStart,selectionEnd=active?.selectionEnd;
     const loginValues=!state.token&&root.querySelector("#login-form")?[root.querySelector("#username")?.value,root.querySelector("#password")?.value]:null;
     const restoreFocus=()=>{
       if(focusID){const node=document.getElementById(focusID);node?.focus?.();if(selection!=null)node?.setSelectionRange?.(selection,selectionEnd);}
       syncDialogFocus();
+      if(messageFocus?.isConnected&&toastRegion?.contains(messageFocus))messageFocus.focus?.({preventScroll:true});
+      else if(loginSubmitFocused)root.querySelector("#login-form .login-submit")?.focus({preventScroll:true});
     };
     if(state.page!=="clientBuilder"||!state.token||!state.user)clientInstallerFile=null;
     const fileInput=clientInstallerFile&&document.getElementById('client-local-file');
@@ -947,7 +967,7 @@
       if(loginValues){const user=document.getElementById("username"),password=document.getElementById("password");if(user)user.value=loginValues[0]||"";if(password)password.value=loginValues[1]||"";}
       renderedContentKey="";restoreFocus();return;
     }
-    if(state.authorization){root.innerHTML=authorizationPage();syncToastRegion();renderedContentKey="";return;}
+    if(state.authorization){root.innerHTML=authorizationPage();restoreFocus();renderedContentKey="";return;}
     const oldScroll=root.querySelector(".side-scroll");
     if(oldScroll)state.navScroll=oldScroll.scrollTop;
     const tableOffsets=preserveDialog?Array.from(root.querySelectorAll?.(".table-scroll")||[],node=>node.scrollLeft):[];

@@ -3825,24 +3825,38 @@ test("operation messages remain scoped to nested pickers and preserve form focus
 });
 
 test("operation messages stay inside login forms without covering retry controls",async()=>{
-  const context=await browser.newContext({viewport:{width:375,height:650},isMobile:true,hasTouch:true,locale:"zh-CN"});
-  const page=await context.newPage();
-  try{
-    let attempts=0;
-    await page.route("**/api/admin/login",async route=>{
-      attempts++;
-      await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({code:101,message:"登录失败，请重试"})});
-    });
-    await page.goto(baseUrl+"/_admin/",{waitUntil:"networkidle"});
-    await page.locator("#username").fill("test-user");
-    await page.locator("#password").fill("test-password");
-    const submit=page.locator("#login-form .login-submit");
-    await submit.click();
-    const region=page.locator("#login-form > .toast-wrap");
-    await region.getByText("登录失败，请重试",{exact:true}).waitFor();
-    await assertMessageRegionAndButton(page,region,submit);
-    await submit.click();
-    await region.getByText("（重复 2 次）",{exact:false}).waitFor();
-    assert.equal(attempts,2);
-  }finally{await context.close();}
+  for(const [width,height] of [[1440,900],[375,650],[375,420]]){
+    const context=await browser.newContext({viewport:{width,height},isMobile:width<600,hasTouch:width<600,locale:"zh-CN"});
+    const page=await context.newPage();
+    try{
+      let attempts=0;
+      await page.route("**/api/admin/login",async route=>{
+        attempts++;
+        await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({code:101,message:"登录失败，请重试"})});
+      });
+      await page.goto(baseUrl+"/_admin/",{waitUntil:"networkidle"});
+      await page.locator("#username").fill("test-user");
+      await page.locator("#password").fill("test-password");
+      const submit=page.locator("#login-form .login-submit");
+      const options=page.waitForResponse(response=>response.url().endsWith("/api/admin/login-options"));
+      await submit.click();
+      const region=page.locator("#login-form > .toast-wrap");
+      await region.getByText("登录失败，请重试",{exact:true}).waitFor();
+      // A failed login refreshes the options and replaces the form.
+      await options;
+      await page.waitForFunction(()=>{
+        const button=document.querySelector("#login-form .login-submit");
+        const messages=document.querySelector("#login-form > .toast-wrap");
+        if(!button||!messages)return false;
+        const r=button.getBoundingClientRect(),m=messages.getBoundingClientRect();
+        return r.top>=0&&r.bottom<=innerHeight&&m.top>=0&&m.bottom<=innerHeight;
+      },null,{timeout:5000});
+      await assertMessageRegionAndButton(page,region,submit);
+      assert.equal(await page.locator("#username").inputValue(),"test-user");
+      assert.equal(await page.locator("#password").inputValue(),"test-password");
+      await submit.click();
+      await region.getByText("（重复 2 次）",{exact:false}).waitFor();
+      assert.equal(attempts,2);
+    }finally{await context.close();}
+  }
 });
