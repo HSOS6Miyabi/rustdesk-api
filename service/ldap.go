@@ -227,7 +227,7 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 	// email can be associated if its email uniquely matches the directory.
 	if errors.Is(err, gorm.ErrRecordNotFound) && strings.TrimSpace(lu.Email) != "" {
 		var matches []model.User
-		if e := DB.Where("LOWER(email) = ?", strings.ToLower(strings.TrimSpace(lu.Email))).Limit(2).Find(&matches).Error; e != nil { return nil, e }
+		if e := DB.Where("LOWER(TRIM(email)) = ?", strings.ToLower(strings.TrimSpace(lu.Email))).Limit(2).Find(&matches).Error; e != nil { return nil, e }
 		if len(matches) == 1 && matches[0].NeedsProfileCompletion() && matches[0].Password == "" && !userService.IsAdmin(&matches[0]) && matches[0].LDAPIdentity == nil {
 			*localUser = matches[0]
 			err = nil

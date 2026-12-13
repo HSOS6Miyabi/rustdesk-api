@@ -76,11 +76,15 @@ start
 expect_title "Environment title"
 stop
 
-python3 - "$test_dir/data/rustdeskapi.db" <<'PY'
-import sqlite3,sys,datetime
+python3 - "$test_dir/data/rustdeskapi.db" "$repo_dir/cmd/apimain.go" <<'PY'
+import sqlite3,sys,datetime,re
+from pathlib import Path
+match=re.search(r"(?m)^const DatabaseVersion\s*=\s*(\d+)\s*$",Path(sys.argv[2]).read_text(encoding="utf-8"))
+assert match, "Cannot read the expected database schema version"
+expected=int(match.group(1))
 with sqlite3.connect(sys.argv[1]) as connection:
     version=connection.execute("SELECT MAX(version) FROM versions").fetchone()[0]
-    assert version==293, f"Unexpected database schema version {version}"
+    assert version==expected, f"Unexpected database schema version {version}, expected {expected}"
     connection.execute(
         "INSERT INTO user_tokens (user_id,token,expired_at) VALUES (?,?,?)",
         (1,"restart-persistent-session",int(datetime.datetime.now().timestamp())+86400)

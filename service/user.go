@@ -582,7 +582,7 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string, fi
 		if provider.AutoRegister == nil || !*provider.AutoRegister { return errors.New("OauthRegisterFailed") }
 		if profile.Email != "" {
 			var matches []model.User
-			if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("LOWER(email) = ?", profile.Email).Limit(2).Find(&matches).Error; err != nil { return err }
+			if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("LOWER(TRIM(email)) = ?", profile.Email).Limit(2).Find(&matches).Error; err != nil { return err }
 			if len(matches) > 1 { return errors.New("ambiguous OAuth email") }
 			if len(matches) == 1 { user = matches[0] }
 		}
