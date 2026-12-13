@@ -39,12 +39,12 @@ func (ct *Peer) ExportCSV(c *gin.Context) {
 	query = service.DirectoryPeerKeyword(query, search)
 	if value, exists := c.Get("adminRoleScope"); exists {
 		scope, ok := value.(service.AdminRoleAccess)
-		if !ok || (!scope.Global && len(scope.UserIDs) == 0) {
+		if !ok || !scope.HasTargets() {
 			response.Fail(c, 403, "当前账户无权导出设备")
 			return
 		}
 		if !scope.Global {
-			query = query.Where("user_id IN ?", scope.UserIDs)
+			query = service.ApplyAdminUserScope(query, scope, "user_id")
 		}
 	}
 	rows, err := query.Rows()

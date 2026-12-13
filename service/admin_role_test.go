@@ -50,6 +50,15 @@ func TestAdministratorRolesAndScopedDirectory(t *testing.T){
 		ScopeCanViewUser(access,users["admin"].Id){
 		t.Fatalf("group and individual scopes were combined incorrectly: %+v %v",access,err)
 	}
+	readScope,err:=RoleAccessForDirectory(operator,"users.view")
+	if err!=nil||readScope.Global||len(readScope.UserIDs)!=1||len(readScope.GroupIDs)!=1 {
+		t.Fatalf("directory scope expanded group members: %+v %v",readScope,err)
+	}
+	var directoryIDs []uint
+	if err:=ApplyAdminUserScope(DB.Model(&model.User{}),readScope,"id").Order("id ASC").Pluck("id",&directoryIDs).Error;err!=nil{t.Fatal(err)}
+	if len(directoryIDs)!=len(access.UserIDs){t.Fatalf("directory accounts differ: %v vs %v",directoryIDs,access.UserIDs)}
+	for i,id:=range directoryIDs{if id!=access.UserIDs[i]||!ScopeCanViewUser(readScope,id){t.Fatalf("directory scope omitted account %d",id)}}
+	if ScopeCanViewUser(readScope,users["admin"].Id){t.Fatal("directory scope included an unrelated account")}
 	allDevices,err:=RoleAccessForUser(operator,"devices.view")
 	if err!=nil||!allDevices.Global{t.Fatalf("global device permission was not granted: %+v %v",allDevices,err)}
 	noWrite,err:=RoleAccessForUser(operator,"users.delete")
