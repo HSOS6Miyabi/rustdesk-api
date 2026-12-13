@@ -51,10 +51,17 @@ func requireGroupManagement(tx *gorm.DB, group *model.Group, actorId uint) (int,
 }
 
 func groupMemberRoles(tx *gorm.DB, group *model.Group) (map[uint]int, error) {
+	return groupMemberRolesFor(tx, group, nil)
+}
+
+func groupMemberRolesFor(tx *gorm.DB, group *model.Group, ids []uint) (map[uint]int, error) {
 	roles := make(map[uint]int)
+	if ids != nil && len(ids) == 0 { return roles,nil }
 	var memberships []model.GroupMembership
-	if err := tx.Where("group_id = ? AND group_role IN ?", group.Id,
-		[]int{model.GroupRoleAdmin, model.GroupRoleSeniorAdmin}).Find(&memberships).Error; err != nil {
+	query := tx.Where("group_id = ? AND group_role IN ?", group.Id,
+		[]int{model.GroupRoleAdmin, model.GroupRoleSeniorAdmin})
+	if ids != nil { query = query.Where("user_id IN ?", ids) }
+	if err := query.Find(&memberships).Error; err != nil {
 		return nil, err
 	}
 	for _, membership := range memberships {
@@ -106,7 +113,7 @@ func checkGroupMemberRemoval(tx *gorm.DB, group *model.Group, actorId uint, acto
 	if actorId == 0 || len(ids) == 0 {
 		return nil
 	}
-	roles, err := groupMemberRoles(tx, group)
+	roles, err := groupMemberRolesFor(tx, group, ids)
 	if err != nil {
 		return err
 	}
@@ -146,41 +153,34 @@ func (gs *GroupService) changeGroupRoles(actorId, groupId uint, changes []GroupR
 				return ErrGroupRoleManagement
 			}
 		}
-		roles, err := groupMemberRoles(tx, group)
-		if err != nil {
-			return err
-		}
-		memberIDs, err := groupMembershipIDs(tx, groupId)
-		if err != nil {
-			return err
-		}
-		members := make(map[uint]bool, len(memberIDs))
-		for _, id := range memberIDs {
-			members[id] = true
-		}
 		seen := make(map[uint]bool, len(changes))
-		var targets []uint
+		targets := make([]uint,0,len(changes))
 		for _, change := range changes {
 			if change.UserId == 0 || seen[change.UserId] ||
-				change.Role < model.GroupRoleMember || change.Role > model.GroupRoleSeniorAdmin ||
-				!members[change.UserId] {
+				change.Role < model.GroupRoleMember || change.Role > model.GroupRoleSeniorAdmin {
 				return errors.New("无效的群组管理员设置，请选择本组成员")
 			}
 			seen[change.UserId] = true
+			targets = append(targets, change.UserId)
+		}
+		if len(targets) == 0 { return nil }
+		// Validate and lock only the affected accounts; the group lock
+		// already serializes membership and role changes.
+		var users []model.User
+		additional := tx.Model(&model.GroupMembership{}).Select("user_id").Where("group_id = ?",groupId)
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			Where("id IN ? AND (group_id = ? OR id IN (?))", targets,groupId,additional).Order("id").Find(&users).Error; err != nil {
+			return err
+		}
+		if len(users) != len(targets) {
+			return errors.New("无效的群组管理员设置，请选择本组成员")
+		}
+		roles,err:=groupMemberRolesFor(tx,group,targets)
+		if err!=nil { return err }
+		for _,change:=range changes {
 			if change.UserId == group.OwnerUserId ||
 				(actorRole == model.GroupRoleSeniorAdmin && change.UserId == actorId && change.Role != roles[change.UserId]) {
 				return ErrGroupRoleManagement
-			}
-			targets = append(targets, change.UserId)
-		}
-		if len(targets) > 0 {
-			var users []model.User
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
-				Where("id IN ?", targets).Order("id").Find(&users).Error; err != nil {
-				return err
-			}
-			if len(users) != len(targets) {
-				return errors.New("所选用户不存在")
 			}
 		}
 		var demoted []uint

@@ -38,11 +38,10 @@ func (gs *GroupService) GroupIdsForUser(user *model.User) ([]uint, error) {
 }
 
 func (gs *GroupService) directoryGroups(user *model.User) ([]model.Group, bool, error) {
-	ids, err := gs.GroupIdsForUser(user)
-	if err != nil { return nil, false, err }
-	if len(ids) == 0 { return nil, false, nil }
+	if user == nil || user.Id == 0 { return nil,false,errors.New("user does not exist") }
+	additional := DB.Model(&model.GroupMembership{}).Select("group_id").Where("user_id = ?",user.Id)
 	var groups []model.Group
-	if err := DB.Where("id IN ?", ids).Find(&groups).Error; err != nil {
+	if err := DB.Where("id > 0 AND (id = ? OR id IN (?))",user.GroupId,additional).Find(&groups).Error; err != nil {
 		return nil, false, err
 	}
 	hasAnchor := false
@@ -374,11 +373,12 @@ func (gs *GroupService) AutoJoinOAuthGroups(userId uint, provider string) error 
 		if err := tx.Model(&model.Group{}).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ids).Order("id").Pluck("id", &groups).Error; err != nil { return err }
 		var user model.User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "group_id").First(&user, userId).Error; err != nil { return err }
+		memberships := make([]model.GroupMembership,0,len(groups))
 		for _, id := range groups {
 			if id == user.GroupId { continue }
-			row := &model.GroupMembership{GroupId: id, UserId: userId}
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error; err != nil { return err }
+			memberships = append(memberships,model.GroupMembership{GroupId:id,UserId:userId})
 		}
-		return nil
+		if len(memberships) == 0 { return nil }
+		return tx.Clauses(clause.OnConflict{DoNothing:true}).CreateInBatches(&memberships,200).Error
 	})
 }

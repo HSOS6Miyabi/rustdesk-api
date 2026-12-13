@@ -42,14 +42,20 @@ func findActivePolicy(id uint, source string, sourceIndex int64, revision int64,
 // ResolveDevicePolicy applies assignments in order: device, user, device group.
 // A disabled or removed policy does not override a lower-priority active one.
 func ResolveDevicePolicy(peer *model.Peer) (*ResolvedPolicy,error) {
+	return resolveDevicePolicyTargets(peer,true,true,true)
+}
+
+func resolveDevicePolicyTargets(peer *model.Peer, device, owner, groupTarget bool) (*ResolvedPolicy,error) {
 	if peer==nil || peer.RowId==0 { return nil,nil }
-	var direct model.DevicePolicyAssignment
-	err:=DB.Where("device_id = ?",peer.Id).First(&direct).Error
-	if err==nil {
-		p,err:=findActivePolicy(direct.PolicyId,"device",1,direct.Revision,time.Time(direct.UpdatedAt))
-		if err!=nil || p!=nil{return p,err}
-	} else if !errors.Is(err,gorm.ErrRecordNotFound){return nil,err}
-	if peer.UserId!=0 {
+	if device {
+		var direct model.DevicePolicyAssignment
+		err:=DB.Where("device_id = ?",peer.Id).First(&direct).Error
+		if err==nil {
+			p,err:=findActivePolicy(direct.PolicyId,"device",1,direct.Revision,time.Time(direct.UpdatedAt))
+			if err!=nil || p!=nil{return p,err}
+		} else if !errors.Is(err,gorm.ErrRecordNotFound){return nil,err}
+	}
+	if owner && peer.UserId!=0 {
 		var user model.DevicePolicyUserAssignment
 		err:=DB.Where("user_id = ?",peer.UserId).First(&user).Error
 		if err==nil {
@@ -57,7 +63,7 @@ func ResolveDevicePolicy(peer *model.Peer) (*ResolvedPolicy,error) {
 			if err!=nil || p!=nil{return p,err}
 		} else if !errors.Is(err,gorm.ErrRecordNotFound){return nil,err}
 	}
-	if peer.GroupId!=0 {
+	if groupTarget && peer.GroupId!=0 {
 		var group model.DevicePolicyGroupAssignment
 		err:=DB.Where("group_id = ?",peer.GroupId).First(&group).Error
 		if err==nil{

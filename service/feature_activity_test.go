@@ -174,3 +174,22 @@ func TestSparsePolicyAssignmentsSkipUnrelatedHeartbeatQueries(t *testing.T) {
 	value, err := HeartbeatDeviceStrategy(assigned, 0)
 	if err != nil || value["strategy"] == nil { t.Fatalf("assigned policy missing: %+v %v", value, err) }
 }
+
+func TestLargePolicyAssignmentsOnlyQueryRelevantTargets(t *testing.T) {
+	defer setupGroupDB(t)()
+	if err:=DB.AutoMigrate(&model.DevicePolicy{},&model.DevicePolicyAssignment{},&model.DevicePolicyUserAssignment{},&model.DevicePolicyGroupAssignment{});err!=nil{t.Fatal(err)}
+	policy:=model.DevicePolicy{Name:"Assigned user policy"}
+	if err:=DB.Create(&policy).Error;err!=nil{t.Fatal(err)}
+	assignments:=make([]model.DevicePolicyUserAssignment,sparsePolicyAssignmentLimit+1)
+	for i:=range assignments { assignments[i]=model.DevicePolicyUserAssignment{UserId:uint(i+1),PolicyId:policy.Id} }
+	if err:=DB.CreateInBatches(&assignments,200).Error;err!=nil{t.Fatal(err)}
+	invalidatePolicyActivity()
+	if present,err:=devicePolicyAssignmentsPresent();err!=nil||!present{t.Fatalf("assignments: %v %v",present,err)}
+	queries:=map[string]int{}
+	key:="perf:large_policy_target_reads"
+	if err:=DB.Callback().Query().Before("gorm:query").Register(key,func(tx *gorm.DB){queries[tx.Statement.Table]++});err!=nil{t.Fatal(err)}
+	defer DB.Callback().Query().Remove(key)
+	peer:=&model.Peer{RowId:1,Id:"unassigned-target",UserId:99999,GroupId:9}
+	if value,err:=HeartbeatDeviceStrategy(peer,0);err!=nil||len(value)!=0{t.Fatalf("unassigned device: %v %v",value,err)}
+	if queries["device_policy_user_assignments"]!=1||queries["device_policy_assignments"]!=0||queries["device_policy_group_assignments"]!=0{t.Fatalf("unexpected policy reads: %v",queries)}
+}

@@ -205,7 +205,7 @@ func forgetSessionSnapshot(deviceID string) {
 
 // Serialize local heartbeat cache changes for each device. A bounded stripe
 // table avoids retaining a mutex for every historical device ID.
-var deviceSessionLocks [128]sync.Mutex
+var deviceSessionLocks [1024]sync.Mutex
 
 func lockDeviceSession(deviceID string) func() {
 	hash := fnv.New32a()
@@ -236,6 +236,15 @@ func SynchronizeDeviceSessions(peer *model.Peer, connections []int32) ([]int32,e
 		records=append(records,model.DeviceActiveConnection{DeviceId:peer.Id,ConnId:id,LastSeenAt:now})
 	}
 	sort.Slice(keys,func(i,j int)bool{return keys[i]<keys[j]})
+	if len(keys)==0 && shared {
+		// Read persisted state on every shared-mode idle heartbeat, but
+		// avoid locking and issuing a DELETE when there is no work.
+		activeRows := DB.Model(&model.DeviceActiveConnection{}).Select("1").Where("device_id = ?",peer.Id)
+		pending := DB.Model(&model.DeviceDisconnectRequest{}).Select("1").Where("device_id = ? AND status IN ?",peer.Id,[]string{"pending","delivered"})
+		var hasWork int
+		if err := DB.Raw("SELECT CASE WHEN EXISTS (?) OR EXISTS (?) THEN 1 ELSE 0 END",activeRows,pending).Scan(&hasWork).Error; err != nil { return nil,err }
+		if hasWork == 0 { return nil,nil }
+	}
 	if len(keys)==0 && !shared {
 		empty,err:=persistedSessionsEmpty()
 		if err==nil && empty {return nil,nil}
