@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
@@ -192,4 +193,51 @@ func TestLargePolicyAssignmentsOnlyQueryRelevantTargets(t *testing.T) {
 	peer:=&model.Peer{RowId:1,Id:"unassigned-target",UserId:99999,GroupId:9}
 	if value,err:=HeartbeatDeviceStrategy(peer,0);err!=nil||len(value)!=0{t.Fatalf("unassigned device: %v %v",value,err)}
 	if queries["device_policy_user_assignments"]!=1||queries["device_policy_assignments"]!=0||queries["device_policy_group_assignments"]!=0{t.Fatalf("unexpected policy reads: %v",queries)}
+}
+
+func TestHeartbeatPolicyCacheRechecksNewTargetsAfterSnapshotRefresh(t *testing.T) {
+	defer setupGroupDB(t)()
+	t.Setenv("RUSTDESK_API_MULTI_INSTANCE_CACHE", "1")
+	if err := DB.AutoMigrate(&model.DevicePolicy{}, &model.DevicePolicyAssignment{},
+		&model.DevicePolicyUserAssignment{}, &model.DevicePolicyGroupAssignment{}); err != nil { t.Fatal(err) }
+	peer := &model.Peer{Id:"policy-target-refresh", UserId:7, GroupId:9}
+	if err := DB.Create(peer).Error; err != nil { t.Fatal(err) }
+	policies := []model.DevicePolicy{
+		{Name:"Group", IdWhitelist:"group-only"},
+		{Name:"User", IdWhitelist:"user-only"},
+		{Name:"Device", IdWhitelist:"device-only"},
+	}
+	if err := DB.Create(&policies).Error; err != nil { t.Fatal(err) }
+	if err := DB.Create(&model.DevicePolicyGroupAssignment{GroupId:peer.GroupId, PolicyId:policies[0].Id}).Error; err != nil { t.Fatal(err) }
+	invalidatePolicyActivityLocal()
+
+	check := func(want string) {
+		t.Helper()
+		answer, err := HeartbeatDeviceStrategy(peer,0)
+		if err != nil { t.Fatal(err) }
+		strategy, ok := answer["strategy"].(map[string]interface{})
+		if !ok { t.Fatalf("missing strategy: %v",answer) }
+		options, ok := strategy["config_options"].(map[string]string)
+		if !ok || options["id-whitelist"] != want { t.Fatalf("strategy: %v; want %s",strategy,want) }
+	}
+	expireSnapshot := func() {
+		t.Helper()
+		heartbeatPolicyCache.Lock()
+		entry, ok := heartbeatPolicyCache.entries[peer.RowId]
+		heartbeatPolicyCache.Unlock()
+		if !ok || !time.Now().Before(entry.expires) { t.Fatal("resolved policy cache must still be valid") }
+		policyActivity.Lock()
+		policyActivity.checked = time.Now().Add(-featureCacheRefreshInterval()-time.Second)
+		policyActivity.Unlock()
+	}
+
+	check("group-only")
+	// A remote instance can commit assignments without a cache invalidation
+	// message reaching this instance. The next snapshot must take precedence.
+	if err := DB.Create(&model.DevicePolicyUserAssignment{UserId:peer.UserId,PolicyId:policies[1].Id}).Error; err != nil { t.Fatal(err) }
+	expireSnapshot()
+	check("user-only")
+	if err := DB.Create(&model.DevicePolicyAssignment{DeviceId:peer.Id,PolicyId:policies[2].Id}).Error; err != nil { t.Fatal(err) }
+	expireSnapshot()
+	check("device-only")
 }

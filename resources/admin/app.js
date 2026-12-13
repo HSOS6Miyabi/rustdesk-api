@@ -3322,10 +3322,12 @@
   function largeRosterTools(m){
     if(!m.paged)return "";
     const max=Math.max(1,Math.ceil(m.total/m.pageSize));
+    const selectable=!m.readOnly&&["members","anchors"].includes(m.kind);
+    const selection=selectable?'<div class="status-row"><span id="group-roster-selection-count" aria-live="polite">已选择 '+esc(m.selected.size)+' 名用户（包含其他页面）</span><button class="btn btn-sm" type="button" data-action="group-roster-clear">清除选择</button></div>':"";
     return '<div class="field"><label for="group-roster-keyword">搜索群组成员</label><input id="group-roster-keyword" value="'+esc(m.keyword)+'" placeholder="用户名、昵称或编号"><button class="btn btn-sm" type="button" data-action="group-roster-search">搜索</button></div>'+
       '<div class="status-row"><span>共 '+esc(m.total)+' 名成员 · 第 '+esc(m.page)+' / '+esc(max)+' 页</span><span>'+
       '<button class="btn btn-sm" type="button" data-action="group-roster-page" data-page="'+(m.page-1)+'" '+(m.page<=1?'disabled':'')+'>上一页</button> '+
-      '<button class="btn btn-sm" type="button" data-action="group-roster-page" data-page="'+(m.page+1)+'" '+(m.page>=max?'disabled':'')+'>下一页</button></span></div>';
+      '<button class="btn btn-sm" type="button" data-action="group-roster-page" data-page="'+(m.page+1)+'" '+(m.page>=max?'disabled':'')+'>下一页</button></span></div>'+selection;
   }
   async function loadLargeGroupRoster(m,page=1,keyword=""){
     if(!m||!m.paged||m.saving)return;
@@ -3419,7 +3421,10 @@
       }
     }catch(e){toast(e.message,true);return;}
     if(m.readOnly)return;
-    if(action==="remove"&&!window.confirm("确定从群组移除这 "+ids.length+" 名选中成员吗？"))return;
+    if(action==="remove"){
+      const prompt=m.kind==="anchors"?"确定取消所选 "+ids.length+" 名用户的公共成员身份吗？":"确定将所选 "+ids.length+" 名用户移出群组吗？";
+      if(!window.confirm(prompt))return;
+    }
     if(action==="replace"&&!window.confirm("确定将"+(m.kind==="anchors"?"公共成员":"群组成员")+"设为选中的 "+ids.length+" 人吗？"))return;
     const epoch=accountEpoch;
     const buttons=[...(root.querySelector(".drawer-footer")?.querySelectorAll("button")||[])];
@@ -4448,6 +4453,15 @@
     }
     if(a==="members"||a==="anchors"||a==="group-administrators"){await groupMembers(el.dataset.id,a==="anchors",a==="group-administrators");return;}
     if(a==="group-roles-save"){await saveGroupRoles();return;}
+    if(a==="group-roster-clear"){
+      const m=state.modal;
+      if(!m?.paged||m.readOnly||m.loading||m.saving||!["members","anchors"].includes(m.kind))return;
+      m.selected.clear();
+      for(const input of root.querySelectorAll?.('#member-choices input[name="selected"]')||[])input.checked=false;
+      const count=document.getElementById("group-roster-selection-count");
+      if(count)count.textContent="已选择 0 名用户（包含其他页面）";
+      return;
+    }
     if(a==="group-roster-search"||a==="group-roster-page"){
       const m=state.modal;
       if(!m?.paged)return;
@@ -4779,6 +4793,10 @@
       const id=Number(el.value);
       if(el.checked)state.modal.selected.add(id);
       else state.modal.selected.delete(id);
+      if(state.modal.paged){
+        const count=document.getElementById("group-roster-selection-count");
+        if(count)count.textContent="已选择 "+state.modal.selected.size+" 名用户（包含其他页面）";
+      }
       return;
     }
     if(deviceGroupManager?.handleChange(el))return;

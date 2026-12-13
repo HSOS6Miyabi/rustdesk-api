@@ -367,6 +367,9 @@ type heartbeatPolicyEntry struct {
 	deviceID string
 	userID uint
 	groupID uint
+	deviceTarget bool
+	userTarget bool
+	groupTarget bool
 	expires time.Time
 	value *ResolvedPolicy
 }
@@ -404,15 +407,18 @@ func resolveHeartbeatPolicy(peer *model.Peer) (*ResolvedPolicy, error) {
 		heartbeatPolicyCache.db = DB
 		heartbeatPolicyCache.entries = make(map[uint]heartbeatPolicyEntry)
 	}
+	device,owner,group := heartbeatPolicyTargets(peer)
 	entry, exists := heartbeatPolicyCache.entries[peer.RowId]
+	// A refreshed assignment snapshot can introduce a target that the
+	// cached resolution did not query. Resolve again when that happens.
 	if exists && entry.deviceID == peer.Id && entry.userID == peer.UserId && entry.groupID == peer.GroupId &&
+		(!device || entry.deviceTarget) && (!owner || entry.userTarget) && (!group || entry.groupTarget) &&
 		now.Before(entry.expires) {
 		heartbeatPolicyCache.Unlock()
 		return entry.value, nil
 	}
 	generation := heartbeatPolicyCache.generation
 	heartbeatPolicyCache.Unlock()
-	device,owner,group := heartbeatPolicyTargets(peer)
 	value, err := resolveDevicePolicyTargets(peer,device,owner,group)
 	if err != nil {
 		return nil, err
@@ -422,6 +428,7 @@ func resolveHeartbeatPolicy(peer *model.Peer) (*ResolvedPolicy, error) {
 		trimHeartbeatPolicyEntries(time.Now())
 		heartbeatPolicyCache.entries[peer.RowId] = heartbeatPolicyEntry{
 			deviceID: peer.Id, userID: peer.UserId, groupID: peer.GroupId,
+			deviceTarget: device, userTarget: owner, groupTarget: group,
 			expires: time.Now().Add(featureCacheRefreshInterval()), value: value,
 		}
 	}
