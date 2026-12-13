@@ -245,12 +245,14 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 		newUser.IsAdmin, newUser.LDAPIdentity = &isAdmin, identity
 		newUser.GroupId = 1
 		newUser.Nickname = externalRealName(lu.Name())
+		newUser.Email = ""
 		if err := DB.Transaction(func(tx *gorm.DB) error {
 			available, err := profileUsernameAvailable(tx, name, 0)
 			if err != nil { return err }
 			if !available { name, err = temporaryProfileUsername(tx); if err != nil { return err } }
 			newUser.Username = name
-			return tx.Create(newUser).Error
+			if err := tx.Create(newUser).Error; err != nil { return err }
+			return syncExternalEmail(tx,newUser,lu.Email)
 		}); err != nil { return nil, errors.Join(ErrLdapCreateUserFailed, err) }
 		return newUser, nil
 	}
@@ -260,6 +262,7 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).First(&current, localUser.Id).Error; err != nil { return err }
 		if current.LDAPIdentity != nil && (identity == nil || *current.LDAPIdentity != *identity) { return errors.New("LDAP identity does not match the existing account") }
 		if err := syncExternalProfile(tx, &current, name, lu.Name()); err != nil { return err }
+		if err := syncExternalEmail(tx,&current,lu.Email); err != nil { return err }
 		if current.LDAPIdentity == nil && identity != nil {
 			if err := tx.Model(&current).Update("ldap_identity", identity).Error; err != nil { return err }
 			current.LDAPIdentity = identity
@@ -268,10 +271,9 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 		return nil
 	}); err != nil { return nil, err }
 	if cfg.User.Sync {
-		localUser.Email = lu.Email
 		localUser.IsAdmin = &isAdmin
 		if lu.Enabled { localUser.Status = model.COMMON_STATUS_ENABLE } else { localUser.Status = model.COMMON_STATUS_DISABLED }
-		if err := userService.Update(localUser, "email", "is_admin", "status"); err != nil { return nil, err }
+		if err := userService.Update(localUser, "is_admin", "status"); err != nil { return nil, err }
 	}
 	return localUser, nil
 }

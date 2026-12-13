@@ -548,8 +548,9 @@ func (us *UserService) InfoByOauthIdWithError(op string, openId string) (*model.
 func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string, fingerprint ...string) (error, *model.User) {
 	if oauthUser == nil || strings.TrimSpace(oauthUser.OpenId) == "" { return errors.New("invalid OAuth identity"), nil }
 	profile := *oauthUser
-	profile.Email = strings.ToLower(strings.TrimSpace(profile.Email))
-	if !profile.VerifiedEmail { profile.Email = "" }
+	profile.Email = normalizeProfileEmail(profile.Email)
+	if !profile.VerifiedEmail || profile.Email == "" { profile.Email = ""; profile.VerifiedEmail = false }
+	profile.Picture = model.ExternalAvatarURL(profile.Picture)
 	bound, err := us.InfoByOauthIdWithError(op, profile.OpenId)
 	if err != nil { return err, nil }
 	// Preserve the established verified-email account linking policy.
@@ -572,8 +573,11 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string, fi
 		if len(bindings) == 1 {
 			if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).First(&user, bindings[0].UserId).Error; err != nil { return err }
 			if user.Status != model.COMMON_STATUS_ENABLE { return errors.New("UserDisabled") }
-			if err := syncExternalProfile(tx, &user, name, profile.Name); err != nil { return err }
-			return tx.Model(&bindings[0]).Updates(map[string]interface{}{"username":profile.Username,"name":profile.Name}).Error
+			if err := syncOAuthAccountProfile(tx, &user, name, &profile); err != nil { return err }
+			updates := map[string]interface{}{"username":profile.Username,"name":profile.Name}
+			if profile.VerifiedEmail { updates["email"], updates["verified_email"] = profile.Email, true }
+			if profile.Picture != "" { updates["picture"] = profile.Picture }
+			return tx.Model(&bindings[0]).Updates(updates).Error
 		}
 		if provider.AutoRegister == nil || !*provider.AutoRegister { return errors.New("OauthRegisterFailed") }
 		if profile.Email != "" {
@@ -590,9 +594,12 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string, fi
 			profile.ToUser(&user, false)
 			user.Nickname = externalRealName(profile.Name)
 			if err := tx.Create(&user).Error; err != nil { return err }
+			if user.Email != "" {
+				if err := markProfileEmailVerified(tx,&user); err != nil { return err }
+			}
 		} else {
 			if user.Status != model.COMMON_STATUS_ENABLE { return errors.New("UserDisabled") }
-			if err := syncExternalProfile(tx, &user, name, profile.Name); err != nil { return err }
+			if err := syncOAuthAccountProfile(tx, &user, name, &profile); err != nil { return err }
 		}
 		return bindOAuthUserTx(tx, user.Id, &profile, provider)
 	})

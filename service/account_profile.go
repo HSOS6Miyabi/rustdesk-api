@@ -2,7 +2,9 @@ package service
 
 import (
 	"errors"
+	"net/mail"
 	"strings"
+	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/utils"
@@ -64,6 +66,81 @@ func syncExternalProfile(tx *gorm.DB, user *model.User, username, nickname strin
 	}
 	if len(updates) == 0 { return nil }
 	return tx.Model(&model.User{}).Where("id = ?", user.Id).Updates(updates).Error
+}
+
+// Profile emails are also used for account recovery. Never adopt an invalid
+// address or one already assigned to another account.
+func normalizeProfileEmail(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 253 { return "" }
+	address, err := mail.ParseAddress(value)
+	if err != nil || address.Address != value { return "" }
+	return strings.ToLower(value)
+}
+
+func profileEmailAvailable(tx *gorm.DB, email string, userID uint) (bool, error) {
+	var count int64
+	err := tx.Model(&model.User{}).Where("LOWER(TRIM(email)) = ? AND id <> ?", strings.ToLower(email), userID).Count(&count).Error
+	return count == 0, err
+}
+
+// A verified address is independent of the opt-in email login second factor.
+// Moving to a verified address preserves the existing enrollment preference.
+func markProfileEmailVerified(tx *gorm.DB, user *model.User) error {
+	if !tx.Migrator().HasTable(&model.EmailLoginSetting{}) { return nil }
+	return tx.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name:"user_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"verified_email","updated_at"}),
+	}).Create(&model.EmailLoginSetting{UserId:user.Id, VerifiedEmail:user.Email, Enabled:false}).Error
+}
+
+func invalidatePreviousEmailChallenges(tx *gorm.DB, userID uint) error {
+	now := time.Now().Unix()
+	for _, entry := range []struct{ model interface{}; column string }{
+		{&model.EmailCodeChallenge{}, "consumed_at"},
+		{&model.PasswordResetToken{}, "used_at"},
+		{&model.TOTPLoginChallenge{}, "used_at"},
+	} {
+		if tx.Migrator().HasTable(entry.model) {
+			if err := tx.Model(entry.model).Where("user_id = ? AND "+entry.column+" = 0",userID).Update(entry.column,now).Error; err != nil { return err }
+		}
+	}
+	return nil
+}
+
+// setVerifiedProfileEmail is called only for a trusted directory claim or a
+// successfully verified email-change request, while the account is locked.
+func setVerifiedProfileEmail(tx *gorm.DB, user *model.User, email string) error {
+	if !strings.EqualFold(email, user.Email) {
+		if err := tx.Model(&model.User{}).Where("id = ?",user.Id).Update("email",email).Error; err != nil { return err }
+		user.Email = email
+		if err := invalidatePreviousEmailChallenges(tx,user.Id); err != nil { return err }
+	}
+	return markProfileEmailVerified(tx,user)
+}
+
+func syncExternalEmail(tx *gorm.DB, user *model.User, value string) error {
+	email := normalizeProfileEmail(value)
+	if email == "" { return nil }
+	available, err := profileEmailAvailable(tx,email,user.Id)
+	if err != nil { return err }
+	if !available { return nil }
+	return setVerifiedProfileEmail(tx,user,email)
+}
+
+func syncOAuthAccountProfile(tx *gorm.DB, user *model.User, username string, profile *model.OauthUser) error {
+	if err := syncExternalProfile(tx,user,username,profile.Name); err != nil { return err }
+	if profile.VerifiedEmail {
+		if err := syncExternalEmail(tx,user,profile.Email); err != nil { return err }
+	}
+	// Do not replace an uploaded avatar with an identity-provider image.
+	if _, managed := model.ManagedAvatarKey(user.Id,user.Avatar); !managed {
+		if picture := model.ExternalAvatarURL(profile.Picture); picture != "" && picture != user.Avatar {
+			if err := tx.Model(&model.User{}).Where("id = ?",user.Id).Update("avatar",picture).Error; err != nil { return err }
+			user.Avatar = picture
+		}
+	}
+	return nil
 }
 
 func ensureAccountUsername(user *model.User) error {

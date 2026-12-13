@@ -534,6 +534,8 @@ func EmailVerificationBind(rg *gin.RouterGroup) {
 	r.POST("/setup",controller.Setup)
 	r.POST("/enable",controller.Enable)
 	r.POST("/disable",controller.Disable)
+	r.POST("/change/begin",controller.ChangeBegin)
+	r.POST("/change/confirm",controller.ChangeConfirm)
 }
 
 func RelayNodesBind(rg *gin.RouterGroup) {

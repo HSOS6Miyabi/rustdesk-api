@@ -26,6 +26,7 @@ const (
 type EmailVerificationStatus struct {
 	Enabled bool `json:"enabled"`
 	Email string `json:"email"`
+	Verified bool `json:"verified"`
 	MailConfigured bool `json:"mail_configured"`
 }
 
@@ -47,7 +48,7 @@ func GetEmailVerificationStatus(userID uint) (*EmailVerificationStatus,error) {
 	if err!=nil{return nil,err}
 	return &EmailVerificationStatus{
 		Enabled:setting!=nil&&setting.Enabled&&setting.VerifiedEmail==user.Email&&user.Email!="",
-		Email:user.Email,MailConfigured:settings.Enabled&&settings.Host!=""&&settings.SenderEmail!="",
+		Email:user.Email,Verified:setting!=nil&&setting.VerifiedEmail==user.Email&&user.Email!="",MailConfigured:settings.Enabled&&settings.Host!=""&&settings.SenderEmail!="",
 	},nil
 }
 
@@ -62,15 +63,23 @@ func emailCodeHash(secret,code string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// createEmailChallenge issues a random login or enrollment code by SMTP.
-func createEmailChallenge(userID uint,purpose string, authenticated *model.User) (string,error) {
-	if userID==0||(purpose!="enroll"&&purpose!="login"){
+// createEmailChallenge issues a code bound to the account and its purpose.
+func createEmailChallenge(userID uint,purpose string, authenticated *model.User, destination ...string) (string,error) {
+	if userID==0||(purpose!="enroll"&&purpose!="login"&&purpose!="change"){
 		return "",errors.New("invalid email verification request")
 	}
 	var user model.User
 	if err:=DB.Where("id = ? AND status = ?",userID,model.COMMON_STATUS_ENABLE).
 		First(&user).Error;err!=nil{return "",errors.New("active account was not found")}
 	email:=strings.TrimSpace(user.Email)
+	if purpose=="change" {
+		if len(destination)!=1 || !sameAccountCredentials(authenticated,&user) { return "",errors.New("account credentials have changed") }
+		email=normalizeProfileEmail(destination[0])
+		if email=="" { return "",errors.New("请输入有效的新邮箱") }
+		available,err:=profileEmailAvailable(DB,email,user.Id)
+		if err!=nil{return "",err}
+		if !available{return "",errors.New("该邮箱已被其他账户使用")}
+	}
 	address,err:=mail.ParseAddress(email)
 	if err!=nil||address.Address!=email||email==""{
 		return "",errors.New("account email is missing or invalid")
@@ -109,6 +118,7 @@ func createEmailChallenge(userID uint,purpose string, authenticated *model.User)
 	if err:=DB.Create(record).Error;err!=nil{return "",err}
 	activity:="启用邮件登录验证"
 	if purpose=="login"{activity="登录 RustDesk"}
+	if purpose=="change"{activity="变更 RustDesk 账户邮箱"}
 	body:=fmt.Sprintf("你正在%s。\n\n本次邮箱验证码：%s\n\n验证码有效期为 10 分钟，请在当前验证页面输入。如果没有发起该操作，请忽略这封邮件。",activity,code)
 	if err:=sendSMTP(settings,email,"RustDesk 邮箱验证码",body);err!=nil{
 		_ = DB.Where("id = ?",record.Id).Delete(&model.EmailCodeChallenge{}).Error
@@ -141,7 +151,7 @@ func consumeEmailChallenge(tx *gorm.DB,secret,code,purpose,username string) (*mo
 	var user model.User
 	if err:=tx.Where("id = ? AND status = ?",challenge.UserId,model.COMMON_STATUS_ENABLE).
 		First(&user).Error;err!=nil{return nil,errors.New("account is unavailable")}
-	if user.Email!=challenge.Email||username!=""&&username!=user.Username {
+	if purpose!="change"&&user.Email!=challenge.Email||username!=""&&username!=user.Username {
 		return nil,errors.New("account email or username has changed")
 	}
 	if challenge.AccountState != accountCredentialState(&user,challenge.TokenHash) {

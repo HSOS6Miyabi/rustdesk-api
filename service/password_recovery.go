@@ -38,10 +38,11 @@ func RequestPasswordReset(email string)error{
 	if !settings.Enabled||settings.BaseURL==""{
 		return errors.New("email recovery is not configured")
 	}
-	var user model.User
-	err=DB.Where("email = ? AND status = ?",email,model.COMMON_STATUS_ENABLE).First(&user).Error
-	if errors.Is(err,gorm.ErrRecordNotFound){return nil}
+	var matches []model.User
+	err=DB.Where("LOWER(TRIM(email)) = ?",strings.ToLower(email)).Limit(2).Find(&matches).Error
 	if err!=nil{return err}
+	if len(matches)!=1||matches[0].Status!=model.COMMON_STATUS_ENABLE{return nil}
+	user:=matches[0]
 	now:=time.Now().Unix()
 	var recent int64
 	if err:=DB.Model(&model.PasswordResetToken{}).
@@ -59,7 +60,7 @@ func RequestPasswordReset(email string)error{
 	if err:=DB.Create(record).Error;err!=nil{return err}
 	confirmation:=strings.TrimRight(settings.BaseURL,"/")+"/_admin/#/password-reset?token="+url.QueryEscape(raw)
 	body:=fmt.Sprintf("收到 RustDesk 账户密码恢复请求。\n\n请在 15 分钟内打开下面的地址并设置新密码：\n%s\n\n如果没有请求重设密码，可以忽略此邮件。\n",confirmation)
-	if err:=sendSMTP(settings,email,"RustDesk 账户密码恢复",body);err!=nil{
+	if err:=sendSMTP(settings,user.Email,"RustDesk 账户密码恢复",body);err!=nil{
 		DB.Delete(record)
 		return err
 	}
