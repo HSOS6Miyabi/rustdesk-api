@@ -469,7 +469,7 @@ async function captureManagementScreenshot(page, filename) {
   await page.screenshot({path:path.join(folder,filename),fullPage:false,animations:"disabled"});
 }
 
-async function pageForViewport(width, height, admin=false) {
+async function pageForViewport(width, height, admin=false, beforeLoad=null) {
   const context = await browser.newContext({
     viewport:{width,height},deviceScaleFactor:1,locale:"zh-CN",
     isMobile:width<600,hasTouch:width<600
@@ -478,6 +478,7 @@ async function pageForViewport(width, height, admin=false) {
   await page.addInitScript(token=>{
     sessionStorage.setItem("rustdesk.console.token",token);
   }, admin?"admin-token":"user-token");
+  if(beforeLoad)await beforeLoad(page);
   await page.goto(baseUrl+"/_admin/",{waitUntil:"networkidle"});
   await page.locator("h1").first().waitFor({state:"visible"});
   return {context,page};
@@ -3728,4 +3729,120 @@ test("group administrator permissions and shared management dialogs across viewp
       }
     }finally{await context.close();}
   }
+});
+
+async function assertMessageRegionAndButton(page,region,button){
+  const message=await region.boundingBox(),control=await button.boundingBox();
+  assert.ok(message&&control,"message and operation button must be visible");
+  const overlapX=Math.min(message.x+message.width,control.x+control.width)-Math.max(message.x,control.x);
+  const overlapY=Math.min(message.y+message.height,control.y+control.height)-Math.max(message.y,control.y);
+  assert.ok(overlapX<=0||overlapY<=0,JSON.stringify({message,control}));
+  assert.equal(await button.evaluate(node=>{
+    const r=node.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+    return !!hit&&node.contains(hit);
+  }),true,"operation button must receive pointer events");
+}
+
+test("operation messages leave drawer and page actions usable across viewport sizes",async()=>{
+  for(const [width,height] of [[1440,900],[820,900],[375,650],[375,420]]){
+    const {context,page}=await pageForViewport(width,height,true);
+    try{
+      let requests=0;
+      const longMessage="保存失败："+("测试错误详情，保留完整信息。".repeat(70));
+      await page.route("**/api/admin/group/update",async route=>{
+        requests++;
+        const data=requests<=2?{code:101,message:longMessage}:requests===3?{code:101,message:"请检查群组名称"}:{code:0,data:{}};
+        await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(data)});
+      });
+      if(width<=800)await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav button[data-view="groups"]').click();
+      await page.locator('button[data-action="edit"]:visible').first().click();
+      const form=page.locator("#edit-form");
+      const name=form.locator('[name="name"]');
+      await name.fill("消息测试分组");
+      const submit=page.locator('.drawer-footer [form="edit-form"]');
+      const region=page.locator(".drawer > .toast-wrap");
+      await submit.click();
+      await region.locator(".toast.error").waitFor();
+      assert.equal(await region.locator(".toast-message").textContent(),longMessage);
+      assert.equal(await name.inputValue(),"消息测试分组");
+      await assertMessageRegionAndButton(page,region,submit);
+      await submit.click();
+      await region.getByText("（重复 2 次）",{exact:false}).waitFor();
+      await submit.click();
+      await region.getByText("请检查群组名称",{exact:true}).waitFor();
+      assert.equal(await region.locator(".toast").count(),2);
+      await assertMessageRegionAndButton(page,region,submit);
+      const bounds=await region.evaluate(node=>({height:node.getBoundingClientRect().height,viewport:innerHeight,overflow:document.documentElement.scrollWidth>innerWidth+2}));
+      assert.ok(bounds.height<=bounds.viewport*.24+2&&!bounds.overflow,JSON.stringify(bounds));
+      await region.locator(".toast-close").first().click();
+      assert.equal(await region.locator(".toast").count(),1);
+      await submit.click();
+      await page.locator(".drawer").waitFor({state:"detached"});
+      const pageMessages=page.locator(".main > .toast-wrap");
+      await pageMessages.getByText("保存成功",{exact:true}).waitFor();
+      assert.equal(await pageMessages.locator(".toast.error").count(),0);
+      await assertMessageRegionAndButton(page,pageMessages,page.locator(".top-actions [data-action='refresh']"));
+      assert.equal(requests,4);
+    }finally{await context.close();}
+  }
+});
+
+test("operation messages remain scoped to nested pickers and preserve form focus",async()=>{
+  const {context,page}=await pageForViewport(375,650,true,async page=>{
+    await page.route("**/_admin/app.js",route=>{
+      const script=fs.readFileSync(path.join(__dirname,"app.js"),"utf8")
+        .replace("  bootstrap().catch","  window.testOperationMessages={toast}; bootstrap().catch");
+      return route.fulfill({contentType:"application/javascript; charset=utf-8",body:script});
+    });
+  });
+  try{
+    await page.locator('button[data-action="mobile-open"]').click();
+    await page.locator('nav button[data-view="groups"]').click();
+    await page.locator('button[data-action="members"]:visible').first().click();
+    const drawer=page.locator(".drawer");
+    const pickerTrigger=drawer.locator(".entity-picker-multi [data-action='picker-open']");
+    await pickerTrigger.waitFor();
+    await page.evaluate(()=>window.testOperationMessages.toast("群组操作失败",true));
+    await drawer.locator(".toast.error").waitFor();
+    await pickerTrigger.click();
+    const picker=page.locator(".picker-dialog");
+    const query=picker.locator(".picker-query");
+    await query.fill("alice");
+    await query.focus();
+    await page.evaluate(()=>window.testOperationMessages.toast("对象选择失败",true));
+    const region=picker.locator(":scope > .toast-wrap");
+    await region.getByText("对象选择失败",{exact:true}).waitFor();
+    assert.equal(await query.evaluate(node=>document.activeElement===node),true);
+    assert.equal(await drawer.locator(".toast-wrap").count(),0);
+    await assertMessageRegionAndButton(page,region,picker.getByRole("button",{name:"完成",exact:true}));
+    await picker.getByRole("button",{name:"完成",exact:true}).click();
+    await drawer.getByText("群组操作失败",{exact:true}).waitFor();
+    assert.equal(await page.locator(".toast-wrap").count(),1);
+    await drawer.locator(".drawer-footer [data-action='close-modal']").click();
+    assert.equal(await page.locator(".toast.error").count(),0);
+  }finally{await context.close();}
+});
+
+test("operation messages stay inside login forms without covering retry controls",async()=>{
+  const context=await browser.newContext({viewport:{width:375,height:650},isMobile:true,hasTouch:true,locale:"zh-CN"});
+  const page=await context.newPage();
+  try{
+    let attempts=0;
+    await page.route("**/api/admin/login",async route=>{
+      attempts++;
+      await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({code:101,message:"登录失败，请重试"})});
+    });
+    await page.goto(baseUrl+"/_admin/",{waitUntil:"networkidle"});
+    await page.locator("#username").fill("test-user");
+    await page.locator("#password").fill("test-password");
+    const submit=page.locator("#login-form .login-submit");
+    await submit.click();
+    const region=page.locator("#login-form > .toast-wrap");
+    await region.getByText("登录失败，请重试",{exact:true}).waitFor();
+    await assertMessageRegionAndButton(page,region,submit);
+    await submit.click();
+    await region.getByText("（重复 2 次）",{exact:false}).waitFor();
+    assert.equal(attempts,2);
+  }finally{await context.close();}
 });

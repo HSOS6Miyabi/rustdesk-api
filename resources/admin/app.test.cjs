@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "app.js"), "utf8")
-  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker,sendCommand,isValidIP,loadPageReferences}; bootstrap().catch");
+  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker,sendCommand,isValidIP,loadPageReferences,toast,toastMessages,toastScope,syncToastRegion,dismissToast,setAccountToken}; bootstrap().catch");
 
 function storage(initial = {}) {
   const entries = new Map(Object.entries(initial));
@@ -2823,4 +2823,61 @@ test("large group role changes persist across roster pages",async()=>{
   await change(2,1);
   await app.action("group-roles-save");
   assert.deepEqual(app.calls.find(call=>call.endpoint==="/group/administrators").body,{group_id:3,changes:[{user_id:1,role:2},{user_id:2,role:1}]});
+});
+
+test("operation messages deduplicate, respect severity and expire independently",async()=>{
+  let nextID=0;
+  const timers=new Map();
+  const app=createConsole(true,{}, {},{
+    setTimeout(fn,ms){const id=++nextID;timers.set(id,{fn,ms});return id;},
+    clearTimeout(id){timers.delete(id);}
+  });
+  await app.settle();
+  const {toast,toastMessages,toastScope}=app.hooks;
+  const entries=()=>Array.from(toastMessages.get(toastScope())||[]);
+  toast("保存成功");
+  const first=entries()[0].timer;
+  assert.equal(timers.get(first).ms,3000);
+  toast("保存成功");
+  assert.equal(entries()[0].count,2);
+  assert.equal(timers.has(first),false);
+  toast("请注意","warning");
+  assert.deepEqual(entries().map(x=>x.kind),["warning","success"]);
+  assert.equal(timers.get(entries()[0].timer).ms,8000);
+  toast("操作失败",true);
+  assert.deepEqual(entries().map(x=>x.kind),["error","warning"]);
+  assert.equal(entries()[0].timer,null);
+  toast("普通提示","info");
+  assert.deepEqual(entries().map(x=>x.kind),["error","warning"]);
+  const timeout=entries()[1].timer;
+  timers.get(timeout).fn();
+  assert.deepEqual(entries().map(x=>x.kind),["error"]);
+  app.hooks.dismissToast(toastScope(),entries()[0]);
+  assert.equal(entries().length,0);
+  toast("普通提示","info");
+  assert.equal(timers.get(entries()[0].timer).ms,4000);
+});
+
+test("operation messages follow the active dialog and clear on account change",async()=>{
+  const app=createConsole(true);await app.settle();
+  const {state,toast,toastMessages,toastScope,syncToastRegion}=app.hooks;
+  toast("页面通知");
+  const pageScope=toastScope();
+  const drawer={kind:"edit"};
+  state.modal=drawer;
+  toast("保存失败",true);
+  const picker={dialog:{isConnected:true,querySelector(){return null;}}};
+  state.pickerDialog=picker;
+  toast("选择失败",true);
+  assert.equal(toastMessages.get(drawer)[0].message,"保存失败");
+  assert.equal(toastMessages.get(picker)[0].message,"选择失败");
+  state.pickerDialog=null;syncToastRegion();
+  assert.equal(toastMessages.has(picker),false);
+  assert.equal(toastScope(),drawer);
+  state.modal=null;syncToastRegion();
+  assert.equal(toastMessages.has(drawer),false);
+  assert.equal(toastScope(),pageScope);
+  assert.equal(toastMessages.get(pageScope)[0].message,"页面通知");
+  app.hooks.setAccountToken("different-account");
+  assert.equal(toastMessages.size,0);
 });

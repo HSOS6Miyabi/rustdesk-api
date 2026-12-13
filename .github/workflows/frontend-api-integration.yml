@@ -119,6 +119,6 @@ jobs:
           bash scripts/ci_ubuntu_apt.sh resources/admin/node_modules/.bin/playwright install-deps chromium
           PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=120000 resources/admin/node_modules/.bin/playwright install chromium
       - name: Verify group editing and local package export
-        run: node --test --test-name-pattern='public members are selected|device groups show useful columns|device group management remains usable|browser-local installer' resources/admin/browser.e2e.cjs
+        run: node --test --test-name-pattern='public members are selected|device groups show useful columns|device group management remains usable|browser-local installer|operation messages' resources/admin/browser.e2e.cjs
       - name: Verify password authentication and rendered remote desktop
         run: node --test resources/admin/web-session.e2e.cjs

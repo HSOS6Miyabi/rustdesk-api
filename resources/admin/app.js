@@ -595,6 +595,7 @@
     if(token===state.token)return;
     const config=state.config,pending=authorizationRoute(sessionStorage.getItem(authorizationStorageKey));
     accountEpoch++;seq++;clearTimeout(debounce);dialogOpener=null;
+    clearToastMessages();
     avatarEditor?.close();avatarDirectory?.clear();clientInstallerFile=null;
     for(const key of Object.keys(state))delete state[key];
     Object.assign(state,initialState(),{token,user:null,config,authorization:pending?{...pending,status:"loading",info:null,error:"",busy:false}:null});
@@ -623,11 +624,156 @@
       return data.data===undefined?data:data.data;
     }catch(e){if(e.name==="AbortError")throw Error("请求超时");throw e;}finally{clearTimeout(timer);}
   }
+  const toastDurations={success:3000,info:4000,warning:8000,error:0};
+  const toastPriority={success:0,info:1,warning:2,error:3};
+  const toastMessages=new Map();
+  let toastRegion=null,toastSequence=0;
+
+  function toastBaseScope(){
+    if(!state.token||!state.user)return "login";
+    return state.authorization||"page:"+activeKey();
+  }
+  function toastScope(){
+    if(state.pickerDialog?.dialog?.isConnected)return state.pickerDialog;
+    return state.modal||toastBaseScope();
+  }
+  function retainedToastScopes(){
+    const scopes=new Set([toastBaseScope()]);
+    for(let modal=state.modal;modal&&!scopes.has(modal);modal=modal.previous){
+      scopes.add(modal);
+      if(modal.savedView?.picker)scopes.add(modal.savedView.picker);
+    }
+    if(state.pickerDialog?.dialog?.isConnected)scopes.add(state.pickerDialog);
+    return scopes;
+  }
+  function disposeToast(entry){
+    if(entry.timer!==null)clearTimeout(entry.timer);
+    entry.timer=null;
+    entry.node?.remove();
+  }
+  function clearToastMessages(){
+    for(const entries of toastMessages.values())for(const entry of entries)disposeToast(entry);
+    toastMessages.clear();
+    toastRegion?.remove();
+    toastRegion=null;
+  }
+  function toastHost(scope){
+    let before=null,parent=null;
+    if(scope===state.pickerDialog){
+      before=scope.dialog.querySelector(".picker-dialog-footer");
+      parent=before?.parentElement;
+    }else if(scope===state.modal){
+      before=root.querySelector("#modal-overlay .drawer-footer");
+      parent=before?.parentElement;
+    }else if(scope==="login"){
+      before=root.querySelector("#login-form .login-submit")||root.querySelector(".login-card .login-options");
+      parent=before?.parentElement||root.querySelector(".login-card");
+    }else if(scope===state.authorization){
+      before=root.querySelector(".authorization-actions");
+      parent=before?.parentElement;
+    }else{
+      before=root.querySelector(".main > .content");
+      parent=before?.parentElement;
+    }
+    return parent?{parent,before}:null;
+  }
+  function dismissToast(scope,entry,restoreFocus=false){
+    const entries=toastMessages.get(scope),index=entries?.indexOf(entry)??-1;
+    if(index<0)return;
+    const focused=restoreFocus&&entry.node?.contains(document.activeElement);
+    entries.splice(index,1);
+    disposeToast(entry);
+    if(!entries.length)toastMessages.delete(scope);
+    syncToastRegion();
+    if(focused){
+      const target=entry.returnFocus;
+      if(target?.isConnected&&!target.disabled&&!target.closest?.("[inert]"))target.focus?.({preventScroll:true});
+      else if(toastRegion?.isConnected)toastRegion.querySelector("button")?.focus({preventScroll:true});
+      else if(scope===toastScope()){
+        const host=toastHost(scope);
+        host?.parent.querySelector("button:not([disabled]),input:not([type=hidden]):not([disabled])")?.focus({preventScroll:true});
+      }
+    }
+  }
+  function armToast(scope,entry){
+    if(entry.timer!==null)clearTimeout(entry.timer);
+    entry.timer=null;
+    const duration=toastDurations[entry.kind];
+    if(!duration)return;
+    const expire=()=>{
+      if(!toastMessages.get(scope)?.includes(entry))return;
+      if(entry.node?.isConnected&&entry.node.contains(document.activeElement)){
+        entry.timer=setTimeout(expire,1000);
+        return;
+      }
+      dismissToast(scope,entry);
+    };
+    entry.timer=setTimeout(expire,duration);
+  }
+  function toastNode(scope,entry){
+    if(!entry.node){
+      const node=document.createElement("div");
+      node.className="toast "+entry.kind;
+      const message=document.createElement("div");
+      message.className="toast-message";
+      message.setAttribute("role",entry.kind==="error"?"alert":"status");
+      const close=document.createElement("button");
+      close.type="button";close.className="toast-close";
+      close.setAttribute("aria-label","关闭消息");
+      close.textContent="×";
+      close.addEventListener("click",()=>dismissToast(scope,entry,true));
+      node.append(message,close);
+      entry.node=node;entry.messageNode=message;
+    }
+    const message=entry.message+(entry.count>1?"（重复 "+entry.count+" 次）":"");
+    if(entry.messageNode.textContent!==message)entry.messageNode.textContent=message;
+    return entry.node;
+  }
+  function syncToastRegion(){
+    const scope=toastScope(),retained=retainedToastScopes();
+    for(const [key,entries] of toastMessages){
+      if(retained.has(key))continue;
+      for(const entry of entries)disposeToast(entry);
+      toastMessages.delete(key);
+    }
+    const entries=toastMessages.get(scope),host=toastHost(scope);
+    if(!entries?.length||!host){
+      toastRegion?.remove();
+      return;
+    }
+    if(!toastRegion){
+      toastRegion=document.createElement("section");
+      toastRegion.className="toast-wrap";
+      toastRegion.setAttribute("aria-label","操作消息");
+      toastRegion.tabIndex=0;
+    }
+    const nodes=entries.map(entry=>toastNode(scope,entry));
+    const focused=document.activeElement;
+    for(const node of [...toastRegion.children])if(!nodes.includes(node))node.remove();
+    nodes.forEach((node,index)=>{
+      if(toastRegion.children[index]!==node)toastRegion.insertBefore(node,toastRegion.children[index]||null);
+    });
+    if(toastRegion.parentElement!==host.parent||toastRegion.nextElementSibling!==host.before){
+      host.parent.insertBefore(toastRegion,host.before);
+    }
+    if(focused?.isConnected&&toastRegion.contains(focused)&&document.activeElement!==focused)focused.focus?.({preventScroll:true});
+  }
   function toast(message,error=false){
-    let wrap=document.querySelector(".toast-wrap");
-    if(!wrap){wrap=document.createElement("div");wrap.className="toast-wrap";document.body.append(wrap);}
-    const node=document.createElement("div");node.className="toast"+(error?" error":"");node.role="status";node.textContent=String(message);
-    wrap.append(node);setTimeout(()=>node.remove(),4300);
+    const kind=typeof error==="string"&&Object.hasOwn(toastDurations,error)?error:error?"error":"success";
+    const value=String(message??"").trim();
+    if(!value)return;
+    const scope=toastScope(),entries=toastMessages.get(scope)||[];
+    let entry=entries.find(item=>item.kind===kind&&item.message===value);
+    if(entry){entry.count++;entry.order=++toastSequence;}
+    else{
+      entry={kind,message:value,count:1,order:++toastSequence,timer:null,node:null,messageNode:null,returnFocus:document.activeElement};
+      entries.push(entry);
+    }
+    entries.sort((a,b)=>toastPriority[b.kind]-toastPriority[a.kind]||b.order-a.order);
+    while(entries.length>2)disposeToast(entries.pop());
+    toastMessages.set(scope,entries);
+    if(entries.includes(entry))armToast(scope,entry);
+    syncToastRegion();
   }
   function hasPrivilege(permission){
     if(state.isAdmin)return true;
@@ -756,6 +902,7 @@
   }
   let dialogOpener=null;
   function syncDialogFocus(){
+    syncToastRegion();
     const top=root.querySelector(".picker-overlay")||root.querySelector("#modal-overlay");
     for(const child of root.children||[])child.inert=!!top&&child!==top;
     if(top&&!top.contains(document.activeElement))top.querySelector("[autofocus],input:not([type=hidden]):not([disabled]),button:not([disabled])")?.focus();
@@ -777,7 +924,11 @@
       syncDialogFocus();saved.focus?.focus();hydrateAvatars();
     }else render();
   }
+  let renderedContentKey="";
   function render(preserveDialog=false){
+    const contentKey=activeKey();
+    const oldContent=root.querySelector(".main > .content");
+    const contentScroll=renderedContentKey===contentKey?(oldContent?.scrollTop||0):0;
     const serverForm=state.page==="server"?document.getElementById("command-form"):null;
     const keptOverlay=preserveDialog&&state.modal?root.querySelector("#modal-overlay"):null;
     const keptPicker=preserveDialog?root.querySelector(".picker-overlay"):null;
@@ -794,9 +945,9 @@
     const fileInput=clientInstallerFile&&document.getElementById('client-local-file');
     if(!state.token||!state.user){avatarEditor?.close();avatarDirectory?.clear();login();
       if(loginValues){const user=document.getElementById("username"),password=document.getElementById("password");if(user)user.value=loginValues[0]||"";if(password)password.value=loginValues[1]||"";}
-      restoreFocus();return;
+      renderedContentKey="";restoreFocus();return;
     }
-    if(state.authorization){root.innerHTML=authorizationPage();return;}
+    if(state.authorization){root.innerHTML=authorizationPage();syncToastRegion();renderedContentKey="";return;}
     const oldScroll=root.querySelector(".side-scroll");
     if(oldScroll)state.navScroll=oldScroll.scrollTop;
     const tableOffsets=preserveDialog?Array.from(root.querySelectorAll?.(".table-scroll")||[],node=>node.scrollLeft):[];
@@ -817,6 +968,9 @@
     const newScroll=root.querySelector(".side-scroll");
     if(newScroll)newScroll.scrollTop=state.navScroll;
     hydrateAvatars();restoreFocus();
+    const nextContent=root.querySelector(".main > .content");
+    if(nextContent)nextContent.scrollTop=contentScroll;
+    renderedContentKey=contentKey;
     if(tableOffsets.length)root.querySelectorAll?.(".table-scroll").forEach((node,index)=>{
       if(index<tableOffsets.length)node.scrollLeft=tableOffsets[index];
     });
@@ -3867,7 +4021,7 @@
           if(field.value!==String(saved??""))changes.push({key:item.key,enabled:true,value:field.value});
         }
       }
-      if(!changes.length){toast("没有需要保存的文件存储配置");return;}
+      if(!changes.length){toast("没有需要保存的文件存储配置","info");return;}
       if(!window.confirm("保存全部已编辑的文件存储配置？切换存储位置前，请先迁移现有文件。保存后需要重新启动 API。"))return;
       const payload={bootstrap_version:current.bootstrap_version,database_version:current.database_version,changes};
       el.disabled=true;
@@ -3927,8 +4081,8 @@
         if(window.navigator?.clipboard?.writeText){
           await window.navigator.clipboard.writeText(field.value);
           toast("已复制 SSE 密钥");
-        }else toast("已选择密钥，请手动复制");
-      }catch{toast("已选择密钥，请手动复制");}
+        }else toast("已选择密钥，请手动复制","info");
+      }catch{toast("已选择密钥，请手动复制","info");}
       return;
     }
     if(a==="push-stream-revoke"){
@@ -4214,8 +4368,8 @@
         if(window.navigator?.clipboard?.writeText){
           await window.navigator.clipboard.writeText(field.value);
           toast("已复制令牌");
-        }else toast("已选择令牌文本，请手动复制");
-      }catch{toast("已选择令牌文本，请手动复制");}
+        }else toast("已选择令牌文本，请手动复制","info");
+      }catch{toast("已选择令牌文本，请手动复制","info");}
       return;
     }
     if(a==="transfer-device"){
