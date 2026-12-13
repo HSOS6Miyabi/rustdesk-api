@@ -2732,15 +2732,17 @@
         };
         const path=paths[kind];
         if(!path){results.textContent="无法查询此类对象";return;}
-        const filter=["user","device","collection"].includes(kind)?"&keyword="+encodeURIComponent(q):"";
+        const groupPicker=kind==="user_group"||kind==="device_group";
+        const filter=["user","device","collection","user_group","device_group"].includes(kind)?"&keyword="+encodeURIComponent(q):"";
+        const summary=groupPicker?"&summary=0":"";
         const pageSize=100,normalized=q.toLowerCase();
         while(true){
-          const data=await request(path+"?page="+page+"&page_size="+pageSize+filter);
+          const data=await request(path+"?page="+page+"&page_size="+pageSize+filter+summary);
           if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
           const batch=Array.isArray(data)?data:data?.list||[];
           hasNext=!directoryDevice&&!Array.isArray(data)&&batch.length>0&&page*pageSize<Number(data?.total||0);
           rows=eligibleRows(filter?batch:batch.filter(item=>[item.id,item.row_id,item.device_id,item.hostname,item.name,item.alias,item.username,item.nickname,item.email,item.status].some(value=>String(value??"").toLowerCase().includes(normalized))));
-          if(rows.length||(direction>0?!hasNext:page<=1))break;
+          if(groupPicker||rows.length||(direction>0?!hasNext:page<=1))break;
           page+=direction;
         }
         hasPrevious=page>1;

@@ -27,10 +27,12 @@ func EnrichGroupDirectory(groups []*model.Group) error {
 	primary := DB.Model(&model.User{}).Select("id AS user_id, group_id").Where("group_id IN ?", ids)
 	additional := DB.Model(&model.GroupMembership{}).Select("user_id, group_id").Where("group_id IN ?", ids).
 		Where("user_id IN (?)", DB.Model(&model.User{}).Select("id"))
-	devices := DB.Model(&model.Peer{}).Select("user_id, row_id")
+	// The UNION already deduplicates membership pairs. Count devices per
+	// owner using the user_id index instead of expanding each membership
+	// into one intermediate row for every owned device.
+	devices := DB.Model(&model.Peer{}).Select("COUNT(*)").Where("user_id = membership.user_id")
 	err := DB.Table("(? UNION ?) AS membership", primary, additional).
-		Select("membership.group_id, COUNT(DISTINCT membership.user_id) AS member_count, COUNT(DISTINCT devices.row_id) AS device_count").
-		Joins("LEFT JOIN (?) AS devices ON devices.user_id = membership.user_id", devices).
+		Select("membership.group_id, COUNT(*) AS member_count, COALESCE(SUM((?)), 0) AS device_count", devices).
 		Group("membership.group_id").Scan(&members).Error
 	if err != nil {
 		return err

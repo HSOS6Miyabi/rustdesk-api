@@ -82,10 +82,9 @@ func (h *Directory) User(c *gin.Context) {
 }
 
 func directoryDeviceQuery(user *model.User) (*gorm.DB,error) {
- owners,err:=service.SharedDeviceOwnerIDs(user)
+ owners,err:=service.SharedDeviceOwnerQuery(user,"all",0)
  if err!=nil{return nil,err}
- visible:=append([]uint{user.Id},owners...)
- return service.DB.Table("peers AS p").Joins("LEFT JOIN users AS u ON u.id = p.user_id").Where("p.user_id IN ?",visible),nil
+ return service.DB.Table("peers AS p").Joins("LEFT JOIN users AS u ON u.id = p.user_id").Where("(p.user_id = ? OR p.user_id IN (?))",user.Id,owners),nil
 }
 
 func (h *Directory) Devices(c *gin.Context) {

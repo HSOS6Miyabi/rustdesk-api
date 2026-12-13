@@ -1747,17 +1747,25 @@ test("switching console accounts clears private sources and reference caches",as
   assert.equal(app.calls.filter(x=>x.endpoint==="/shared_devices/sources").length,2);
 });
 
-test("entity picker searches across the complete paginated directory",async()=>{
+test("group picker searches the complete directory in a single server request",async()=>{
   const app=createConsole(true);await app.settle();
   const all=Array.from({length:201},(_,i)=>({id:i+1,name:"Group "+(i+1)}));
   app.behavior.beforeRequest=(endpoint,_options,url)=>{
     if(endpoint!=="/group/list")return;
     const page=Number(url.searchParams.get("page")),size=Number(url.searchParams.get("page_size"));
-    return responseData({list:all.slice((page-1)*size,page*size),total:all.length});
+    const keyword=url.searchParams.get("keyword")||"";
+    const matched=all.filter(group=>group.name.toLowerCase().includes(keyword.toLowerCase()));
+    return responseData({list:matched.slice((page-1)*size,page*size),total:matched.length});
   };
+  const start=app.calls.length;
   const picker=pickerFor("user_group","Group 201");await app.hooks.lookupPicker(picker);
   assert.match(picker.results.innerHTML,/data-id="201"/);
-  assert.ok(app.calls.some(x=>x.endpoint==="/group/list"&&x.query.includes("page=3&")));
+  const searches=app.calls.slice(start).filter(x=>x.endpoint==="/group/list");
+  assert.equal(searches.length,1);
+  const query=new URLSearchParams(searches[0].query);
+  assert.equal(query.get("page"),"1");
+  assert.equal(query.get("keyword"),"Group 201");
+  assert.equal(query.get("summary"),"0");
   const first=pickerFor("user_group","");await app.hooks.lookupPicker(first);
   assert.match(first.results.innerHTML,/data-id="100"/);
   assert.match(first.results.innerHTML,/data-action="picker-page"/);

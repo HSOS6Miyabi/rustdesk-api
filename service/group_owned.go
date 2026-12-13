@@ -55,11 +55,16 @@ func personalGroupQuery(tx *gorm.DB, userId uint) *gorm.DB {
 }
 
 func (gs *GroupService) PersonalGroupsWithError(userId, page, pageSize uint, sort ...string) (*model.GroupList, error) {
+	return gs.PersonalGroupsFilteredWithError(userId, page, pageSize, "", sort...)
+}
+
+func (gs *GroupService) PersonalGroupsFilteredWithError(userId, page, pageSize uint, keyword string, sort ...string) (*model.GroupList, error) {
 	if userId == 0 {
 		return nil, ErrPersonalGroupAccess
 	}
 	result, err := gs.ListWithError(page, pageSize, func(tx *gorm.DB) {
 		personalGroupQuery(tx, userId)
+		DirectoryGroupKeyword(tx, keyword)
 	}, sort...)
 	if err != nil {
 		return result, err

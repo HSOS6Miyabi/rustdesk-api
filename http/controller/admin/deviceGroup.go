@@ -6,6 +6,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/request/admin"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/service"
+	"gorm.io/gorm"
 	"strconv"
 )
 
@@ -84,11 +85,15 @@ func (ct *DeviceGroup) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res, err := service.AllService.GroupService.DeviceGroupListWithError(query.Page, query.PageSize, nil, query.SortBy, query.SortDir)
+	res, err := service.AllService.GroupService.DeviceGroupListWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
+		service.DirectoryGroupKeyword(tx, c.Query("keyword"))
+	}, query.SortBy, query.SortDir)
 	if err != nil { response.Error(c, "数据库查询失败"); return }
-	if err := service.EnrichDeviceGroupDirectory(res.DeviceGroups); err != nil {
-		response.Error(c, err.Error())
-		return
+	if c.Query("summary") != "0" {
+		if err := service.EnrichDeviceGroupDirectory(res.DeviceGroups); err != nil {
+			response.Error(c, err.Error())
+			return
+		}
 	}
 	response.Success(c, res)
 }

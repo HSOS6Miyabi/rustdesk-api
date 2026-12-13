@@ -59,23 +59,23 @@ func DevicePresenceDetailsForUser(user *model.User, ids []string, administrator 
 			return nil, nil, err
 		}
 		for _, id := range bookIDs { allowed[id] = true }
-		needsSharing := false
+		var candidateOwners []uint
 		for _, peer := range peers {
 			if peer.UserId == user.Id {
 				allowed[peer.Id] = true
 			} else if !allowed[peer.Id] {
-				needsSharing = true
+				candidateOwners = append(candidateOwners, peer.UserId)
 			}
 		}
-		if needsSharing {
-			owners, err := sharedOwnerSources(user)
+		if len(candidateOwners) > 0 {
+			owners, err := sharedOwnerSourcesFor(user, candidateOwners)
 			if err != nil { return nil, nil, err }
 			for _, peer := range peers {
 				if len(owners[peer.UserId]) > 0 { allowed[peer.Id] = true }
 			}
 			// Delegated management roles can also grant visibility into
 			// other owners' registered devices.
-			role, err := RoleAccessForUser(user, "devices.view")
+			role, err := roleAccessForUser(user, "devices.view", candidateOwners)
 			if err != nil { return nil, nil, err }
 			if role.Global {
 				for _, peer := range peers { allowed[peer.Id] = true }

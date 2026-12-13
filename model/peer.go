@@ -1,7 +1,7 @@
 package model
 
 type Peer struct {
-	RowId          uint   `json:"row_id" gorm:"primaryKey;"`
+	RowId          uint   `json:"row_id" gorm:"primaryKey;index:idx_peers_recent,priority:2"`
 	Id             string `json:"id"  gorm:"default:'';not null;index"`
 	Cpu            string `json:"cpu"  gorm:"default:'';not null;"`
 	Hostname       string `json:"hostname"  gorm:"default:'';not null;"`
@@ -12,7 +12,7 @@ type Peer struct {
 	Version        string `json:"version"  gorm:"default:'';not null;"`
 	UserId         uint   `json:"user_id"  gorm:"default:0;not null;index"`
 	User           *User  `json:"user,omitempty"`
-	LastOnlineTime int64  `json:"last_online_time"  gorm:"default:0;not null;"`
+	LastOnlineTime int64  `json:"last_online_time"  gorm:"default:0;not null;index:idx_peers_recent,priority:1"`
 	LastOnlineIp   string `json:"last_online_ip"  gorm:"default:'';not null;"`
 	GroupId        uint   `json:"group_id"  gorm:"default:0;not null;index"`
 	Alias          string `json:"alias" gorm:"default:'';not null;index"`
