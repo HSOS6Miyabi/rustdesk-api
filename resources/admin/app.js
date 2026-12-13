@@ -2581,7 +2581,7 @@
     const email=state.emailVerification||{};
     const emailDescription=email.email?
       "当前邮箱："+esc(email.email)+(email.enabled?"（已启用登录验证）":"（尚未启用邮箱登录验证）"):
-      "当前账户没有有效的邮箱地址，请联系管理员设置邮箱。";
+      "当前账户尚未设置邮箱，请先验证新的邮箱地址。";
     const emailButton=email.enabled?
       '<button type="button" class="btn btn-danger" data-action="email-verification-disable">关闭邮箱登录验证</button>':
       '<button type="button" class="btn btn-primary" data-action="email-verification-setup" '+
@@ -2621,8 +2621,9 @@
       '<div><h2>'+esc(account.nickname||account.username||"当前账户")+'</h2><p>@'+esc(account.username||"")+'</p>'+
       '<div class="profile-avatar-actions"><button type="button" class="btn btn-sm" data-action="avatar-edit">修改头像</button>'+
       (account.avatar?'<button type="button" class="btn btn-sm" data-action="avatar-remove">移除头像</button>':"")+
-      '<button type="button" class="btn btn-sm" data-action="edit-account-profile">编辑个人资料</button></div></div></div>'+
-      '<div class="profile-summary-meta"><span>电子邮箱 <strong>'+esc(account.email||"未设置")+'</strong></span><span>身份 <strong>'+(state.isAdmin?"系统管理员":"普通用户")+'</strong></span></div></section>'+
+      '<button type="button" class="btn btn-sm" data-action="edit-account-profile">编辑个人资料</button>'+
+      '<button type="button" class="btn btn-sm" data-action="email-change" '+(email.mail_configured===false?'disabled':'')+'>'+(account.email?"修改邮箱":"设置邮箱")+'</button></div></div></div>'+
+      '<div class="profile-summary-meta"><span>电子邮箱 <strong>'+esc(account.email||"未设置")+'</strong>'+(account.email&&email.verified?'<small>已验证</small>':"")+'</span><span>身份 <strong>'+(state.isAdmin?"系统管理员":"普通用户")+'</strong></span></div></section>'+
       '<div class="profile-grid">'+securityCards+'</div>';
   }
   function riskNotice(key){
@@ -3270,6 +3271,25 @@
       return modal(importing?"导入地址簿 CSV":"导出地址簿 CSV","仅处理指定账户的地址簿条目。",body,
         '<button class="btn" data-action="close-modal">取消</button>'+
         '<button type="button" class="btn btn-primary" data-action="csv-submit"'+(m.saving?' disabled':'')+'>'+(m.saving?(importing?"正在导入…":"正在生成…"):(importing?"导入 CSV":"下载 CSV"))+'</button>');
+    }
+    if(m.kind==="email-change"){
+      const password=state.user?.has_local_password!==false?
+        '<div class="field"><label for="email-change-password">当前密码</label><input id="email-change-password" name="current_password" type="password" maxlength="72" autocomplete="current-password" required></div>':"";
+      const body='<form id="email-change-form"><div class="form-grid">'+
+        '<div class="field"><label>当前邮箱</label><input readonly value="'+esc(state.user?.email||"未设置")+'"></div>'+
+        '<div class="field"><label for="email-change-address">新邮箱</label><input id="email-change-address" name="email" type="email" autocomplete="email" maxlength="253" value="'+esc(m.email||"")+'" required></div>'+
+        password+'</div></form><p class="subtitle">验证成功后才会更新邮箱。通过 LDAP 或 SSO 登录时，身份提供方的有效邮箱会自动同步。</p>';
+      return modal(state.user?.email?"修改邮箱":"设置邮箱","请输入需要验证的新邮箱。",body,
+        '<button type="button" class="btn" data-action="close-modal">取消</button>'+
+        '<button type="submit" class="btn btn-primary" form="email-change-form">发送验证码</button>');
+    }
+    if(m.kind==="email-change-confirm"){
+      const body='<p>验证码已发送至 '+esc(m.email)+'，有效期为 10 分钟。验证成功前，原邮箱保持不变。</p>'+
+        '<form id="email-change-confirm-form"><div class="field"><label for="email-change-code">6 位邮箱验证码</label>'+
+        '<input id="email-change-code" name="code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" required></div></form>';
+      return modal("验证新邮箱","完成验证后保存新的账户邮箱。",body,
+        '<button type="button" class="btn" data-action="email-change-back">返回</button>'+
+        '<button type="submit" class="btn btn-primary" form="email-change-confirm-form">确认并保存</button>');
     }
     if(m.kind==="email-verification"){
       const body='<p>验证码已发送到当前账户邮箱，有效期为 10 分钟。</p>'+
@@ -4339,6 +4359,12 @@
       return;
     }
     if(a==="csv-submit"){await transferAddressBookCSV();return;}
+    if(a==="email-change"&&state.user&&state.emailVerification?.mail_configured!==false){
+      state.modal={kind:"email-change"};render();return;
+    }
+    if(a==="email-change-back"&&state.modal?.kind==="email-change-confirm"){
+      state.modal={kind:"email-change",email:state.modal.email};render();return;
+    }
     if(a==="email-verification-setup"){
       try{
         const setup=await request("/mfa/email/setup","POST",{});
@@ -4736,7 +4762,7 @@
   document.addEventListener("submit",async event=>{
     const f=event.target;
     const formID=f.getAttribute("id");
-    if(!["login-form","register-account-form","account-profile-form","edit-form","contact-form","command-form","password-form","notification-form","client-profile-form","push-channel-form","push-stream-key-form","device-transfer-form","reset-password-form","retention-form","mail-settings-form","mail-test-form","forgot-password-form","public-password-reset-form","accept-invitation-form","mfa-login-form","mfa-activate-form","mfa-confirm-form","email-verification-form"].includes(formID))return;
+    if(!["login-form","register-account-form","account-profile-form","edit-form","contact-form","command-form","password-form","notification-form","client-profile-form","push-channel-form","push-stream-key-form","device-transfer-form","reset-password-form","retention-form","mail-settings-form","mail-test-form","forgot-password-form","public-password-reset-form","accept-invitation-form","mfa-login-form","mfa-activate-form","mfa-confirm-form","email-verification-form","email-change-form","email-change-confirm-form"].includes(formID))return;
     event.preventDefault();
     const submission=accountEpoch+":"+formID;if(pendingForms.has(submission))return;pendingForms.add(submission);
     const submitter=event.submitter;if(submitter)submitter.disabled=true;
@@ -4761,6 +4787,33 @@
         state.page="overview";location.hash="#/overview";render();await load();
         toast("登录成功");
       }catch(err){toast(err.message,true);}
+      return;
+    }
+    if(formID==="email-change-form"){
+      const m=state.modal,epoch=accountEpoch;
+      if(m?.kind!=="email-change"||!state.user)return;
+      const email=f.elements.email.value.trim();
+      try{
+        const result=await request("/mfa/email/change/begin","POST",{email,current_password:f.elements.current_password?.value||""});
+        if(epoch!==accountEpoch||state.modal!==m)return;
+        if(!result?.secret)throw Error("邮箱验证请求不完整");
+        state.modal={kind:"email-change-confirm",email,secret:result.secret};render();toast("邮箱验证码已发送");
+      }catch(err){if(epoch===accountEpoch&&state.modal===m)toast(err.message,true);}
+      return;
+    }
+    if(formID==="email-change-confirm-form"){
+      const m=state.modal,epoch=accountEpoch;
+      if(m?.kind!=="email-change-confirm"||!state.user)return;
+      try{
+        const result=await request("/mfa/email/change/confirm","POST",{secret:m.secret,code:f.elements.code.value.trim()});
+        if(epoch!==accountEpoch)return;
+        if(!result?.email)throw Error("服务器未返回已验证的邮箱");
+        state.user={...state.user,email:result.email};
+        state.emailVerification={...state.emailVerification,email:result.email,verified:true};
+        if(state.modal===m)state.modal=null;
+        invalidateReferences();render();await load();
+        if(epoch===accountEpoch)toast("邮箱已验证并更新");
+      }catch(err){if(epoch===accountEpoch&&state.modal===m)toast(err.message,true);}
       return;
     }
     if(formID==="email-verification-form"){

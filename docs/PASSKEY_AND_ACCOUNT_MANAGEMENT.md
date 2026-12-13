@@ -6,7 +6,13 @@
 
 注册和接受邀请时必须填写用户名，真实姓名可留空。真实姓名与 RustDesk 客户端的 `display_name` 及数据库的 `nickname` 对应。用户可在个人设置中修改真实姓名；历史账户缺少用户名、使用邮箱或自动生成的临时用户名时，登录管理控制台会提示设置正式用户名。修改后的原用户名及邮箱仍可作为唯一匹配账户的登录标识，当前用户名优先匹配。
 
-OIDC 优先读取 `preferred_username`，兼容 `username`、`login`、`uid` 和 `unique_name`；真实姓名优先读取 `name`，兼容 `displayName`、`display_name` 及姓名分项。UserInfo 缺少的资料可从已验证的 ID Token 补充。LDAP 优先读取 `displayName`，再使用配置的姓与名属性。再次登录时自动更新有值的资料；若提供方未返回可用的用户名或真实姓名，则保留已有资料。用户名冲突时保留当前账户的名称。LDAP 的权限、状态和邮箱同步仍遵循原有同步配置。
+OIDC 优先读取 `preferred_username`，兼容 `username`、`login`、`uid` 和 `unique_name`；真实姓名优先读取 `name`，兼容 `displayName`、`display_name` 及姓名分项。UserInfo 缺少的资料可从已验证的 ID Token 补充。LDAP 优先读取 `displayName`，再使用配置的姓与名属性。再次登录时自动更新有值的资料；若提供方未返回可用的用户名或真实姓名，则保留已有资料。用户名冲突时保留当前账户的名称。LDAP 的权限和状态同步仍遵循原有同步配置。每次外部登录同步有效邮箱，OIDC 仅采用已验证的邮箱，LDAP 采用目录配置的邮箱属性。邮箱缺失、无效或已被其他账户使用时保留原邮箱。OIDC 提供的有效 HTTPS 头像会同步到外部头像，用户自行上传的头像保持不变。
+
+## 修改邮箱
+
+在个人设置中点击“设置邮箱”或“修改邮箱”，填写新邮箱。已有本地密码的用户还须填写当前密码。服务器向新邮箱发送有效期为 10 分钟的 6 位验证码，验证成功后才更新账户邮箱。没有本地密码的 SSO 或 LDAP 用户可以使用已登录的会话验证新邮箱。每小时最多申请 6 次验证码，每个验证码最多尝试 5 次。
+
+邮箱验证与邮箱登录二次验证是独立设置。修改邮箱不会自动开启或关闭邮箱登录二次验证；已启用的账户继续使用新邮箱完成登录验证。旧邮箱的验证码及密码恢复链接失效。身份提供方在后续 LDAP 或 SSO 登录时返回有效邮箱，将再次同步该邮箱。需要管理员配置 SMTP 邮件服务。
 
 ## 设置本地备用密码
 
@@ -54,6 +60,8 @@ Passkey 需要通过 HTTPS 使用。本机开发时允许通过 `localhost` 或 
 | POST | `/api/admin/user/changePwd` | 管理员重设用户密码 |
 | GET | `/api/admin/user/current` | 返回当前用户资料、`has_local_password` 和 `profile_completion_required` 字段 |
 | POST | `/api/admin/user/profile` | 设置尚未补全的用户名及本人的真实姓名 |
+| POST | `/api/admin/mfa/email/change/begin` | 校验当前密码（如有）并向新邮箱发送验证码 |
+| POST | `/api/admin/mfa/email/change/confirm` | 验证新邮箱并保存 |
 | POST | `/api/admin/user/changeCurPwd` | 为本人首次设置本地密码或修改已有密码 |
 | POST | `/api/admin/user/mfa/reset` | 管理员清除用户双重认证 |
 

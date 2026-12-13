@@ -3910,3 +3910,42 @@ test("public registration submits username and optional real name",async()=>{
     assert.equal(await page.evaluate(()=>sessionStorage.getItem("rustdesk.console.token")),"user-token");
   }finally{await context.close();}
 });
+
+test("ordinary user verifies a new email on a narrow screen",async()=>{
+  let account={id:3,username:"owner",nickname:"Owner",email:"old@example.test",has_local_password:true,route_names:[],token:"user-token"};
+  const {context,page}=await pageForViewport(375,812,false,async page=>{
+    await page.route("**/api/admin/user/current",route=>route.fulfill({json:{code:0,data:account}}));
+    await page.route("**/api/admin/mfa/email/status",route=>route.fulfill({json:{code:0,data:{email:account.email,enabled:true,verified:true,mail_configured:true}}}));
+    await page.route("**/api/admin/mfa/email/change/begin",route=>{
+      assert.deepEqual(route.request().postDataJSON(),{email:"new@example.test",current_password:"example-password"});
+      return route.fulfill({json:{code:0,data:{secret:"change-secret",expires_in_seconds:600}}});
+    });
+    await page.route("**/api/admin/mfa/email/change/confirm",route=>{
+      const body=route.request().postDataJSON();
+      assert.equal(body.secret,"change-secret");
+      if(body.code!=="123456")return route.fulfill({json:{code:101,message:"验证码不正确"}});
+      account={...account,email:"new@example.test"};
+      return route.fulfill({json:{code:0,data:{email:account.email}}});
+    });
+  });
+  try{
+    await page.evaluate(()=>{location.hash="#/profile";});
+    await page.locator('[data-action="email-change"]').click();
+    await page.locator("#email-change-address").fill("new@example.test");
+    await page.locator("#email-change-password").fill("example-password");
+    await page.locator('button[form="email-change-form"]').click();
+    const code=page.locator("#email-change-code");
+    await code.waitFor({state:"visible"});
+    assert.equal(account.email,"old@example.test");
+    await code.fill("000000");
+    await page.locator('button[form="email-change-confirm-form"]').click();
+    await page.getByText("验证码不正确",{exact:true}).first().waitFor();
+    assert.equal(account.email,"old@example.test");
+    await code.fill("123456");
+    await page.locator('button[form="email-change-confirm-form"]').click();
+    await page.locator("#email-change-confirm-form").waitFor({state:"detached"});
+    await page.locator(".profile-summary-meta").getByText("new@example.test",{exact:true}).waitFor();
+    assert.equal(account.email,"new@example.test");
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem("rustdesk.console.token")),"user-token");
+  }finally{await context.close();}
+});

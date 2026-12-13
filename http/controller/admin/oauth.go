@@ -169,6 +169,12 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 		return
 	}
 
+	// A login completed through manual binding uses the same profile refresh
+	// as a login with a previously bound external identity.
+	if err, refreshed := service.AllService.UserService.RegisterByOauth(oauthUser, oauthCache.Op, oauthCache.ProviderFingerprint); err != nil || refreshed == nil || refreshed.Id != user.Id {
+		response.Fail(c, 101, response.TranslateMsg(c, "BindFail"))
+		return
+	}
 	if err := service.AllService.GroupService.AutoJoinOAuthGroups(user.Id, oauthCache.Op); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "BindFail"))
 		return

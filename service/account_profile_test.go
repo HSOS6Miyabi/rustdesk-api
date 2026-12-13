@@ -1,6 +1,8 @@
 package service
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lejianwen/rustdesk-api/v2/config"
@@ -46,12 +48,12 @@ func TestOAuthProfileRefreshUsesBoundIdentity(t *testing.T) {
 	err, first := us.RegisterByOauth(&model.OauthUser{OpenId:"subject",Email:"user@example.test",VerifiedEmail:true},provider.Op)
 	if err != nil || first == nil || first.Username == "" || !first.NeedsProfileCompletion() { t.Fatalf("registration: %+v %v", first, err) }
 	if err := DB.Model(provider).Update("auto_register",no).Error; err != nil { t.Fatal(err) }
-	err, second := us.RegisterByOauth(&model.OauthUser{OpenId:"subject",Username:"updated",Name:"Real name"},provider.Op)
-	if err != nil || second == nil || second.Id != first.Id || second.Username != "updated" || second.Nickname != "Real name" || second.Email != first.Email { t.Fatalf("refresh: %+v %v",second,err) }
-	occupied := &model.User{Username:"occupied"}
+	err, second := us.RegisterByOauth(&model.OauthUser{OpenId:"subject",Username:"updated",Name:"Real name",Email:"updated@example.test",VerifiedEmail:true,Picture:"https://id.example.test/avatar.png"},provider.Op)
+	if err != nil || second == nil || second.Id != first.Id || second.Username != "updated" || second.Nickname != "Real name" || second.Email != "updated@example.test" || second.Avatar!="https://id.example.test/avatar.png" { t.Fatalf("refresh: %+v %v",second,err) }
+	occupied := &model.User{Username:"occupied",Email:"occupied@example.test"}
 	if err := DB.Create(occupied).Error; err != nil { t.Fatal(err) }
-	err, third := us.RegisterByOauth(&model.OauthUser{OpenId:"subject",Username:"occupied"},provider.Op)
-	if err != nil || third == nil || third.Id != first.Id || third.Username != "updated" || third.Nickname != "Real name" { t.Fatalf("collision: %+v %v",third,err) }
+	err, third := us.RegisterByOauth(&model.OauthUser{OpenId:"subject",Username:"occupied",Email:"occupied@example.test",VerifiedEmail:true},provider.Op)
+	if err != nil || third == nil || third.Id != first.Id || third.Username != "updated" || third.Nickname != "Real name" || third.Email!="updated@example.test" { t.Fatalf("collision: %+v %v",third,err) }
 }
 
 func TestLDAPProfileRefreshKeepsExistingAccount(t *testing.T) {
@@ -62,8 +64,8 @@ func TestLDAPProfileRefreshKeepsExistingAccount(t *testing.T) {
 	if err := DB.Create(old).Error; err != nil { t.Fatal(err) }
 	first, err := svc.mapToLocalUser(cfg,&LdapUser{Identity:"uuid:stable",Username:"old-name",DisplayName:"First name",Enabled:true})
 	if err != nil || first == nil || first.Id != old.Id || first.Nickname != "First name" { t.Fatalf("initial LDAP sync: %+v %v", first, err) }
-	second, err := svc.mapToLocalUser(cfg,&LdapUser{Identity:"uuid:stable",Username:"new-name",DisplayName:"Real name",Enabled:true})
-	if err != nil || second == nil || second.Id != old.Id || second.Username != "new-name" || second.Nickname != "Real name" || second.Email != old.Email { t.Fatalf("LDAP rename: %+v %v",second,err) }
+	second, err := svc.mapToLocalUser(cfg,&LdapUser{Identity:"uuid:stable",Username:"new-name",DisplayName:"Real name",Email:"new@example.test",Enabled:true})
+	if err != nil || second == nil || second.Id != old.Id || second.Username != "new-name" || second.Nickname != "Real name" || second.Email != "new@example.test" { t.Fatalf("LDAP rename: %+v %v",second,err) }
 	if _, err := svc.mapToLocalUser(cfg,&LdapUser{Identity:"uuid:different",Username:"new-name",Enabled:true}); err == nil { t.Fatal("mismatched LDAP identity reused account") }
 }
 
@@ -80,4 +82,28 @@ func TestLDAPEmailOnlyAccountCanCompleteProfileAndSignInAgain(t *testing.T) {
 	if _,err := (&UserService{}).UpdateOwnProfile(first.Id,"directory-user",""); err != nil { t.Fatal(err) }
 	second,err := svc.mapToLocalUser(cfg,profile)
 	if err != nil || second == nil || second.Id != first.Id || second.Username != "directory-user" || second.NeedsProfileCompletion() { t.Fatalf("LDAP login after completion: %+v %v",second,err) }
+}
+
+func TestExternalEmailRefreshPreservesVerificationAndUploadedAvatar(t *testing.T) {
+	defer setupGroupDB(t)()
+	old := Config
+	Config = &config.Config{}
+	defer func(){Config=old}()
+	if err:=DB.AutoMigrate(&model.UserThird{},&model.EmailLoginSetting{},&model.EmailCodeChallenge{},&model.PasswordResetToken{},&model.TOTPLoginChallenge{});err!=nil{t.Fatal(err)}
+	yes:=true
+	provider:=&model.Oauth{Op:"email-profile",OauthType:model.OauthTypeOidc,AutoRegister:&yes}
+	if err:=DB.Create(provider).Error;err!=nil{t.Fatal(err)}
+	us:=&UserService{}
+	err,user:=us.RegisterByOauth(&model.OauthUser{OpenId:"subject",Username:"member",Email:"old@example.test",VerifiedEmail:true},provider.Op)
+	if err!=nil||user==nil{t.Fatalf("register: %v",err)}
+	if err:=DB.Model(&model.EmailLoginSetting{}).Where("user_id = ?",user.Id).Update("enabled",true).Error;err!=nil{t.Fatal(err)}
+	avatar:="/avatar/"+strconv.FormatUint(uint64(user.Id),10)+"/"+strings.Repeat("a",48)+".webp"
+	if err:=DB.Model(user).Update("avatar",avatar).Error;err!=nil{t.Fatal(err)}
+	err,updated:=us.RegisterByOauth(&model.OauthUser{OpenId:"subject",Username:"member",Email:"NEW@example.test",VerifiedEmail:true,Picture:"https://id.example.test/new.png"},provider.Op)
+	if err!=nil||updated==nil||updated.Id!=user.Id||updated.Email!="new@example.test"||updated.Avatar!=avatar{t.Fatalf("profile refresh: %+v %v",updated,err)}
+	if enabled,err:=EmailLoginEnabled(user.Id,updated.Email);err!=nil||!enabled{t.Fatalf("email login factor lost: %v %v",enabled,err)}
+	err,updated=us.RegisterByOauth(&model.OauthUser{OpenId:"subject",Username:"member",Email:"unverified@example.test"},provider.Op)
+	if err!=nil||updated.Email!="new@example.test"{t.Fatalf("unverified email was adopted: %+v %v",updated,err)}
+	var binding model.UserThird
+	if err:=DB.Where("op = ? AND open_id = ?",provider.Op,"subject").First(&binding).Error;err!=nil||binding.Email!="new@example.test"||!binding.VerifiedEmail{t.Fatalf("provider email was not synchronized: %+v %v",binding,err)}
 }
