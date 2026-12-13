@@ -214,6 +214,32 @@ func TestDatabaseMigrationAcrossDrivers(t *testing.T) {
 			if err:=db.Model(&model.AuditConn{}).Count(&count).Error;err!=nil||count!=1 {
 				t.Fatalf("repeated migration changed historical audit: %d %v",count,err)
 			}
+			verifyLargeDirectoryQueriesAcrossDrivers(t,db)
 		})
 	}
+}
+
+func verifyLargeDirectoryQueriesAcrossDrivers(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err:=db.AutoMigrate(&model.Group{},&model.User{},&model.GroupMembership{},&model.GroupAnchor{},&model.Contact{},&model.Peer{},&model.DeviceActiveConnection{},&model.DeviceDisconnectRequest{});err!=nil{t.Fatal(err)}
+	if !db.Migrator().HasIndex(&model.Peer{},"idx_peers_recent")||!db.Migrator().HasIndex(&model.DeviceDisconnectRequest{},"idx_disconnect_device_status"){t.Fatal("directory or session index is missing")}
+	tx:=db.Begin()
+	if tx.Error!=nil{t.Fatal(tx.Error)}
+	defer tx.Rollback()
+	oldDB,oldService:=DB,AllService
+	DB,AllService=tx,&Service{GroupService:&GroupService{},PeerService:&PeerService{},UserService:&UserService{}}
+	defer func(){DB,AllService=oldDB,oldService}()
+	group:=model.Group{Name:"Driver directory",Type:model.GroupTypeShare}
+	if err:=tx.Create(&group).Error;err!=nil{t.Fatal(err)}
+	viewer:=model.User{Username:"driver-directory-viewer",GroupId:group.Id,Status:1}
+	owner:=model.User{Username:"driver-directory-owner",GroupId:group.Id,Status:1}
+	for _,user:=range []*model.User{&viewer,&owner}{if err:=tx.Create(user).Error;err!=nil{t.Fatal(err)}}
+	if err:=tx.Create(&model.GroupMembership{GroupId:group.Id,UserId:owner.Id}).Error;err!=nil{t.Fatal(err)}
+	if err:=tx.Create(&model.Peer{Id:"driver-directory-peer",UserId:owner.Id}).Error;err!=nil{t.Fatal(err)}
+	page,err:=AllService.PeerService.SharedDeviceList(&viewer,1,10,"","all",0)
+	if err!=nil||page.Total!=1||len(page.List)!=1||page.List[0].Id!="driver-directory-peer"{t.Fatalf("shared directory query: %+v %v",page,err)}
+	roster,err:=AllService.GroupService.GroupRoster(group.Id,1,1,"owner",false)
+	if err!=nil||roster.Total!=1||len(roster.Users)!=1||roster.Users[0].Id!=owner.Id{t.Fatalf("group roster query: %+v %v",roster,err)}
+	if err:=EnrichGroupDirectory([]*model.Group{&group});err!=nil{t.Fatal(err)}
+	if group.MemberCount!=2||group.DeviceCount!=1{t.Fatalf("group summary: %+v",group)}
 }

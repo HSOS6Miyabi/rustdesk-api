@@ -53,3 +53,14 @@ SQLite 可使用 `EXPLAIN QUERY PLAN` 检查索引；MySQL 可使用 `EXPLAIN AN
 
 每次性能改进应记录 Git 提交、数据库类型和版本、测试机器配置、模拟数据量、并发数量、执行命令、查询次数、请求响应时间及实际结论。首次建立测量结果后，将同一组测试用于后续提交的比较。对请求时间明显增加或数据库写入次数上升的改动，应重新检查原因并修正实现。
 Docker 和普通服务器的停止测试应记录从发送 SIGTERM 到进程退出的时间，检查是否存在未完成的请求和后台任务。建议给 Docker 至少 75 秒的停止期限，包括最多 20 秒的 HTTP 请求关闭时间，以及最多 30 秒的后台任务停止时间。
+
+## 大规模目录与心跳回归测试
+
+```bash
+go test ./service -run 'TestSharedDeviceOwnerSubqueryMatchesSources|TestSharedDeviceSearchAndPagination|TestGroupKeywordFiltersBeforePagination|TestGroupRosterPaginatesAndChangesAnchorsIncrementally|TestGroupDirectoryCountsMembersAndOwnedDevices|TestAdministratorRolesAndScopedDirectory|TestLargePolicyAssignmentsOnlyQueryRelevantTargets|TestSharedIdleHeartbeatsAvoidWriteTransactions' -count=1 -v
+node --test --test-name-pattern='group picker searches the complete directory|large group roster' resources/admin/app.test.cjs
+```
+
+使用独立测试数据库，分别构造 10,000、100,000 和 1,000,000 条设备记录及大型共享群组，比较共享设备分页、委托管理查询、群组成员分页和统计的耗时与中间结果数量。验证主要成员与附加成员去重、公共成员优先规则、联系人共享和管理授权范围。对多实例会话同步分别测试没有活动会话、有活动会话及存在断开请求的设备。
+
+数据库兼容性检查包含共享设备查询、群组成员分页、群组统计和新增复合索引。性能测量应结合并发心跳及数据库写入，确认读取性能改善与索引维护成本。
