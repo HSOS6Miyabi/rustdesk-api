@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "app.js"), "utf8")
-  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker,sendCommand,isValidIP,loadPageReferences}; bootstrap().catch");
+  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker,sendCommand,isValidIP,loadPageReferences,toast,toastMessages,toastScope,syncToastRegion,dismissToast,setAccountToken,request}; bootstrap().catch");
 
 function storage(initial = {}) {
   const entries = new Map(Object.entries(initial));
@@ -2364,27 +2364,27 @@ test("CSV dialogs use full-width fields and show the current account name",async
 
 test("device CSV export reports application errors even with HTTP 200",async()=>{
   const app=createConsole(true);await app.settle();await app.open("devices");
-  const messages=[];let readError=false,downloaded=false;
-  app.document.createElement=()=>({append(node){messages.push(node.textContent);},remove(){},textContent:""});
+  const messages=()=>Array.from(app.hooks.toastMessages.get(app.hooks.toastScope())||[],entry=>entry.message);
+  let readError=false,downloaded=false;
   app.behavior.beforeRequest=route=>{
     if(route==="/peer/export")return {ok:true,status:200,headers:{get:()=>"application/json; charset=utf-8"},async json(){readError=true;return {code:101,message:"Device export unavailable"};},async blob(){downloaded=true;return new Blob();}};
   };
   await app.action("devices-export");
   assert.equal(readError,true);
   assert.equal(downloaded,false);
-  assert.ok(messages.includes("Device export unavailable"),messages.join(", "));
-  assert.ok(!messages.includes("设备清单 CSV 已生成"));
+  assert.ok(messages().includes("Device export unavailable"),messages().join(", "));
+  assert.ok(!messages().includes("设备清单 CSV 已生成"));
 });
 
 test("audit CSV export retains filters, prevents duplicate requests and permits retry",async()=>{
   const app=createConsole(true);await app.settle();await app.open("connections");
   await app.action("audit-export","audit_conn");
   const from={value:"2026-01-01",disabled:false},to={value:"2026-01-31",disabled:false};
-  const button={disabled:false},close={disabled:false},unavailable={disabled:true},messages=[];
+  const button={disabled:false},close={disabled:false},unavailable={disabled:true};
+  const messages=()=>Array.from(app.hooks.toastMessages.get(app.hooks.toastScope())||[],entry=>entry.message);
   const get=app.document.getElementById.bind(app.document);
   app.document.getElementById=id=>id==="audit-filter-from_date"?from:id==="audit-filter-to_date"?to:id==="modal-overlay"?{querySelectorAll:()=>[from,to,close,unavailable]}:get(id);
   app.document.querySelector=selector=>selector==='[data-action="audit-export-submit"]'?button:null;
-  app.document.createElement=()=>({append(node){messages.push(node.textContent);},remove(){},textContent:""});
   let finish,started;
   const waiting=new Promise(resolve=>{started=resolve;});
   app.behavior.beforeRequest=route=>{
@@ -2409,14 +2409,14 @@ test("audit CSV export retains filters, prevents duplicate requests and permits 
   assert.equal(unavailable.disabled,true);
   assert.equal(from.value,"2026-01-01");
   assert.equal(to.value,"2026-01-31");
-  assert.ok(messages.includes("Audit export unavailable"),messages.join(", "));
+  assert.ok(messages().includes("Audit export unavailable"),messages().join(", "));
   const call=app.calls.find(c=>c.endpoint==="/audit/export");
   assert.equal(new URLSearchParams(call.query).get("from_date"),from.value);
   assert.equal(new URLSearchParams(call.query).get("to_date"),to.value);
   to.value="2025-12-31";
   await app.action("audit-export-submit");
   assert.equal(app.calls.filter(c=>c.endpoint==="/audit/export").length,1);
-  assert.ok(messages.includes("开始日期不能晚于结束日期"));
+  assert.ok(messages().includes("开始日期不能晚于结束日期"));
   to.value="2026-02-01";
   app.behavior.beforeRequest=route=>route==="/audit/export"?{ok:false,status:503,headers:{get:()=>"text/html"},async blob(){throw Error("Non-CSV response must not be downloaded");}}:undefined;
   await app.action("audit-export-submit");
@@ -2823,4 +2823,76 @@ test("large group role changes persist across roster pages",async()=>{
   await change(2,1);
   await app.action("group-roles-save");
   assert.deepEqual(app.calls.find(call=>call.endpoint==="/group/administrators").body,{group_id:3,changes:[{user_id:1,role:2},{user_id:2,role:1}]});
+});
+
+test("operation messages deduplicate, respect severity and expire independently",async()=>{
+  let nextID=0;
+  const timers=new Map();
+  const app=createConsole(true,{}, {},{
+    setTimeout(fn,ms){const id=++nextID;timers.set(id,{fn,ms});return id;},
+    clearTimeout(id){timers.delete(id);}
+  });
+  await app.settle();
+  const {toast,toastMessages,toastScope}=app.hooks;
+  const entries=()=>Array.from(toastMessages.get(toastScope())||[]);
+  toast("保存成功");
+  const first=entries()[0].timer;
+  assert.equal(timers.get(first).ms,3000);
+  toast("保存成功");
+  assert.equal(entries()[0].count,2);
+  assert.equal(timers.has(first),false);
+  toast("请注意","warning");
+  assert.deepEqual(entries().map(x=>x.kind),["warning","success"]);
+  assert.equal(timers.get(entries()[0].timer).ms,8000);
+  toast("操作失败",true);
+  assert.deepEqual(entries().map(x=>x.kind),["error","warning"]);
+  assert.equal(entries()[0].timer,null);
+  toast("普通提示","info");
+  assert.deepEqual(entries().map(x=>x.kind),["error","warning"]);
+  const timeout=entries()[1].timer;
+  timers.get(timeout).fn();
+  assert.deepEqual(entries().map(x=>x.kind),["error"]);
+  app.hooks.dismissToast(toastScope(),entries()[0]);
+  assert.equal(entries().length,0);
+  toast("普通提示","info");
+  assert.equal(timers.get(entries()[0].timer).ms,4000);
+});
+
+test("operation messages follow the active dialog and clear on account change",async()=>{
+  const app=createConsole(true);await app.settle();
+  const {state,toast,toastMessages,toastScope,syncToastRegion}=app.hooks;
+  toast("页面通知");
+  const pageScope=toastScope();
+  const drawer={kind:"edit"};
+  state.modal=drawer;
+  toast("保存失败",true);
+  const picker={dialog:{isConnected:true,querySelector(){return null;}}};
+  state.pickerDialog=picker;
+  toast("选择失败",true);
+  assert.equal(toastMessages.get(drawer)[0].message,"保存失败");
+  assert.equal(toastMessages.get(picker)[0].message,"选择失败");
+  state.pickerDialog=null;syncToastRegion();
+  assert.equal(toastMessages.has(picker),false);
+  assert.equal(toastScope(),drawer);
+  state.modal=null;syncToastRegion();
+  assert.equal(toastMessages.has(drawer),false);
+  assert.equal(toastScope(),pageScope);
+  assert.equal(toastMessages.get(pageScope)[0].message,"页面通知");
+  app.hooks.setAccountToken("different-account");
+  assert.equal(toastMessages.size,0);
+  toast("登录状态已变更",true);
+  assert.equal(toastMessages.size,0);
+});
+
+test("operation messages ignore failed requests from a previous account",async()=>{
+  const app=createConsole(true);await app.settle();
+  let reject;
+  app.behavior.beforeRequest=endpoint=>endpoint==="/user/list"?new Promise((_,fail)=>{reject=fail;}):undefined;
+  const pending=app.hooks.request("/user/list").catch(error=>app.hooks.toast(error.message,true));
+  await app.settle();
+  assert.equal(typeof reject,"function");
+  app.hooks.setAccountToken("different-account");
+  reject(new Error("Previous account request failed"));
+  await pending;
+  assert.equal(app.hooks.toastMessages.size,0);
 });
