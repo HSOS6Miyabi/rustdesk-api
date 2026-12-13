@@ -106,7 +106,7 @@ test("password and second-factor login both resume client consent",async t=>{
     const {page,calls,errors}=await openConsent(t,{signedIn:false,mfa});
     assert.match(await page.locator("#app").innerText(),/继续 RustDesk 客户端登录/);
     await screenshot(page,mfa?"login-second-factor-entry":"login-password-entry");
-    await page.getByLabel("用户名",{exact:true}).fill("miyabi");
+    await page.getByLabel("用户名或邮箱",{exact:true}).fill("miyabi");
     await page.getByLabel("密码",{exact:true}).fill("ExamplePassword123");
     await page.locator('#login-form button[type="submit"]').click();
     if(mfa){

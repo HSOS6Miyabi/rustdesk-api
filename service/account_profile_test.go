@@ -16,13 +16,15 @@ func TestProfileCompletionPreservesLegacyIdentityAndPassword(t *testing.T) {
 	us := &UserService{}
 	hash, err := utils.EncryptPassword("legacy-password")
 	if err != nil { t.Fatal(err) }
-	user := &model.User{Username:"legacy@example.test", Email:"legacy@example.test", Password:hash, GroupId:1}
+	user := &model.User{Username:"legacy@example.test", Email:"different@example.test", Password:hash, GroupId:1}
 	if err := DB.Create(user).Error; err != nil { t.Fatal(err) }
 	if !user.NeedsProfileCompletion() { t.Fatal("legacy email username was not detected") }
 	if _, err := us.UpdateOwnProfile(user.Id, user.Username, ""); err == nil { t.Fatal("accepted email as permanent username") }
 	saved, err := us.UpdateOwnProfile(user.Id, "Legacy", "")
 	if err != nil || saved.Id != user.Id || saved.Username != "legacy" || saved.Nickname != "" || saved.Password != hash || saved.Email != user.Email || saved.NeedsProfileCompletion() { t.Fatalf("profile: %+v %v", saved, err) }
-	if got := us.InfoByUsernamePassword(user.Email, "legacy-password"); got.Id != user.Id { t.Fatal("legacy email login stopped working") }
+	for _, login := range []string{user.Username,user.Email,"legacy"} {
+		if got := us.InfoByUsernamePassword(login, "legacy-password"); got.Id != user.Id { t.Fatalf("legacy login stopped working: %s",login) }
+	}
 	if _, err := us.UpdateOwnProfile(user.Id, "renamed", ""); err == nil { t.Fatal("established username changed") }
 	if _, err := us.UpdateOwnProfile(user.Id, "legacy", "Real name"); err != nil { t.Fatal(err) }
 	blank := &model.User{Email:"blank@example.test", Password:hash, GroupId:1}
@@ -63,4 +65,19 @@ func TestLDAPProfileRefreshKeepsExistingAccount(t *testing.T) {
 	second, err := svc.mapToLocalUser(cfg,&LdapUser{Identity:"uuid:stable",Username:"new-name",DisplayName:"Real name",Enabled:true})
 	if err != nil || second == nil || second.Id != old.Id || second.Username != "new-name" || second.Nickname != "Real name" || second.Email != old.Email { t.Fatalf("LDAP rename: %+v %v",second,err) }
 	if _, err := svc.mapToLocalUser(cfg,&LdapUser{Identity:"uuid:different",Username:"new-name",Enabled:true}); err == nil { t.Fatal("mismatched LDAP identity reused account") }
+}
+
+func TestLDAPEmailOnlyAccountCanCompleteProfileAndSignInAgain(t *testing.T) {
+	defer setupGroupDB(t)()
+	previous := Config
+	Config = &config.Config{}
+	defer func(){ Config = previous }()
+	cfg := &config.Ldap{Url:"ldaps://directory.example.test",BaseDn:"dc=example,dc=test"}
+	svc := &LdapService{}
+	profile := &LdapUser{Identity:"uuid:email-only",Email:"directory@example.test",Enabled:true}
+	first,err := svc.mapToLocalUser(cfg,profile)
+	if err != nil || first == nil || !first.NeedsProfileCompletion() { t.Fatalf("LDAP email-only account: %+v %v",first,err) }
+	if _,err := (&UserService{}).UpdateOwnProfile(first.Id,"directory-user",""); err != nil { t.Fatal(err) }
+	second,err := svc.mapToLocalUser(cfg,profile)
+	if err != nil || second == nil || second.Id != first.Id || second.Username != "directory-user" || second.NeedsProfileCompletion() { t.Fatalf("LDAP login after completion: %+v %v",second,err) }
 }

@@ -3865,3 +3865,48 @@ test("operation messages stay inside login forms without covering retry controls
     }finally{await context.close();}
   }
 });
+
+test("legacy profile completion preserves session and accepts an empty real name",async()=>{
+  let account={id:3,username:"legacy@example.test",email:"legacy@example.test",nickname:"",route_names:[],profile_completion_required:true,token:"user-token"};
+  const {context,page}=await pageForViewport(375,812,false,async page=>{
+    await page.route("**/api/admin/user/current",route=>route.fulfill({json:{code:0,data:account}}));
+    await page.route("**/api/admin/user/profile",route=>{
+      const input=route.request().postDataJSON();
+      assert.deepEqual(input,{username:"legacy-user",nickname:""});
+      account={...account,...input,profile_completion_required:false};
+      return route.fulfill({json:{code:0,data:account}});
+    });
+  });
+  try{
+    const dialog=page.getByRole("dialog",{name:"完善个人资料"});
+    await dialog.waitFor({state:"visible"});
+    assert.equal(await dialog.locator('[data-action="close-modal"]').count(),0);
+    await page.keyboard.press("Escape");
+    assert.equal(await dialog.isVisible(),true);
+    await dialog.locator("#profile-username").fill("legacy-user");
+    await dialog.locator('button[form="account-profile-form"]').click();
+    await dialog.waitFor({state:"detached"});
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem("rustdesk.console.token")),"user-token");
+  }finally{await context.close();}
+});
+
+test("public registration submits username and optional real name",async()=>{
+  const context=await browser.newContext({viewport:{width:375,height:812}});
+  const page=await context.newPage();
+  try{
+    await page.route("**/api/admin/login-options",route=>route.fulfill({json:{code:0,data:{ops:[],register:true}}}));
+    await page.route("**/api/admin/user/register",route=>{
+      const input=route.request().postDataJSON();
+      assert.deepEqual(input,{username:"registered-user",nickname:"",email:"",password:"example-password",confirm_password:"example-password"});
+      return route.fulfill({json:{code:0,data:{id:3,username:input.username,nickname:"",route_names:[],token:"user-token",profile_completion_required:false}}});
+    });
+    await page.goto(baseUrl+"/_admin/",{waitUntil:"networkidle"});
+    await page.locator('[data-action="register-account"]').click();
+    await page.locator("#registration-username").fill("registered-user");
+    await page.locator("#registration-password").fill("example-password");
+    await page.locator("#registration-confirm").fill("example-password");
+    await page.locator('button[form="register-account-form"]').click();
+    await page.locator("#register-account-form").waitFor({state:"detached"});
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem("rustdesk.console.token")),"user-token");
+  }finally{await context.close();}
+});

@@ -45,7 +45,7 @@ func (uf *UserForm) ToUser() *model.User {
 
 type UserUpdateForm struct {
 	Id       uint             `json:"id"`
-	Username string           `json:"username" validate:"required,gte=2,lte=32"`
+	Username string           `json:"username"`
 	Nickname *string          `json:"nickname"`
 	Email    *string          `json:"email"`
 	GroupId  uint             `json:"group_id" validate:"required"`

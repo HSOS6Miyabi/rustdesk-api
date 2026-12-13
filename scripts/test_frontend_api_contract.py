@@ -700,6 +700,15 @@ def check_real_changes(admin):
     user = Client(admin.url)
     response = user.success("POST", "/login", {"username": username, "password": password, "platform": "web"})
     user.token = response["token"]
+    before_profile = user.success("GET", "/user/current")
+    check(before_profile["id"] == user_id and not before_profile["profile_completion_required"],
+          "A complete account incorrectly requires profile completion")
+    updated_profile = user.success("POST", "/user/profile", {"username": username, "nickname": ""})
+    check(updated_profile["id"] == user_id and updated_profile["username"] == username
+          and updated_profile["nickname"] == "", "Optional real name was not cleared")
+    check(user.success("GET", "/user/current")["nickname"] == "", "Profile update did not persist")
+    _, denied = user.send("POST", "/user/profile", {"username": "admin", "nickname": "Invalid"})
+    check(denied.get("code") != 0, "Personal profile update claimed another username")
     rows = user.success("GET", "/my/peer/list?keyword=" + device_id + "&page=1&page_size=30")["list"]
     check(any(row["id"] == device_id for row in rows), "Device is missing from owner listing")
     user.success("POST", "/my/peer/update", {"row_id": row_id, "alias": "Personal update", "note": "Owner note"})

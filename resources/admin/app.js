@@ -3200,8 +3200,8 @@
     }
     m.loading=false;render();
   }
-  function modal(title,desc,body,footer,actor=null){
-    return '<div class="overlay" id="modal-overlay"><section class="drawer" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div class="drawer-head"><div><h2>'+esc(title)+'</h2><p>'+(actor?userAvatar(actor.id||actor.username,actor.username,"",{url:actor.avatar,byName:!actor.id})+" ":"")+esc(desc||"")+'</p></div><button type="button" class="icon-btn" aria-label="关闭" data-action="close-modal">'+icon("close")+'</button></div><div class="drawer-body">'+body+'</div><div class="drawer-footer">'+footer+'</div></section></div>';
+  function modal(title,desc,body,footer,actor=null,closable=true){
+    return '<div class="overlay" id="modal-overlay"><section class="drawer" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div class="drawer-head"><div><h2>'+esc(title)+'</h2><p>'+(actor?userAvatar(actor.id||actor.username,actor.username,"",{url:actor.avatar,byName:!actor.id})+" ":"")+esc(desc||"")+'</p></div>'+(closable?'<button type="button" class="icon-btn" aria-label="关闭" data-action="close-modal">'+icon("close")+'</button>':"")+'</div><div class="drawer-body">'+body+'</div><div class="drawer-footer">'+footer+'</div></section></div>';
   }
   function editorFields(p,m){
     return (p.fields||[]).filter(f=>{
@@ -3219,7 +3219,7 @@
         '<div class="field"><label for="profile-nickname">真实姓名（选填）</label><input id="profile-nickname" name="nickname" autocomplete="name" maxlength="100" value="'+esc(account.nickname||"")+'"></div></div></form>';
       return modal(required?"完善个人资料":"编辑个人资料",required?"请设置正式用户名。真实姓名可留空。":"真实姓名用于在 RustDesk 中显示。",body,
         (required?'<button type="button" class="btn" data-action="logout">退出登录</button>':'<button type="button" class="btn" data-action="close-modal">取消</button>')+
-        '<button type="submit" class="btn btn-primary" form="account-profile-form">保存资料</button>');
+        '<button type="submit" class="btn btn-primary" form="account-profile-form">保存资料</button>',null,!required);
     }
     if(m.kind==="device-group-devices"&&deviceGroupManager)return deviceGroupManager.renderModal(m);
     if(m.kind==="entity")return entityPanel(m);

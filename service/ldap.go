@@ -234,7 +234,7 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 		}
 	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) { return nil, err }
-	if localUser.LDAPIdentity != nil && identity != nil && *localUser.LDAPIdentity != *identity {
+	if localUser.LDAPIdentity != nil && (identity == nil || *localUser.LDAPIdentity != *identity) {
 		return nil, errors.New("LDAP identity does not match the existing account")
 	}
 	name := strings.ToLower(strings.TrimSpace(lu.Username))
@@ -258,7 +258,7 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		var current model.User
 		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).First(&current, localUser.Id).Error; err != nil { return err }
-		if current.LDAPIdentity != nil && identity != nil && *current.LDAPIdentity != *identity { return errors.New("LDAP identity does not match the existing account") }
+		if current.LDAPIdentity != nil && (identity == nil || *current.LDAPIdentity != *identity) { return errors.New("LDAP identity does not match the existing account") }
 		if err := syncExternalProfile(tx, &current, name, lu.Name()); err != nil { return err }
 		if current.LDAPIdentity == nil && identity != nil {
 			if err := tx.Model(&current).Update("ldap_identity", identity).Error; err != nil { return err }
@@ -434,6 +434,8 @@ func (ls *LdapService) userResultToLdapUser(cfg *config.Ldap, entry *ldap.Entry)
 		lu.Identity = "uuid:" + strings.ToLower(value)
 	} else if value := entry.GetRawAttributeValue("objectGUID"); len(value) > 0 {
 		lu.Identity = "guid:" + hex.EncodeToString(value)
+	} else if entry.DN != "" {
+		lu.Identity = "dn:" + strings.ToLower(strings.TrimSpace(entry.DN))
 	}
 	// Check if the user is enabled based on the LDAP configuration
 	ls.isUserEnabled(cfg, lu)

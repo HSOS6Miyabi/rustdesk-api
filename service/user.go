@@ -56,11 +56,12 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 		// A previous username or email is accepted only if it identifies a
 		// single account; an exact current username always takes precedence.
 		var matches []model.User
-		query := DB.Where("legacy_login_name = ?", username)
-		if strings.Contains(username, "@") {
-			query = query.Or("LOWER(email) = ?", strings.ToLower(strings.TrimSpace(username)))
+		if err := DB.Where("legacy_login_name = ?", username).Limit(2).Find(&matches).Error; err == nil {
+			if len(matches) == 1 { u = &matches[0] }
+			if len(matches) == 0 && strings.Contains(username, "@") {
+				if err := DB.Where("LOWER(email) = ?", strings.ToLower(strings.TrimSpace(username))).Limit(2).Find(&matches).Error; err == nil && len(matches) == 1 { u = &matches[0] }
+			}
 		}
-		if err := query.Limit(2).Find(&matches).Error; err == nil && len(matches) == 1 { u = &matches[0] }
 	} else if err != nil { u = &model.User{} }
 	if u.Id != 0 && u.Password != "" {
 		ok, newHash, verifyErr := utils.VerifyPassword(u.Password, password)
@@ -397,7 +398,20 @@ func (us *UserService) Update(u *model.User, fields ...string) error {
 		if removesAdmin && us.IsAdmin(&current) && current.Status == model.COMMON_STATUS_ENABLE && adminCount <= 1 {
 			return errors.New("The last enabled admin user cannot be disabled or demoted")
 		}
-		query := tx.Model(&model.User{}).Where("id = ?", u.Id).Omit("avatar")
+		changesUsername := slices.Contains(fields, "username") || slices.Contains(fields, "Username") || len(fields) == 0 && u.Username != ""
+		if changesUsername && u.Username != current.Username {
+			u.Username = strings.ToLower(strings.TrimSpace(u.Username))
+			if !model.UsableProfileUsername(u.Username) { return errors.New("请输入有效的用户名") }
+			available, err := profileUsernameAvailable(tx, u.Username, u.Id)
+			if err != nil { return err }
+			if !available { return errors.New("该用户名已被使用") }
+			updates := map[string]interface{}{}
+			rememberLegacyLogin(&current, updates)
+			if len(updates) != 0 {
+				if err := tx.Model(&current).Updates(updates).Error; err != nil { return err }
+			}
+		}
+		query := tx.Model(&model.User{}).Where("id = ?", u.Id).Omit("avatar", "ldap_identity", "legacy_login_name")
 		if len(fields) > 0 { query = query.Select(fields) }
 		if err := query.Updates(u).Error; err != nil { return err }
 		// Management keys must not acquire new authority when their owner is promoted,
