@@ -1747,17 +1747,25 @@ test("switching console accounts clears private sources and reference caches",as
   assert.equal(app.calls.filter(x=>x.endpoint==="/shared_devices/sources").length,2);
 });
 
-test("entity picker searches across the complete paginated directory",async()=>{
+test("group picker searches the complete directory in a single server request",async()=>{
   const app=createConsole(true);await app.settle();
   const all=Array.from({length:201},(_,i)=>({id:i+1,name:"Group "+(i+1)}));
   app.behavior.beforeRequest=(endpoint,_options,url)=>{
     if(endpoint!=="/group/list")return;
     const page=Number(url.searchParams.get("page")),size=Number(url.searchParams.get("page_size"));
-    return responseData({list:all.slice((page-1)*size,page*size),total:all.length});
+    const keyword=url.searchParams.get("keyword")||"";
+    const matched=all.filter(group=>group.name.toLowerCase().includes(keyword.toLowerCase()));
+    return responseData({list:matched.slice((page-1)*size,page*size),total:matched.length});
   };
+  const start=app.calls.length;
   const picker=pickerFor("user_group","Group 201");await app.hooks.lookupPicker(picker);
   assert.match(picker.results.innerHTML,/data-id="201"/);
-  assert.ok(app.calls.some(x=>x.endpoint==="/group/list"&&x.query.includes("page=3&")));
+  const searches=app.calls.slice(start).filter(x=>x.endpoint==="/group/list");
+  assert.equal(searches.length,1);
+  const query=new URLSearchParams(searches[0].query);
+  assert.equal(query.get("page"),"1");
+  assert.equal(query.get("keyword"),"Group 201");
+  assert.equal(query.get("summary"),"0");
   const first=pickerFor("user_group","");await app.hooks.lookupPicker(first);
   assert.match(first.results.innerHTML,/data-id="100"/);
   assert.match(first.results.innerHTML,/data-action="picker-page"/);
@@ -2730,4 +2738,89 @@ test("global group management uses the same administrator settings",async()=>{
   app.hooks.state.modal.roles.set(25,2);
   await app.action("group-roles-save");
   assert.deepEqual(app.calls.find(call=>call.endpoint==="/group/administrators").body,{group_id:3,changes:[{user_id:25,role:2}]});
+});
+
+test("large group roster requests only a page and exposes incremental management",async()=>{
+  const app=createConsole(true);await app.settle();
+  app.fixtures["/group/list"]={list:[{id:3,name:"Large group",type:2,member_count:50000}],total:1};
+  app.behavior.beforeRequest=(endpoint,_options,url)=>{
+    if(endpoint==="/group/members"){
+      const page=Number(url.searchParams.get("page")||1);
+      return responseData({group_id:3,page,page_size:100,total:50000,user_ids:[page],users:[{id:page,username:"member-"+page}]});
+    }
+  };
+  await app.open("groups");
+  await app.action("members",3);
+  const calls=app.calls.filter(x=>x.endpoint==="/group/members");
+  assert.equal(calls.length,1);
+  assert.equal(new URLSearchParams(calls[0].query).get("page_size"),"100");
+  assert.match(app.root.innerHTML,/member-remove/);
+  assert.match(app.root.innerHTML,/member-add/);
+  assert.doesNotMatch(app.root.innerHTML,/member-replace/);
+});
+
+test("group management sends keyword searches to the database",async()=>{
+  const app=createConsole(true);await app.settle();
+  for(const [view,endpoint] of [["groups","/group/list"],["devicegroups","/device_group/list"],["mygroups","/my/group/list"]]){
+    app.fixtures[endpoint]={list:[{id:999,name:"Remote group"}],total:1};
+    await app.open(view);
+    app.hooks.state.query="Remote group";
+    await app.hooks.load();
+    const request=app.calls.filter(call=>call.endpoint===endpoint&&new URLSearchParams(call.query).get("keyword")==="Remote group").at(-1);
+    assert.ok(request,view+" did not search the server");
+    assert.match(app.root.innerHTML,/Remote group/);
+  }
+});
+
+test("paginated public member management describes and clears cross-page selections",async()=>{
+  const app=createConsole(true);await app.settle();
+  app.fixtures["/group/list"]={list:[{id:3,name:"Large public group",type:3,member_count:50000}],total:1};
+  app.fixtures["/group/anchors"]={};
+  app.behavior.beforeRequest=(endpoint,_options,url)=>{
+    if(endpoint==="/group/members"){
+      const page=Number(url.searchParams.get("page")||1);
+      return responseData({group_id:3,page,page_size:100,total:50000,user_ids:[page],users:[{id:page,username:"member-"+page,is_anchor:true}]});
+    }
+  };
+  await app.open("groups");
+  await app.action("anchors",3);
+  const count={textContent:""};
+  const original=app.document.getElementById;
+  app.document.getElementById=id=>id==="group-roster-selection-count"?count:id==="member-form"?{elements:{}}:original(id);
+  const select=async id=>app.events.change({target:{value:String(id),checked:true,matches:selector=>selector==='#member-choices input[name="selected"]'}});
+  const next=async page=>app.events.click({target:{closest:()=>({dataset:{action:"group-roster-page",page:String(page)}})}});
+  await select(1);
+  assert.match(count.textContent,/已选择 1 名用户/);
+  await next(2);
+  await select(2);
+  assert.match(count.textContent,/已选择 2 名用户/);
+  await app.action("group-roster-clear");
+  assert.equal(app.hooks.state.modal.selected.size,0);
+  assert.match(count.textContent,/已选择 0 名用户/);
+  await select(2);
+  let confirmation="";
+  app.behavior.confirm=message=>{confirmation=message;return true;};
+  await app.action("member-remove");
+  assert.match(confirmation,/取消所选 1 名用户的公共成员身份/);
+  assert.deepEqual(app.calls.find(call=>call.endpoint==="/group/anchors"&&call.method==="POST").body,{group_id:3,user_ids:[2],action:"remove"});
+});
+
+test("large group role changes persist across roster pages",async()=>{
+  const app=createConsole(true);await app.settle();
+  app.fixtures["/group/list"]={list:[{id:3,name:"Large group",type:2,member_count:50000}],total:1};
+  app.fixtures["/group/administrators"]={};
+  app.behavior.beforeRequest=(endpoint,_options,url)=>{
+    if(endpoint==="/group/members"){
+      const page=Number(url.searchParams.get("page")||1);
+      return responseData({group_id:3,page,page_size:100,total:50000,user_ids:[page],users:[{id:page,username:"member-"+page,group_role:0}]});
+    }
+  };
+  await app.open("groups");
+  await app.action("group-administrators",3);
+  const change=async(id,role)=>app.events.change({target:{dataset:{userId:String(id)},value:String(role),matches:selector=>selector==='#member-choices select[name="group-role"]'}});
+  await change(1,2);
+  await app.events.click({target:{closest:()=>({dataset:{action:"group-roster-page",page:"2"}})}});
+  await change(2,1);
+  await app.action("group-roles-save");
+  assert.deepEqual(app.calls.find(call=>call.endpoint==="/group/administrators").body,{group_id:3,changes:[{user_id:1,role:2},{user_id:2,role:1}]});
 });

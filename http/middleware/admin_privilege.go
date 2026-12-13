@@ -21,8 +21,14 @@ func AdminPrivilege() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		scope,err:=service.RoleAccessForUser(u,permission)
-		if err!=nil || (!scope.Global && len(scope.UserIDs)==0) {
+		var scope service.AdminRoleAccess
+		var err error
+		if c.Request.Method == "GET" && (permission == "users.view" || permission == "devices.view") {
+			scope, err = service.RoleAccessForDirectory(u, permission)
+		} else {
+			scope, err = service.RoleAccessForUser(u, permission)
+		}
+		if err!=nil || !scope.HasTargets() {
 			response.Fail(c,403,"当前账户没有此管理权限")
 			c.Abort()
 			return

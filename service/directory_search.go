@@ -27,6 +27,10 @@ func directoryKeyword(tx *gorm.DB, value, numericColumn string, textColumns ...s
 	return tx.Where("("+strings.Join(conditions, " OR ")+")", args...)
 }
 
+func DirectoryGroupKeyword(tx *gorm.DB, value string) *gorm.DB {
+	return directoryKeyword(tx, value, "id", "name")
+}
+
 func DirectoryUserKeyword(tx *gorm.DB, value string) *gorm.DB {
 	return directoryKeyword(tx, value, "id", "username", "nickname", "email")
 }

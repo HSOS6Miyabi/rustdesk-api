@@ -66,13 +66,13 @@ HTTP 响应中的 `code: 0` 表示操作成功。管理员接口统一以 `/api/
 {"group_id":3,"user_ids":[12,25,31]}
 ```
 
-一次替换该组的全部公共成员。所选账户必须已加入本组，可以是主要分组成员，也可以是附加成员。请求包含组外账户时，原名单保持不变。要清空名单，请显式提交 `"user_ids": []`。
+默认替换该组的全部公共成员。可通过 `action: "add"` 增加公共成员，或通过 `action: "remove"` 移除指定公共成员，其他公共成员保持不变。新增或替换时，所选账户必须已加入本组，可以是主要分组成员，也可以是附加成员。请求包含组外账户时，原名单保持不变。要清空名单，请显式提交 `"user_ids": []`。
 
 移除成员时会同时撤销其在本组的公共成员身份。该用户重新加入后，需要重新设置为公共成员。其他群组和单独授予的联系人共享权限不受影响。升级后，服务会清除旧数据库中已不符合成员条件的公共成员记录。
 
 `GET /api/admin/group/members?group_id=3`
 
-获取成员列表，包括主要分组成员和附加成员。
+获取成员列表，包括主要分组成员和附加成员。成员及公共成员查询接口均接受可选的 `page`、`page_size` 和 `keyword` 参数。使用这些参数时返回 `total`、`page`、`page_size` 及当前页的 `user_ids`、`users`；每页最多 100 名用户，支持按用户名、昵称和用户编号筛选。成员记录包含 `group_role` 和 `is_anchor`，分别表示群组角色及公共成员身份。未指定分页或搜索参数时，返回原有格式。个人群组的成员及公共成员接口使用相同的分页参数。
 
 `POST /api/admin/group/members/batch`
 
@@ -94,7 +94,7 @@ HTTP 响应中的 `code: 0` 表示操作成功。管理员接口统一以 `/api/
 - `GET /api/admin/my/group/members?group_id=7`：查看群组成员。
 - `POST /api/admin/my/group/members/batch`：批量添加、移除或替换群组成员，参数与管理员接口相同。
 - `GET /api/admin/my/group/anchors?group_id=7`：查看公共成员。
-- `POST /api/admin/my/group/anchors`：替换公共成员。
+- `POST /api/admin/my/group/anchors`：添加、移除或替换公共成员，参数与管理员接口相同。
 - `GET /api/admin/my/group/user/lookup?username=alice`：通过完整用户名查找用户，返回可用于添加群组成员的基本信息。
 
 普通用户只能操作自己创建的群组。创建者必须保留群组成员身份，普通用户不得通过这些接口修改管理员的成员关系。管理员仍使用 `/api/admin/group` 系列接口管理所有群组。
@@ -356,6 +356,8 @@ curl -X POST -H "Authorization: Bearer ${RUSTDESK_AUTOMATION_TOKEN}" \
 | `GET /api/admin/group/list` | `member_count`、`device_count`、`anchor_count` | 用户组成员数量、成员拥有的设备数量、公共成员数量 |
 | `GET /api/admin/my/group/list` | 同上 | 当前账户拥有的用户分组统计 |
 | `GET /api/admin/device_group/list` | `device_count`、`policy_name`、`control_role_name` | 设备数量、关联安全策略及控制角色名称 |
+
+上述三个列表接口支持 `keyword`，按群组名称或编号查询；对象选择器可传入 `summary=0`，省略成员、设备数量及策略名称等统计字段的计算。
 | `GET /api/admin/user/list` | `device_count` | 账户拥有的已登记设备数量 |
 
 用户组成员数量按主要分组与附加分组去重后统计。设备分组中的 `device_count` 仅统计当前分组内的设备，两处设备数量的统计范围不同。关联策略或角色未配置时，名称为空。

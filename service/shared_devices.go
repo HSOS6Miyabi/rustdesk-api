@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"gorm.io/gorm"
 )
 
 type SharedDeviceSource struct {
@@ -28,8 +29,59 @@ type SharedDevicePage struct {
 	PageSize uint `json:"page_size"`
 }
 
+// SharedDeviceOwnerQuery selects shared owners in the database. The caller
+// may use it as a subquery without transferring membership IDs into Go.
+func SharedDeviceOwnerQuery(user *model.User, sourceType string, sourceId uint) (*gorm.DB, error) {
+	if user == nil || user.Id == 0 {
+		return nil, fmt.Errorf("user is required")
+	}
+	memberships := DB.Model(&model.GroupMembership{}).Select("group_id").Where("user_id = ?", user.Id)
+	groups := func(kind int) *gorm.DB {
+		return DB.Model(&model.Group{}).Select("id").
+			Where("id > 0 AND (id = ? OR id IN (?)) AND type = ?", user.GroupId, memberships, kind)
+	}
+	anchorGroups := groups(model.GroupTypeAnchor)
+	shareGroups := groups(model.GroupTypeShare).Where("NOT EXISTS (?)", anchorGroups)
+	// Apply the source filter after determining anchor-group precedence.
+	if sourceId != 0 {
+		shareGroups = shareGroups.Where("id = ?", sourceId)
+		anchorGroups = groups(model.GroupTypeAnchor).Where("id = ?", sourceId)
+	}
+	primary := DB.Model(&model.User{}).Select("id AS owner_id").
+		Where("id <> ? AND id <> 0 AND group_id IN (?)", user.Id, shareGroups)
+	additional := DB.Model(&model.GroupMembership{}).Select("user_id AS owner_id").
+		Where("user_id <> ? AND user_id <> 0 AND group_id IN (?)", user.Id, shareGroups)
+	anchors := validGroupAnchors(DB).Select("user_id AS owner_id").
+		Where("user_id <> ? AND user_id <> 0 AND group_id IN (?)", user.Id, anchorGroups)
+	contacts := DB.Model(&model.Contact{}).Select("owner_user_id AS owner_id").
+		Where("recipient_user_id = ? AND owner_user_id <> ?", user.Id, user.Id)
+	if sourceId != 0 {
+		contacts = contacts.Where("owner_user_id = ?", sourceId)
+	}
+	switch sourceType {
+	case "group":
+		return DB.Raw("? UNION ALL ? UNION ALL ?", primary, additional, anchors), nil
+	case "contact":
+		return contacts, nil
+	case "", "all":
+		return DB.Raw("? UNION ALL ? UNION ALL ? UNION ALL ?", primary, additional, anchors, contacts), nil
+	default:
+		return nil, fmt.Errorf("unsupported source type")
+	}
+}
+
 func sharedOwnerSources(user *model.User) (map[uint][]SharedDeviceSource, error) {
+	return sharedOwnerSourcesFor(user, nil)
+}
+
+// A non-nil candidate list restricts source metadata to the requested owners.
+func sharedOwnerSourcesFor(user *model.User, candidates []uint) (map[uint][]SharedDeviceSource, error) {
 	owners := make(map[uint][]SharedDeviceSource)
+	if candidates != nil && len(candidates) == 0 { return owners, nil }
+	restrict := func(query *gorm.DB, column string) *gorm.DB {
+		if candidates != nil { return query.Where(column+" IN ?", candidates) }
+		return query
+	}
 	if user == nil || user.Id == 0 { return nil, fmt.Errorf("user is required") }
 	groups, hasAnchor, err := AllService.GroupService.directoryGroups(user)
 	if err != nil { return nil, err }
@@ -56,20 +108,20 @@ func sharedOwnerSources(user *model.User) (map[uint][]SharedDeviceSource, error)
 	}
 	if len(shareIds) > 0 {
 		var primary []struct{ Id uint; GroupId uint }
-		if err := DB.Model(&model.User{}).Select("id,group_id").
-			Where("group_id IN ?", shareIds).Scan(&primary).Error; err != nil { return nil, err }
+		if err := restrict(DB.Model(&model.User{}).Select("id,group_id").
+			Where("group_id IN ?", shareIds), "id").Scan(&primary).Error; err != nil { return nil, err }
 		for _, row := range primary { addGroup(row.Id, row.GroupId) }
 		var extra []model.GroupMembership
-		if err := DB.Where("group_id IN ?", shareIds).Find(&extra).Error; err != nil { return nil, err }
+		if err := restrict(DB.Where("group_id IN ?", shareIds), "user_id").Find(&extra).Error; err != nil { return nil, err }
 		for _, row := range extra { addGroup(row.UserId, row.GroupId) }
 	}
 	if len(anchorIds) > 0 {
 		var anchors []model.GroupAnchor
-		if err := validGroupAnchors(DB).Where("group_id IN ?", anchorIds).Find(&anchors).Error; err != nil { return nil, err }
+		if err := restrict(validGroupAnchors(DB).Where("group_id IN ?", anchorIds), "user_id").Find(&anchors).Error; err != nil { return nil, err }
 		for _, row := range anchors { addGroup(row.UserId, row.GroupId) }
 	}
 	var contacts []model.Contact
-	if err := DB.Where("recipient_user_id = ?", user.Id).Find(&contacts).Error; err != nil {
+	if err := restrict(DB.Where("recipient_user_id = ?", user.Id), "owner_user_id").Find(&contacts).Error; err != nil {
 		return nil, err
 	}
 	for _, grant := range contacts {
@@ -92,24 +144,41 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 	if sourceType != "" && sourceType != "all" && sourceType != "contact" && sourceType != "group" {
 		return nil, fmt.Errorf("unsupported source type")
 	}
-	owners, err := sharedOwnerSources(user)
-	if err != nil { return nil, err }
-	for id, sources := range owners {
-		filtered := make([]SharedDeviceSource, 0, len(sources))
-		for _, source := range sources {
-			if sourceType != "" && sourceType != "all" && source.Type != sourceType { continue }
-			if sourceId != 0 && source.Id != sourceId { continue }
-			filtered = append(filtered, source)
-		}
-		if len(filtered) == 0 {
-			delete(owners, id)
-		} else { owners[id] = filtered }
-	}
 	result := &SharedDevicePage{List: []SharedDevice{}, Page: page, PageSize: size}
-	if len(owners) == 0 { return result, nil }
-	ids := make([]uint, 0, len(owners))
-	for id := range owners { ids = append(ids, id) }
-	sort.Slice(ids, func(i,j int) bool { return ids[i] < ids[j] })
+	var sortField, sortDir string
+	if len(sortArgs)>=2 { sortField=sortArgs[0];sortDir=strings.ToLower(sortArgs[1]) }
+	sortValid:=sortDir=="asc"||sortDir=="desc"
+	bySources := sortValid && sortField == "sources"
+	filterSources := func(owners map[uint][]SharedDeviceSource) {
+		for id, sources := range owners {
+			filtered := sources[:0]
+			for _, source := range sources {
+				if sourceType != "" && sourceType != "all" && source.Type != sourceType { continue }
+				if sourceId != 0 && source.Id != sourceId { continue }
+				filtered = append(filtered, source)
+			}
+			if len(filtered) == 0 { delete(owners, id) } else { owners[id] = filtered }
+		}
+	}
+	var owners map[uint][]SharedDeviceSource
+	var ids []uint
+	query := DB.Model(&model.Peer{})
+	if bySources {
+		// Source-label ordering requires the labels of all matching owners.
+		var err error
+		owners, err = sharedOwnerSources(user)
+		if err != nil { return nil, err }
+		filterSources(owners)
+		if len(owners) == 0 { return result, nil }
+		ids = make([]uint, 0, len(owners))
+		for id := range owners { ids = append(ids, id) }
+		sort.Slice(ids, func(i,j int) bool { return ids[i] < ids[j] })
+		query = query.Where("peers.user_id IN ?", ids)
+	} else {
+		ownerQuery, err := SharedDeviceOwnerQuery(user, sourceType, sourceId)
+		if err != nil { return nil, err }
+		query = query.Where("peers.user_id IN (?)", ownerQuery)
+	}
 	names := make(map[uint]string)
 	avatars := make(map[uint]string)
 	loadOwners := func(ownerIDs []uint) error {
@@ -123,10 +192,6 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 		return nil
 	}
 
-	var sortField, sortDir string
-	if len(sortArgs)>=2 { sortField=sortArgs[0];sortDir=strings.ToLower(sortArgs[1]) }
-	sortValid:=sortDir=="asc"||sortDir=="desc"
-	query := DB.Model(&model.Peer{}).Where("peers.user_id IN ?", ids)
 	query = directoryPeerKeyword(query, filter, "peers.")
 	if err := query.Count(&result.Total).Error; err != nil { return nil, err }
 	ordered:=query.Order("peers.last_online_time DESC, peers.row_id DESC")
@@ -156,7 +221,7 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 	}
 	var peers []model.Peer
 	if err := ordered.Scopes(Paginate(page, size), SortScope(sortArgs...)).Find(&peers).Error; err != nil { return nil, err }
-	if !(sortValid && sortField == "sources") {
+	if !bySources {
 		pageOwners := make([]uint, 0, len(peers))
 		seen := make(map[uint]bool, len(peers))
 		for _, peer := range peers {
@@ -166,9 +231,14 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 			}
 		}
 		if err := loadOwners(pageOwners); err != nil { return nil, err }
+		var err error
+		owners, err = sharedOwnerSourcesFor(user, pageOwners)
+		if err != nil { return nil, err }
+		filterSources(owners)
 	}
 	for _, peer := range peers {
 		sources := owners[peer.UserId]
+		if len(sources) == 0 { continue }
 		for i := range sources {
 			if sources[i].Type == "contact" { sources[i].Name = names[peer.UserId] }
 		}
@@ -183,26 +253,41 @@ func (ps *PeerService) SharedDeviceList(user *model.User, page, size uint, filte
 }
 
 func (ps *PeerService) SharedDeviceSources(user *model.User) ([]SharedDeviceSource, error) {
-	owners, err := sharedOwnerSources(user)
+	if user == nil || user.Id == 0 { return nil, fmt.Errorf("user is required") }
+	groups, hasAnchor, err := AllService.GroupService.directoryGroups(user)
 	if err != nil { return nil, err }
-	all := make(map[string]SharedDeviceSource)
-	var ids []uint
-	for id := range owners { ids = append(ids, id) }
-	var users []model.User
-	if len(ids) > 0 {
-		if err := DB.Select("id,username").Where("id IN ?", ids).Find(&users).Error; err != nil { return nil, err }
+	var shareIDs, anchorIDs []uint
+	for _, group := range groups {
+		if group.Type == model.GroupTypeShare && !hasAnchor { shareIDs = append(shareIDs, group.Id) }
+		if group.Type == model.GroupTypeAnchor { anchorIDs = append(anchorIDs, group.Id) }
 	}
-	nameByID := make(map[uint]string,len(users))
-	for _, u := range users { nameByID[u.Id] = u.Username }
-	for owner, sources := range owners {
-		for _, source := range sources {
-			if source.Type == "contact" { source.Name = nameByID[owner] }
-			key := fmt.Sprintf("%s:%d", source.Type, source.Id)
-			all[key] = source
-		}
+	active := make(map[uint]bool)
+	readGroups := func(query *gorm.DB) error {
+		var ids []uint
+		if err := query.Distinct().Pluck("group_id", &ids).Error; err != nil { return err }
+		for _, id := range ids { active[id] = true }
+		return nil
 	}
-	result := make([]SharedDeviceSource, 0, len(all))
-	for _, source := range all { result = append(result, source) }
+	if len(shareIDs) > 0 {
+		if err := readGroups(DB.Model(&model.User{}).Where("group_id IN ? AND id <> ? AND id <> 0", shareIDs, user.Id)); err != nil { return nil, err }
+		if err := readGroups(DB.Model(&model.GroupMembership{}).Where("group_id IN ? AND user_id <> ? AND user_id <> 0", shareIDs, user.Id)); err != nil { return nil, err }
+	}
+	if len(anchorIDs) > 0 {
+		if err := readGroups(validGroupAnchors(DB).Where("group_id IN ? AND user_id <> ? AND user_id <> 0", anchorIDs, user.Id)); err != nil { return nil, err }
+	}
+	result := make([]SharedDeviceSource, 0, len(active))
+	for _, group := range groups {
+		if active[group.Id] { result = append(result, SharedDeviceSource{Type:"group", Id:group.Id, Name:group.Name}) }
+	}
+	var contacts []struct { Id uint; Name string }
+	if err := DB.Table("contacts").
+		Select("contacts.owner_user_id AS id, COALESCE(users.username, '') AS name").
+		Joins("LEFT JOIN users ON users.id = contacts.owner_user_id").
+		Where("contacts.recipient_user_id = ? AND contacts.owner_user_id <> ?", user.Id, user.Id).
+		Scan(&contacts).Error; err != nil { return nil, err }
+	for _, contact := range contacts {
+		result = append(result, SharedDeviceSource{Type:"contact", Id:contact.Id, Name:contact.Name})
+	}
 	sort.Slice(result,func(i,j int) bool {
 		if result[i].Type != result[j].Type { return result[i].Type < result[j].Type }
 		return result[i].Name < result[j].Name

@@ -189,13 +189,53 @@ func adminRolesForUser(userID uint)([]model.AdminRole,error){
 type AdminRoleAccess struct {
 	Global bool
 	UserIDs []uint
+	// GroupIDs is used for read-only directory queries. Write scopes retain
+	// their explicit account IDs for the existing transactional checks.
+	GroupIDs []uint
+}
+
+func (scope AdminRoleAccess) HasTargets() bool {
+	return scope.Global || len(scope.UserIDs) > 0 || len(scope.GroupIDs) > 0
+}
+
+// ApplyAdminUserScope adds the authorized account condition without reading
+// every member into application memory. column is an internal column name.
+func ApplyAdminUserScope(tx *gorm.DB, scope AdminRoleAccess, column string) *gorm.DB {
+	if scope.Global { return tx }
+	if column != "id" && column != "user_id" { return tx.Where("1 = 0") }
+	condition := DB.Where("1 = 0")
+	if len(scope.UserIDs) > 0 {
+		condition = condition.Or(column+" IN ?", scope.UserIDs)
+	}
+	if len(scope.GroupIDs) > 0 {
+		primary := DB.Model(&model.User{}).Select("id").Where("group_id IN ?", scope.GroupIDs)
+		additional := DB.Model(&model.GroupMembership{}).Select("user_id").Where("group_id IN ?", scope.GroupIDs)
+		condition = condition.Or(column+" IN (?)", primary).Or(column+" IN (?)", additional)
+	}
+	return tx.Where(condition)
+}
+
+// RoleAccessForDirectory keeps group grants relational for read-only requests.
+func RoleAccessForDirectory(user *model.User, permission string) (AdminRoleAccess, error) {
+	return resolveRoleAccess(user, permission, nil, true)
 }
 
 // RoleAccessForUser combines all active roles assigned to an account.
 // Global roles grant the permission installation-wide. Scoped roles may also
 // grant selected write permissions that enforce target-account restrictions.
 func RoleAccessForUser(user *model.User,permission string)(AdminRoleAccess,error){
+	return roleAccessForUser(user, permission, nil)
+}
+
+// A non-nil candidate list limits scoped permission resolution to requested accounts.
+func roleAccessForUser(user *model.User,permission string,candidates []uint)(AdminRoleAccess,error){
+	return resolveRoleAccess(user, permission, candidates, false)
+}
+
+func resolveRoleAccess(user *model.User,permission string,candidates []uint, directory bool)(AdminRoleAccess,error){
 	result:=AdminRoleAccess{UserIDs:[]uint{}}
+	candidateSet := make(map[uint]bool,len(candidates))
+	for _, id := range candidates { candidateSet[id] = true }
 	if user==nil||user.Id==0||!knownAdminPermission[permission]{return result,nil}
 	if AllService.UserService.IsAdmin(user){result.Global=true;return result,nil}
 	roles,err:=adminRolesForUser(user.Id)
@@ -213,7 +253,7 @@ func RoleAccessForUser(user *model.User,permission string)(AdminRoleAccess,error
             result.Global=true
             return result,nil
         case AdminScopeIndividual:
-            if role.ScopeId>0{visible[role.ScopeId]=true}
+            if role.ScopeId>0 && (candidates==nil || candidateSet[role.ScopeId]) {visible[role.ScopeId]=true}
         case AdminScopeGroup:
             groups[role.ScopeId]=struct{}{}
         }
@@ -222,12 +262,30 @@ func RoleAccessForUser(user *model.User,permission string)(AdminRoleAccess,error
         groupIDs:=make([]uint,0,len(groups))
         for id:=range groups{groupIDs=append(groupIDs,id)}
         var primary,secondary []uint
-        if err:=DB.Model(&model.User{}).Where("group_id IN ?",groupIDs).
-            Pluck("id",&primary).Error;err!=nil{return result,err}
-        if err:=DB.Model(&model.GroupMembership{}).Where("group_id IN ?",groupIDs).
-            Pluck("user_id",&secondary).Error;err!=nil{return result,err}
+        if directory {
+            // Preserve the existing empty-scope behavior with bounded
+            // existence checks rather than expanding the group.
+            if len(visible) == 0 {
+                if err := DB.Model(&model.User{}).Where("group_id IN ?", groupIDs).Limit(1).Pluck("id", &primary).Error; err != nil { return result, err }
+                if len(primary) == 0 {
+                    if err := DB.Model(&model.GroupMembership{}).Where("group_id IN ?", groupIDs).Limit(1).Pluck("user_id", &secondary).Error; err != nil { return result, err }
+                }
+            }
+            if len(visible) > 0 || len(primary) > 0 || len(secondary) > 0 {
+                result.GroupIDs = groupIDs
+            }
+        } else {
+        primaryQuery := DB.Model(&model.User{}).Where("group_id IN ?",groupIDs)
+        secondaryQuery := DB.Model(&model.GroupMembership{}).Where("group_id IN ?",groupIDs)
+        if candidates != nil {
+            primaryQuery = primaryQuery.Where("id IN ?",candidates)
+            secondaryQuery = secondaryQuery.Where("user_id IN ?",candidates)
+        }
+        if err:=primaryQuery.Pluck("id",&primary).Error;err!=nil{return result,err}
+        if err:=secondaryQuery.Pluck("user_id",&secondary).Error;err!=nil{return result,err}
         for _,id:=range primary{visible[id]=true}
         for _,id:=range secondary{visible[id]=true}
+        }
     }
 	for id:=range visible{result.UserIDs=append(result.UserIDs,id)}
 	sort.Slice(result.UserIDs,func(i,j int)bool{return result.UserIDs[i]<result.UserIDs[j]})
@@ -254,5 +312,10 @@ func AdminRolePermissionNames(user *model.User)([]string,error) {
 func ScopeCanViewUser(scope AdminRoleAccess,userID uint)bool {
 	if scope.Global{return true}
 	for _,id:=range scope.UserIDs{if id==userID{return true}}
-	return false
+	if len(scope.GroupIDs) == 0 { return false }
+	var ids []uint
+	if err := DB.Model(&model.User{}).Where("id = ? AND group_id IN ?", userID, scope.GroupIDs).Limit(1).Pluck("id", &ids).Error; err != nil { return false }
+	if len(ids) > 0 { return true }
+	if err := DB.Model(&model.GroupMembership{}).Where("user_id = ? AND group_id IN ?", userID, scope.GroupIDs).Limit(1).Pluck("user_id", &ids).Error; err != nil { return false }
+	return len(ids) > 0
 }

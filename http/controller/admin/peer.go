@@ -103,14 +103,14 @@ func (ct *Peer) List(c *gin.Context) {
 	if value, exists := c.Get("adminRoleScope"); exists {
 		var valid bool
 		scope, valid = value.(service.AdminRoleAccess)
-		if !valid || (!scope.Global && len(scope.UserIDs) == 0) {
+		if !valid || !scope.HasTargets() {
 			response.Fail(c, 403, "当前账户无权查看该记录")
 			return
 		}
 	}
 	res, err := service.AllService.PeerService.ListWithError(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if !scope.Global {
-			tx.Where("user_id IN ?", scope.UserIDs)
+			service.ApplyAdminUserScope(tx, scope, "user_id")
 		}
 		service.DirectoryPeerKeyword(tx,query.Keyword)
 		service.DirectoryPeerTime(tx, query.TimeAgo, time.Now().Unix())

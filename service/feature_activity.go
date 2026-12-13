@@ -63,13 +63,19 @@ type policyAssignmentSnapshot struct {
 	largeGroups bool
 }
 
-func (snapshot policyAssignmentSnapshot) mayApply(peer *model.Peer) bool {
-	if peer == nil { return false }
+func (snapshot policyAssignmentSnapshot) targets(peer *model.Peer) (bool,bool,bool) {
+	if peer == nil { return false,false,false }
 	_, byDevice := snapshot.devices[peer.Id]
 	_, byUser := snapshot.users[peer.UserId]
 	_, byGroup := snapshot.groups[peer.GroupId]
-	return snapshot.largeDevices || snapshot.largeUsers || snapshot.largeGroups ||
-		byDevice || (peer.UserId != 0 && byUser) || (peer.GroupId != 0 && byGroup)
+	return snapshot.largeDevices || byDevice,
+		peer.UserId != 0 && (snapshot.largeUsers || byUser),
+		peer.GroupId != 0 && (snapshot.largeGroups || byGroup)
+}
+
+func (snapshot policyAssignmentSnapshot) mayApply(peer *model.Peer) bool {
+	device,owner,group:=snapshot.targets(peer)
+	return device||owner||group
 }
 
 func readPolicyAssignmentSnapshot(db *gorm.DB) (policyAssignmentSnapshot, bool, error) {
@@ -115,14 +121,19 @@ func readPolicyAssignmentSnapshot(db *gorm.DB) (policyAssignmentSnapshot, bool, 
 	return result, assigned, nil
 }
 
-func policyMayApplyToPeer(peer *model.Peer) bool {
+func heartbeatPolicyTargets(peer *model.Peer) (bool,bool,bool) {
 	policyActivity.Lock()
 	defer policyActivity.Unlock()
 	if policyActivity.db != DB || policyActivity.checked.IsZero() ||
 		time.Since(policyActivity.checked) >= featureCacheRefreshInterval() {
-		return true
+		return true,true,true
 	}
-	return policyActivity.snapshot.mayApply(peer)
+	return policyActivity.snapshot.targets(peer)
+}
+
+func policyMayApplyToPeer(peer *model.Peer) bool {
+	device,owner,group:=heartbeatPolicyTargets(peer)
+	return device||owner||group
 }
 
 func devicePolicyAssignmentsPresent() (bool, error) {
@@ -217,7 +228,7 @@ func hasPushSubscription(code string) bool {
 		var readErr error
 		if db.Migrator().HasTable(&model.PushChannel{}) {
 			var channels []struct{ Events string }
-			readErr = db.Model(&model.PushChannel{}).Select("events").
+			readErr = db.Model(&model.PushChannel{}).Distinct("events").
 				Where("enabled = ?", true).Find(&channels).Error
 			if readErr == nil {
 				for _, channel := range channels {
@@ -356,6 +367,9 @@ type heartbeatPolicyEntry struct {
 	deviceID string
 	userID uint
 	groupID uint
+	deviceTarget bool
+	userTarget bool
+	groupTarget bool
 	expires time.Time
 	value *ResolvedPolicy
 }
@@ -393,15 +407,19 @@ func resolveHeartbeatPolicy(peer *model.Peer) (*ResolvedPolicy, error) {
 		heartbeatPolicyCache.db = DB
 		heartbeatPolicyCache.entries = make(map[uint]heartbeatPolicyEntry)
 	}
+	device,owner,group := heartbeatPolicyTargets(peer)
 	entry, exists := heartbeatPolicyCache.entries[peer.RowId]
+	// A refreshed assignment snapshot can introduce a target that the
+	// cached resolution did not query. Resolve again when that happens.
 	if exists && entry.deviceID == peer.Id && entry.userID == peer.UserId && entry.groupID == peer.GroupId &&
+		(!device || entry.deviceTarget) && (!owner || entry.userTarget) && (!group || entry.groupTarget) &&
 		now.Before(entry.expires) {
 		heartbeatPolicyCache.Unlock()
 		return entry.value, nil
 	}
 	generation := heartbeatPolicyCache.generation
 	heartbeatPolicyCache.Unlock()
-	value, err := ResolveDevicePolicy(peer)
+	value, err := resolveDevicePolicyTargets(peer,device,owner,group)
 	if err != nil {
 		return nil, err
 	}
@@ -410,6 +428,7 @@ func resolveHeartbeatPolicy(peer *model.Peer) (*ResolvedPolicy, error) {
 		trimHeartbeatPolicyEntries(time.Now())
 		heartbeatPolicyCache.entries[peer.RowId] = heartbeatPolicyEntry{
 			deviceID: peer.Id, userID: peer.UserId, groupID: peer.GroupId,
+			deviceTarget: device, userTarget: owner, groupTarget: group,
 			expires: time.Now().Add(featureCacheRefreshInterval()), value: value,
 		}
 	}

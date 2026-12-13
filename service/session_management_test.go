@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"gorm.io/gorm"
 )
 
 func TestSessionManagementRejectsStaleAndInvalidRequests(t *testing.T) {
@@ -77,4 +78,21 @@ func TestSharedSessionHeartbeatsUsePersistedState(t *testing.T) {
 	if _, count, err := ListActiveDeviceSessions(1, 20); err != nil || count != 0 {
 		t.Fatalf("stale idle snapshot preserved closed sessions: %d %v", count, err)
 	}
+}
+
+func TestSharedIdleHeartbeatsAvoidWriteTransactions(t *testing.T) {
+	defer setupGroupDB(t)()
+	t.Setenv("RUSTDESK_API_MULTI_INSTANCE_CACHE","1")
+	if err:=DB.AutoMigrate(&model.DeviceActiveConnection{},&model.DeviceDisconnectRequest{});err!=nil{t.Fatal(err)}
+	peer:=model.Peer{Id:"idle-shared-peer",Uuid:"idle-shared-uuid"}
+	if err:=DB.Create(&peer).Error;err!=nil{t.Fatal(err)}
+	deletes:=0
+	key:="perf:shared_idle_delete"
+	if err:=DB.Callback().Delete().Before("gorm:delete").Register(key,func(*gorm.DB){deletes++});err!=nil{t.Fatal(err)}
+	defer DB.Callback().Delete().Remove(key)
+	for i:=0;i<10;i++{if _,err:=SynchronizeDeviceSessions(&peer,nil);err!=nil{t.Fatal(err)}}
+	if deletes!=0{t.Fatalf("idle devices issued %d DELETE operations",deletes)}
+	if err:=DB.Create(&model.DeviceActiveConnection{DeviceId:peer.Id,ConnId:123,LastSeenAt:time.Now().Unix()}).Error;err!=nil{t.Fatal(err)}
+	if _,err:=SynchronizeDeviceSessions(&peer,nil);err!=nil{t.Fatal(err)}
+	if deletes!=1{t.Fatalf("persisted activity was not cleaned: %d",deletes)}
 }

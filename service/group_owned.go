@@ -55,11 +55,16 @@ func personalGroupQuery(tx *gorm.DB, userId uint) *gorm.DB {
 }
 
 func (gs *GroupService) PersonalGroupsWithError(userId, page, pageSize uint, sort ...string) (*model.GroupList, error) {
+	return gs.PersonalGroupsFilteredWithError(userId, page, pageSize, "", sort...)
+}
+
+func (gs *GroupService) PersonalGroupsFilteredWithError(userId, page, pageSize uint, keyword string, sort ...string) (*model.GroupList, error) {
 	if userId == 0 {
 		return nil, ErrPersonalGroupAccess
 	}
 	result, err := gs.ListWithError(page, pageSize, func(tx *gorm.DB) {
 		personalGroupQuery(tx, userId)
+		DirectoryGroupKeyword(tx, keyword)
 	}, sort...)
 	if err != nil {
 		return result, err
@@ -181,6 +186,10 @@ func (gs *GroupService) ChangeOwnedMembers(actorId, groupId uint, ids []uint, ac
 }
 
 func (gs *GroupService) ChangeOwnedAnchors(actorId, groupId uint, ids []uint) error {
+	return gs.ChangeOwnedAnchorsByAction(actorId, groupId, ids, "replace")
+}
+
+func (gs *GroupService) ChangeOwnedAnchorsByAction(actorId, groupId uint, ids []uint, action string) error {
 	if actorId == 0 || groupId == 0 { return ErrGroupManagement }
-	return gs.replaceAnchors(groupId, ids, actorId)
+	return gs.changeAnchors(groupId, ids, actorId, action)
 }

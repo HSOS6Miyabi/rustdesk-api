@@ -69,11 +69,11 @@
     addressbooks: {name:"地址簿",icon:"book",section:"工作空间",endpoint:"address_book",search:"keyword",columns:[["id","设备 ID"],["alias","备注"],["hostname","主机名"],["username","登录账户"],["platform","平台"]],fields:[["id","设备 ID","text",true],["alias","备注"],["hostname","主机名"],["username","登录账户"],["password","连接密码","password"],["platform","平台"],["user_id","所有者 ID","number"],["collection_id","地址簿 ID","number"],["forceAlwaysRelay","强制使用中继","checkbox"]]},
     collections: {name:"地址簿分类",icon:"folder",section:"工作空间",endpoint:"address_book_collection",search:"keyword",columns:[["id","编号"],["name","分类名称"],["user_id","所有者 ID"],["created_at","创建时间"]],fields:[["name","名称","text",true],["user_id","所有者 ID","number",true]]},
     tags: {name:"设备标签",icon:"tag",section:"工作空间",endpoint:"tag",columns:[["id","编号"],["name","标签名称"],["color","颜色"],["collection_id","地址簿 ID"],["created_at","创建时间"]],fields:[["name","名称","text",true],["color","颜色","color",true],["user_id","所有者 ID","number"],["collection_id","地址簿 ID","number"]]},
-    mygroups: {name:"我的群组",icon:"layers",section:"个人管理",endpoint:"my/group",columns:[["id","编号"],["name","群组名称"],["type","分组类型"],["personal_role","我的角色"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
-    groups: {name:"用户分组",icon:"layers",section:"成员管理",endpoint:"group",admin:true,columns:[["id","编号"],["name","分组名称"],["type","分组类型"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["owner_user_id","创建者"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
+    mygroups: {name:"我的群组",icon:"layers",section:"个人管理",endpoint:"my/group",search:"keyword",columns:[["id","编号"],["name","群组名称"],["type","分组类型"],["personal_role","我的角色"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
+    groups: {name:"用户分组",icon:"layers",section:"成员管理",endpoint:"group",search:"keyword",admin:true,columns:[["id","编号"],["name","分组名称"],["type","分组类型"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["owner_user_id","创建者"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
     users: {name:"用户账户",icon:"users",section:"成员管理",endpoint:"user",admin:true,search:"keyword",columns:[["id","编号"],["username","用户名"],["nickname","昵称"],["email","邮箱"],["group_id","主要分组"],["device_count","设备数"],["is_admin","账户类型"],["status","状态"],["created_at","创建时间"]],fields:[["username","用户名","text",true],["password","初始密码","password",true],["nickname","昵称"],["email","邮箱","email"],["group_id","主要分组 ID","number",true],["is_admin","管理员","checkbox"],["status","账户状态","status"],["remark","备注","textarea"]]},
     deployed: {name:"设备部署记录",icon:"monitor",section:"设备管理",endpoint:"device_deployment",admin:true,readonly:true,columns:[["id","编号"],["device_id","设备 ID"],["owner_user_id","部署账户 ID"],["status","部署状态"],["created_at","部署时间"]]},
-    devicegroups: {name:"设备分组",icon:"grid",section:"设备管理",endpoint:"device_group",admin:true,columns:[["id","编号"],["name","名称"],["device_count","设备数"],["policy_name","安全策略"],["control_role_name","控制角色"],["created_at","创建时间"]],fields:[["name","名称","text",true]]},
+    devicegroups: {name:"设备分组",icon:"grid",section:"设备管理",endpoint:"device_group",search:"keyword",admin:true,columns:[["id","编号"],["name","名称"],["device_count","设备数"],["policy_name","安全策略"],["control_role_name","控制角色"],["created_at","创建时间"]],fields:[["name","名称","text",true]]},
     oauth: {name:"OIDC / SSO",icon:"key",section:"系统管理",endpoint:"oauth",admin:true,columns:[["id","编号"],["display_name","显示名称"],["op","认证标识"],["oauth_type","类型"],["issuer","颁发者"],["auto_group_ids","自动加入分组"],["auto_register","自动注册"],["pkce_enable","PKCE"],["created_at","创建时间"]],fields:[["display_name","登录按钮名称"],["op","认证标识"],["oauth_type","登录类型","oauth_type",true],["issuer","Issuer URL"],["scopes","Scopes"],["client_id","Client ID","text",true],["client_secret","Client Secret","password",true],["auto_register","允许自动注册","checkbox"],["auto_group_ids","自动加入的用户分组"],["pkce_enable","启用 PKCE","checkbox"],["pkce_method","PKCE 方法"]]},
     trash: {name:"地址簿回收站",icon:"book",section:"个人管理",endpoint:"my/address_book/trash",readonly:true,columns:[["id","设备 ID"],["alias","别名"],["hostname","主机名"],["collection_id","地址簿编号"],["deleted_at","删除时间"]]},
     myRules: {name:"我的地址簿共享规则",icon:"shield",section:"个人管理",endpoint:"my/address_book_collection_rule",columns:[["id","编号"],["collection_id","地址簿 ID"],["type","分享对象"],["to_id","对象 ID"],["rule","权限"]],fields:[["collection_id","地址簿 ID","number",true],["type","对象类型","rule_type",true],["to_id","对象 ID（所有用户填 0）","number",true],["rule","权限级别","rule",true]]},
@@ -451,7 +451,8 @@
         kind==="collection"&&!state.isAdmin?"/my/address_book_collection/list":source.path;
       const pending=(async()=>{
         try{
-          const data=await request(path+"?page=1&page_size=200");
+          const groupReference=kind==="user_group"||kind==="device_group";
+          const data=await request(path+"?page=1&page_size=200"+(groupReference?"&summary=0":""));
           const rows=Array.isArray(data)?data:data?.list||[];
           if(epoch!==accountEpoch||cache!==state.referenceLoaded)return;
           state.referenceRows[kind]=rows;
@@ -1166,7 +1167,7 @@
       if(k==="overview"){
         const reqs=[request(endpoint(state.isAdmin?"devices":"mydevices")+"/list?page=1&page_size=5&sort_by=last_online_time&sort_dir=desc")];
         reqs.push(state.isAdmin?request("/user/list?page=1&page_size=1"):request("/my/address_book/list?page=1&page_size=1"));
-        reqs.push(state.isAdmin?request("/group/list?page=1&page_size=1"):request("/contact/list"));
+        reqs.push(state.isAdmin?request("/group/list?page=1&page_size=1&summary=0"):request("/contact/list"));
         const out=await Promise.allSettled(reqs);
         const val=i=>out[i].status==="fulfilled"?out[i].value:{};
         const contacts=val(2);
@@ -2732,15 +2733,17 @@
         };
         const path=paths[kind];
         if(!path){results.textContent="无法查询此类对象";return;}
-        const filter=["user","device","collection"].includes(kind)?"&keyword="+encodeURIComponent(q):"";
+        const groupPicker=kind==="user_group"||kind==="device_group";
+        const filter=["user","device","collection","user_group","device_group"].includes(kind)?"&keyword="+encodeURIComponent(q):"";
+        const summary=groupPicker?"&summary=0":"";
         const pageSize=100,normalized=q.toLowerCase();
         while(true){
-          const data=await request(path+"?page="+page+"&page_size="+pageSize+filter);
+          const data=await request(path+"?page="+page+"&page_size="+pageSize+filter+summary);
           if(epoch!==accountEpoch||!picker.isConnected||Number(picker.dataset.sequence)!==sequence)return;
           const batch=Array.isArray(data)?data:data?.list||[];
           hasNext=!directoryDevice&&!Array.isArray(data)&&batch.length>0&&page*pageSize<Number(data?.total||0);
           rows=eligibleRows(filter?batch:batch.filter(item=>[item.id,item.row_id,item.device_id,item.hostname,item.name,item.alias,item.username,item.nickname,item.email,item.status].some(value=>String(value??"").toLowerCase().includes(normalized))));
-          if(rows.length||(direction>0?!hasNext:page<=1))break;
+          if(groupPicker||rows.length||(direction>0?!hasNext:page<=1))break;
           page+=direction;
         }
         hasPrevious=page>1;
@@ -3199,17 +3202,23 @@
         const control=locked?'<span>'+groupRoleLabel(role)+'</span>':'<select name="group-role" data-user-id="'+esc(id)+'" aria-label="设置 '+esc(user.username)+' 的群组角色">'+[0,1,2].map(value=>'<option value="'+value+'" '+(m.roles.get(id)===value?"selected":"")+'>'+groupRoleLabel(value)+'</option>').join("")+'</select>';
         return '<div class="status-row">'+entityLink("user",user.id,user.nickname||user.username,false,"@"+user.username+" · ID "+user.id,{url:user.avatar})+control+'</div>';
       }).join("");
-      return modal("群组管理员",m.group.name,'<p class="subtitle">为本组成员设置管理员身份。高级管理员可以管理其他管理员。</p><div id="member-choices">'+(rows||'<p class="empty">暂无成员</p>')+'</div>',footer+'<button class="btn btn-primary" data-action="group-roles-save">保存管理员设置</button>');
+      return modal("群组管理员",m.group.name,'<p class="subtitle">为本组成员设置管理员身份。高级管理员可以管理其他管理员。</p>'+largeRosterTools(m)+'<div id="member-choices">'+(rows||'<p class="empty">暂无成员</p>')+'</div>',footer+'<button class="btn btn-primary" data-action="group-roles-save">保存管理员设置</button>');
     }
     if(m.kind==="members"||m.kind==="anchors"){
       const anchor=m.kind==="anchors";
       if(m.loading||m.error)return modal(anchor?"公共成员":"群组成员",m.group.name,
         m.loading?'<div class="loading-table"><span class="spinner"></span>正在读取成员…</div>':'<div class="empty"><h3>读取成员失败</h3><p>'+esc(m.error)+'</p></div>',
         '<button type="button" class="btn" data-action="close-modal">关闭</button>');
-      const rows=(m.users||[]).map(u=>'<div class="status-row">'+entityLink("user",u.id,u.nickname||u.username,false,"@"+u.username+" · ID "+u.id+(!anchor&&rosterRole(m.group,u)>0?" · "+groupRoleLabel(rosterRole(m.group,u)):""),{url:u.avatar})+'<input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+(!anchor&&m.selected.has(Number(u.id))&&protectedGroupMember(m,u)?" disabled":"")+'></div>').join("");
+      const rows=(m.users||[]).map(u=>'<div class="status-row">'+entityLink("user",u.id,u.nickname||u.username,false,"@"+u.username+" · ID "+u.id+(!anchor&&rosterRole(m.group,u)>0?" · "+groupRoleLabel(rosterRole(m.group,u)):""),{url:u.avatar})+'<input style="width:18px;height:18px;accent-color:var(--main)" type="checkbox" name="selected" aria-label="选择用户 '+esc(u.username)+'" value="'+esc(u.id)+'" '+(m.selected.has(Number(u.id))?"checked":"")+(!anchor&&(m.paged||m.selected.has(Number(u.id)))&&protectedGroupMember(m,u)?" disabled":"")+'>'+(m.paged&&anchor?'<span>'+(u.is_anchor?"公共成员":"普通成员")+'</span>':"")+'</div>').join("");
       if(m.readOnly){
         const list=m.users.map(u=>'<div class="status-row">'+entityLink("user",u.id,u.nickname||u.username,false,"@"+u.username+" · ID "+u.id,{url:u.avatar}) +(!anchor&&rosterRole(m.group,u)>0?'<span>'+groupRoleLabel(rosterRole(m.group,u))+'</span>':"")+'</div>').join("");
-        return modal(anchor?"公共成员":"群组成员",m.group.name,list||'<p class="empty">暂无成员</p>','<button class="btn" data-action="close-modal">关闭</button>');
+        return modal(anchor?"公共成员":"群组成员",m.group.name,largeRosterTools(m)+(list||'<p class="empty">暂无成员</p>'),'<button class="btn" data-action="close-modal">关闭</button>');
+      }
+      if(m.paged){
+        const instructions=anchor?"选择成员后，可单独添加或取消公共成员身份。":"选择已有成员可以将其移出群组；通过用户搜索添加新成员。";
+        const form='<form id="member-form">'+(anchor?"":'<div class="field"><label>搜索并添加用户</label>'+multiPicker("manual_ids","user",m.manualIDs||"")+'</div>')+'<div id="member-choices" style="margin-top:12px">'+(rows||'<p class="empty">暂无成员</p>')+'</div></form>';
+        const actions='<button class="btn" data-action="close-modal">关闭</button><button class="btn" data-action="member-remove">'+(anchor?"取消公共成员":"移除选中成员")+'</button><button class="btn btn-primary" data-action="member-add">'+(anchor?"设为公共成员":"添加用户")+'</button>';
+        return modal(anchor?"设置公共成员":"批量管理成员",m.group.name,'<p class="subtitle">'+instructions+'</p>'+largeRosterTools(m)+form,actions);
       }
       const personalHint="";
       const details='<p class="subtitle">'+(anchor?"从本组成员中选择公共成员。组内其他成员可以看到这些账户及其设备。":"当前成员已经勾选。取消勾选可以移除成员，添加新用户后保存即可一次修改多人。")+'</p>'+personalHint+'<div class="field" style="margin-top:20px"><label for="user-filter">筛选已显示的用户</label><input id="user-filter" placeholder="输入用户名或编号"></div><form id="member-form">'+(anchor?"":'<div class="field" style="margin-top:16px"><label>搜索并添加用户</label>'+multiPicker("manual_ids")+'</div>')+'<div id="member-choices" style="margin-top:12px">'+rows+'</div></form>';
@@ -3310,6 +3319,36 @@
     const role=personalGroupRole(m.group),target=rosterRole(m.group,user);
     return target===3||(role===2&&Number(user.id)===Number(state.user?.id))||(role===1&&target>=1);
   }
+  function largeRosterTools(m){
+    if(!m.paged)return "";
+    const max=Math.max(1,Math.ceil(m.total/m.pageSize));
+    const selectable=!m.readOnly&&["members","anchors"].includes(m.kind);
+    const selection=selectable?'<div class="status-row"><span id="group-roster-selection-count" aria-live="polite">已选择 '+esc(m.selected.size)+' 名用户（包含其他页面）</span><button class="btn btn-sm" type="button" data-action="group-roster-clear">清除选择</button></div>':"";
+    return '<div class="field"><label for="group-roster-keyword">搜索群组成员</label><input id="group-roster-keyword" value="'+esc(m.keyword)+'" placeholder="用户名、昵称或编号"><button class="btn btn-sm" type="button" data-action="group-roster-search">搜索</button></div>'+
+      '<div class="status-row"><span>共 '+esc(m.total)+' 名成员 · 第 '+esc(m.page)+' / '+esc(max)+' 页</span><span>'+
+      '<button class="btn btn-sm" type="button" data-action="group-roster-page" data-page="'+(m.page-1)+'" '+(m.page<=1?'disabled':'')+'>上一页</button> '+
+      '<button class="btn btn-sm" type="button" data-action="group-roster-page" data-page="'+(m.page+1)+'" '+(m.page>=max?'disabled':'')+'>下一页</button></span></div>'+selection;
+  }
+  async function loadLargeGroupRoster(m,page=1,keyword=""){
+    if(!m||!m.paged||m.saving)return;
+    const manual=document.getElementById("member-form")?.elements?.manual_ids;
+    if(manual)m.manualIDs=manual.value;
+    const epoch=accountEpoch,sequence=(m.rosterSequence||0)+1;
+    m.rosterSequence=sequence;m.loading=true;m.error="";m.keyword=keyword;
+    const current=()=>state.modal===m&&epoch===accountEpoch&&m.rosterSequence===sequence;
+    render();
+    try{
+      const base=m.personal?"/my/group":"/group";
+      const path=m.kind==="anchors"&&m.readOnly?"/anchors":"/members";
+      const params=new URLSearchParams({group_id:m.group.id,page,page_size:m.pageSize,keyword});
+      const result=await request(base+path+"?"+params.toString());
+      if(!current())return;
+      m.total=Number(result.total)||0;m.page=Number(result.page)||page;
+      m.users=result.users||[];
+      m.roles=new Map(m.users.map(user=>[Number(user.id),m.roleChanges.get(Number(user.id))??rosterRole(m.group,user)]));
+    }catch(e){if(current())m.error=e.message;}
+    if(current()){m.loading=false;render();}
+  }
   async function groupMembers(id,anchor,administrators=false){
     const group=state.rows.find(r=>String(r.id)===String(id));
     if(!group)return;
@@ -3318,7 +3357,13 @@
     if(administrators&&!canManageGroupRoles(group,personal))return;
     const m={kind:administrators?"group-administrators":anchor?"anchors":"members",group,personal,readOnly,loading:true,error:"",selected:new Set(),users:[],roles:new Map()};
     const current=()=>state.modal===m&&epoch===accountEpoch;
-    state.modal=m;render();
+    state.modal=m;
+    if(Number(group.member_count)>500){
+      Object.assign(m,{paged:true,page:1,pageSize:100,total:Number(group.member_count),keyword:"",roleChanges:new Map(),manualIDs:""});
+      await loadLargeGroupRoster(m);
+      return;
+    }
+    render();
     try{
       const rootPath=personal?"/my/group":"/group";
       const selected=await request(rootPath+"/"+(anchor?"anchors":"members")+"?group_id="+encodeURIComponent(id));
@@ -3343,7 +3388,8 @@
   async function saveGroupRoles(){
     const m=state.modal;
     if(m?.kind!=="group-administrators"||m.loading||m.saving||m.error||!canManageGroupRoles(m.group,m.personal))return;
-    const changes=m.users.filter(user=>m.roles.get(Number(user.id))!==rosterRole(m.group,user))
+    const changes=m.paged?[...m.roleChanges].map(([user_id,role])=>({user_id,role})):
+      m.users.filter(user=>m.roles.get(Number(user.id))!==rosterRole(m.group,user))
       .map(user=>({user_id:Number(user.id),role:m.roles.get(Number(user.id))}));
     if(!changes.length){state.modal=null;render();return;}
     const epoch=accountEpoch;
@@ -3365,10 +3411,20 @@
   async function submitMembers(action){
     const m=state.modal,form=document.getElementById("member-form");if(!m||!form||m.loading||m.saving||m.error)return;
     let ids;try{
-      ids=[...new Set([...Array.from(form.querySelectorAll('input[name="selected"]:checked')).map(x=>Number(x.value)),...(m.kind==="anchors"?[]:parseIds(form.elements.manual_ids.value))])];
+      if(m.paged){
+        if(!["add","remove"].includes(action))return;
+        ids=m.kind!=="anchors"&&action==="add"?parseIds(form.elements.manual_ids.value):[...m.selected];
+        ids=[...new Set(ids)];
+        if(!ids.length){toast("请先选择用户",true);return;}
+      }else{
+        ids=[...new Set([...Array.from(form.querySelectorAll('input[name="selected"]:checked')).map(x=>Number(x.value)),...(m.kind==="anchors"?[]:parseIds(form.elements.manual_ids.value))])];
+      }
     }catch(e){toast(e.message,true);return;}
     if(m.readOnly)return;
-    if(action==="remove"&&!window.confirm("确定从群组移除这 "+ids.length+" 名选中成员吗？"))return;
+    if(action==="remove"){
+      const prompt=m.kind==="anchors"?"确定取消所选 "+ids.length+" 名用户的公共成员身份吗？":"确定将所选 "+ids.length+" 名用户移出群组吗？";
+      if(!window.confirm(prompt))return;
+    }
     if(action==="replace"&&!window.confirm("确定将"+(m.kind==="anchors"?"公共成员":"群组成员")+"设为选中的 "+ids.length+" 人吗？"))return;
     const epoch=accountEpoch;
     const buttons=[...(root.querySelector(".drawer-footer")?.querySelectorAll("button")||[])];
@@ -3376,7 +3432,7 @@
     try{
       const base=m.personal?"/my/group":"/group";
       const url=m.kind==="anchors"?base+"/anchors":base+"/members/batch";
-      const payload=m.kind==="anchors"?{group_id:m.group.id,user_ids:ids}:{group_id:m.group.id,user_ids:ids,action};
+      const payload=m.kind==="anchors"&&!m.paged?{group_id:m.group.id,user_ids:ids}:{group_id:m.group.id,user_ids:ids,action};
       await request(url,"POST",payload);
       if(epoch!==accountEpoch||state.modal!==m)return;
       state.modal=null;toast("群组成员已更新");await load();
@@ -4397,6 +4453,23 @@
     }
     if(a==="members"||a==="anchors"||a==="group-administrators"){await groupMembers(el.dataset.id,a==="anchors",a==="group-administrators");return;}
     if(a==="group-roles-save"){await saveGroupRoles();return;}
+    if(a==="group-roster-clear"){
+      const m=state.modal;
+      if(!m?.paged||m.readOnly||m.loading||m.saving||!["members","anchors"].includes(m.kind))return;
+      m.selected.clear();
+      for(const input of root.querySelectorAll?.('#member-choices input[name="selected"]')||[])input.checked=false;
+      const count=document.getElementById("group-roster-selection-count");
+      if(count)count.textContent="已选择 0 名用户（包含其他页面）";
+      return;
+    }
+    if(a==="group-roster-search"||a==="group-roster-page"){
+      const m=state.modal;
+      if(!m?.paged)return;
+      const keyword=a==="group-roster-search"?String(document.getElementById("group-roster-keyword")?.value||"").trim():m.keyword;
+      const page=a==="group-roster-search"?1:Number(el.dataset.page);
+      if(Number.isSafeInteger(page)&&page>=1)await loadLargeGroupRoster(m,page,keyword);
+      return;
+    }
     if(a==="lookup-user"){
       const m=state.modal,field=document.getElementById("lookup-username");
       if(!m?.personal||!field)return;
@@ -4707,13 +4780,23 @@
       clientInstallerFile=el.files?.[0]||null;syncInstallerSource();return;
     }
     if(el.matches('#member-choices select[name="group-role"]')&&state.modal?.kind==="group-administrators"){
-      state.modal.roles.set(Number(el.dataset.userId),Number(el.value));
+      const m=state.modal,id=Number(el.dataset.userId),role=Number(el.value);
+      m.roles.set(id,role);
+      if(m.paged){
+        const user=m.users.find(row=>Number(row.id)===id);
+        if(user&&role===rosterRole(m.group,user))m.roleChanges.delete(id);
+        else if(user)m.roleChanges.set(id,role);
+      }
       return;
     }
     if(el.matches('#member-choices input[name="selected"]') && ["members","anchors"].includes(state.modal?.kind)){
       const id=Number(el.value);
       if(el.checked)state.modal.selected.add(id);
       else state.modal.selected.delete(id);
+      if(state.modal.paged){
+        const count=document.getElementById("group-roster-selection-count");
+        if(count)count.textContent="已选择 "+state.modal.selected.size+" 名用户（包含其他页面）";
+      }
       return;
     }
     if(deviceGroupManager?.handleChange(el))return;
