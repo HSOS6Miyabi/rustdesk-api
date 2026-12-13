@@ -2750,7 +2750,7 @@ test("large group roster requests only a page and exposes incremental management
     }
   };
   await app.open("groups");
-  await app.action("members",{id:"3"});
+  await app.action("members",3);
   const calls=app.calls.filter(x=>x.endpoint==="/group/members");
   assert.equal(calls.length,1);
   assert.equal(new URLSearchParams(calls[0].query).get("page_size"),"100");
