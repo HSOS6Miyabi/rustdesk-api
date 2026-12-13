@@ -52,7 +52,17 @@ func (us *UserService) InfoByOpenid(openid string) *model.User {
 // A local credential remains available when LDAP cannot be reached.
 func (us *UserService) InfoByUsernamePassword(username, password string) *model.User {
 	u := &model.User{}
-	if err := DB.Where("username = ?", username).First(u).Error; err == nil && u.Id != 0 && u.Password != "" {
+	if err := DB.Where("username = ?", username).First(u).Error; errors.Is(err, gorm.ErrRecordNotFound) && strings.TrimSpace(username) != "" {
+		// A previous username or email is accepted only if it identifies a
+		// single account; an exact current username always takes precedence.
+		var matches []model.User
+		query := DB.Where("legacy_login_name = ?", username)
+		if strings.Contains(username, "@") {
+			query = query.Or("LOWER(email) = ?", strings.ToLower(strings.TrimSpace(username)))
+		}
+		if err := query.Limit(2).Find(&matches).Error; err == nil && len(matches) == 1 { u = &matches[0] }
+	} else if err != nil { u = &model.User{} }
+	if u.Id != 0 && u.Password != "" {
 		ok, newHash, verifyErr := utils.VerifyPassword(u.Password, password)
 		if verifyErr == nil && ok {
 			if newHash != "" {
@@ -62,6 +72,7 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 				}
 				u.Password = newHash
 			}
+			if us.CheckUserEnable(u) && ensureAccountUsername(u) != nil { return &model.User{} }
 			return u
 		}
 	}
@@ -136,6 +147,7 @@ func (us *UserService) GenerateToken(u *model.User) string {
 // Login 登录
 func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserToken {
 	if u == nil || u.Id == 0 || llog == nil || !us.CheckUserEnable(u) { return nil }
+	if err := ensureAccountUsername(u); err != nil { return nil }
 	token := us.GenerateToken(u)
 	if token == "" { return nil }
 	ut := &model.UserToken{
@@ -224,9 +236,11 @@ func (us *UserService) CheckUserEnable(u *model.User) bool {
 func (us *UserService) Create(u *model.User) error {
 	if u == nil { return gorm.ErrInvalidData }
 	u.Username = us.formatUsername(u.Username)
-	if len([]rune(u.Username)) < 2 || len([]rune(u.Username)) > 32 {
-		return errors.New("username must contain 2 to 32 characters")
+	if !model.UsableProfileUsername(u.Username) || len([]rune(u.Username)) > 32 {
+		return errors.New("用户名必须包含 2 至 32 个字符，不能使用邮箱或空白字符")
 	}
+	u.Nickname = strings.TrimSpace(u.Nickname)
+	if len([]rune(u.Nickname)) > 100 { return errors.New("真实姓名最多 100 个字符") }
 	if us.IsUsernameExists(u.Username) {
 		return errors.New("UsernameExists")
 	}
@@ -522,39 +536,49 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string, fi
 	profile := *oauthUser
 	profile.Email = strings.ToLower(strings.TrimSpace(profile.Email))
 	if !profile.VerifiedEmail { profile.Email = "" }
-
-	// LDAP synchronization and username availability checks use their own connections.
-	// Complete them before acquiring a transaction connection.
-	if profile.Email != "" && Config != nil && Config.Ldap.Enable {
+	bound, err := us.InfoByOauthIdWithError(op, profile.OpenId)
+	if err != nil { return err, nil }
+	// Preserve the established verified-email account linking policy.
+	if bound == nil && profile.Email != "" && Config != nil && Config.Ldap.Enable {
 		_, err := AllService.LdapService.GetUserInfoByEmailLocal(profile.Email)
 		if err != nil && !errors.Is(err, ErrLdapNotEnabled) && !errors.Is(err, ErrLdapUserNotFound) { return err, nil }
 	}
-	name := us.formatUsername(profile.Username)
-	if name == "" { name = "oauth_" + utils.RandomString(16) }
-	name = us.GenerateUsernameByOauth(name)
+	name := strings.ToLower(strings.TrimSpace(profile.Username))
+	if !model.UsableProfileUsername(name) { name = "" }
+	if name != "" && Config != nil && Config.Ldap.Enable && AllService.LdapService.IsUsernameExists(name) {
+		name = ""
+	}
 	var user model.User
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	err = DB.Transaction(func(tx *gorm.DB) error {
 		provider, err := lockOAuthProvider(tx, op, fingerprint...)
 		if err != nil { return err }
 		var bindings []model.UserThird
 		if err := tx.Where("op = ? AND open_id = ?", op, profile.OpenId).Limit(2).Find(&bindings).Error; err != nil { return err }
 		if len(bindings) > 1 { return errors.New("ambiguous OAuth identity") }
 		if len(bindings) == 1 {
-			if err := tx.First(&user, bindings[0].UserId).Error; err != nil { return err }
+			if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).First(&user, bindings[0].UserId).Error; err != nil { return err }
 			if user.Status != model.COMMON_STATUS_ENABLE { return errors.New("UserDisabled") }
-			return nil
+			if err := syncExternalProfile(tx, &user, name, profile.Name); err != nil { return err }
+			return tx.Model(&bindings[0]).Updates(map[string]interface{}{"username":profile.Username,"name":profile.Name}).Error
 		}
 		if provider.AutoRegister == nil || !*provider.AutoRegister { return errors.New("OauthRegisterFailed") }
 		if profile.Email != "" {
 			var matches []model.User
-			if err := tx.Where("LOWER(email) = ?", profile.Email).Limit(2).Find(&matches).Error; err != nil { return err }
+			if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("LOWER(email) = ?", profile.Email).Limit(2).Find(&matches).Error; err != nil { return err }
 			if len(matches) > 1 { return errors.New("ambiguous OAuth email") }
 			if len(matches) == 1 { user = matches[0] }
 		}
 		if user.Id == 0 {
-			user = model.User{Username: name, GroupId: 1}
+			available, err := profileUsernameAvailable(tx, name, 0)
+			if err != nil { return err }
+			if !available { name, err = temporaryProfileUsername(tx); if err != nil { return err } }
+			user = model.User{Username:name, GroupId:1}
 			profile.ToUser(&user, false)
+			user.Nickname = externalRealName(profile.Name)
 			if err := tx.Create(&user).Error; err != nil { return err }
+		} else {
+			if user.Status != model.COMMON_STATUS_ENABLE { return errors.New("UserDisabled") }
+			if err := syncExternalProfile(tx, &user, name, profile.Name); err != nil { return err }
 		}
 		return bindOAuthUserTx(tx, user.Id, &profile, provider)
 	})
@@ -613,7 +637,7 @@ func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
 }
 
 // Register 注册, 如果用户名已存在则返回nil
-func (us *UserService) Register(username string, email string, password string, status model.StatusCode) *model.User {
+func (us *UserService) Register(username string, email string, password string, status model.StatusCode, nickname ...string) *model.User {
 	u := &model.User{
 		Username: username,
 		Email:    email,
@@ -621,6 +645,7 @@ func (us *UserService) Register(username string, email string, password string, 
 		GroupId:  1,
 		Status:   status,
 	}
+	if len(nickname) > 0 { u.Nickname = nickname[0] }
 	err := us.Create(u)
 	if err != nil {
 		return nil
@@ -724,9 +749,8 @@ func (us *UserService) IsUsernameExists(username string) bool {
 }
 
 func (us *UserService) IsUsernameExistsLocal(username string) bool {
-	u := &model.User{}
-	DB.Where("username = ?", username).First(u)
-	return u.Id != 0
+	available, err := profileUsernameAvailable(DB, username, 0)
+	return err != nil || !available
 }
 
 func (us *UserService) IsEmailExistsLdap(email string) bool {

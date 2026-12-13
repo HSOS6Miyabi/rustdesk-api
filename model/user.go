@@ -1,5 +1,11 @@
 package model
 
+import (
+	"regexp"
+	"strings"
+	"unicode"
+)
+
 type User struct {
 	IdModel
 	Username string `json:"username" gorm:"default:'';not null;uniqueIndex"`
@@ -7,6 +13,8 @@ type User struct {
 	// Email	string     	`json:"email" `
 	Password string     `json:"-" gorm:"default:'';not null;"`
 	Nickname string     `json:"nickname" gorm:"default:'';not null;"`
+	LDAPIdentity *string `json:"-" gorm:"size:64;uniqueIndex"`
+	LegacyLoginName string `json:"-" gorm:"default:'';not null;index"`
 	Avatar   string     `json:"avatar" gorm:"default:'';not null;"`
 	GroupId  uint       `json:"group_id" gorm:"default:0;not null;index"`
 	IsAdmin  *bool      `json:"is_admin" gorm:"default:0;not null;"`
@@ -34,3 +42,28 @@ var UserRouteNames = []string{
 	"MyTagList", "MyAddressBookList", "MyInfo", "MyAddressBookCollection", "MyPeer", "MyShareRecordList", "MyLoginLog",
 }
 var AdminRouteNames = []string{"*"}
+
+var generatedProfileUsername = regexp.MustCompile("(?i)^(oauth_|account_)[a-z0-9]{16,}$")
+
+// UsableProfileUsername applies to newly selected usernames. Existing names
+// remain valid login identifiers until explicitly changed.
+func UsableProfileUsername(value string) bool {
+	if n := len([]rune(value)); n < 2 || n > 64 {
+		return false
+	}
+	if generatedProfileUsername.MatchString(value) {
+		return false
+	}
+	for _, ch := range value {
+		if ch == '@' || unicode.IsSpace(ch) || unicode.IsControl(ch) {
+			return false
+		}
+	}
+	return true
+}
+
+func (u *User) NeedsProfileCompletion() bool {
+	if u == nil { return false }
+	name := strings.TrimSpace(u.Username)
+	return name == "" || strings.Contains(name, "@") || generatedProfileUsername.MatchString(name)
+}

@@ -330,14 +330,12 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 				return
 			}
 
-			//自动注册
-			err, user = service.AllService.UserService.RegisterByOauth(oauthUser, op, oauthCache.ProviderFingerprint)
-			if err != nil {
-				renderOAuthResult(c, false, gin.H{
-					"message": err.Error(),
-				})
-				return
-			}
+		}
+		// Synchronize the profile for both newly registered and bound accounts.
+		err, user = service.AllService.UserService.RegisterByOauth(oauthUser, op, oauthCache.ProviderFingerprint)
+		if err != nil {
+			renderOAuthResult(c, false, gin.H{"message": err.Error()})
+			return
 		}
 		if user == nil || user.Id == 0 || !service.AllService.UserService.CheckUserEnable(user) {
 			renderOAuthResult(c, false, gin.H{"message": "UserDisabled"})

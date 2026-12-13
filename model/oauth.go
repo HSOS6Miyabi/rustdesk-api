@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -131,21 +132,75 @@ type OidcUser struct {
 	Sub               string `json:"sub"`
 	VerifiedEmail     bool   `json:"email_verified"`
 	PreferredUsername string `json:"preferred_username"`
+	Username          string `json:"username"`
+	Login             string `json:"login"`
+	UID               string `json:"uid"`
+	UniqueName        string `json:"unique_name"`
+	DisplayName       string `json:"displayName"`
+	DisplayNameAlt    string `json:"display_name"`
+	GivenName         string `json:"given_name"`
+	FamilyName        string `json:"family_name"`
 	Picture           string `json:"picture"`
 }
 
+// UnmarshalJSON tolerates non-string vendor extensions without weakening
+// validation of the standard identity claims.
+func (ou *OidcUser) UnmarshalJSON(data []byte) error {
+	var core struct {
+		OauthUserBase
+		Sub string `json:"sub"`
+		VerifiedEmail bool `json:"email_verified"`
+		PreferredUsername string `json:"preferred_username"`
+		Picture string `json:"picture"`
+	}
+	if err := json.Unmarshal(data, &core); err != nil { return err }
+	*ou = OidcUser{OauthUserBase:core.OauthUserBase, Sub:core.Sub, VerifiedEmail:core.VerifiedEmail, PreferredUsername:core.PreferredUsername, Picture:core.Picture}
+	var claims map[string]json.RawMessage
+	if err := json.Unmarshal(data, &claims); err != nil { return err }
+	for key, target := range map[string]*string{
+		"username":&ou.Username, "login":&ou.Login, "uid":&ou.UID, "unique_name":&ou.UniqueName,
+		"displayName":&ou.DisplayName, "display_name":&ou.DisplayNameAlt, "given_name":&ou.GivenName, "family_name":&ou.FamilyName,
+	} {
+		if raw, ok := claims[key]; ok { _ = json.Unmarshal(raw, target) }
+	}
+	return nil
+}
+
+// MergeMissingProfile uses the verified ID token as a fallback for claims
+// omitted by UserInfo. Subject verification is performed by the caller.
+func (ou *OidcUser) MergeMissingProfile(token OidcUser) {
+	if ou.Email == "" { ou.Email, ou.VerifiedEmail = token.Email, token.VerifiedEmail }
+	for _, pair := range []struct { target *string; fallback string }{
+		{&ou.PreferredUsername, token.PreferredUsername},
+		{&ou.Username, token.Username}, {&ou.Login, token.Login},
+		{&ou.UID, token.UID}, {&ou.UniqueName, token.UniqueName},
+		{&ou.Name, token.Name}, {&ou.DisplayName, token.DisplayName},
+		{&ou.DisplayNameAlt, token.DisplayNameAlt}, {&ou.GivenName, token.GivenName},
+		{&ou.FamilyName, token.FamilyName}, {&ou.Picture, token.Picture},
+	} {
+		if strings.TrimSpace(*pair.target) == "" { *pair.target = pair.fallback }
+	}
+	if !UsableProfileUsername(strings.TrimSpace(ou.PreferredUsername)) &&
+		UsableProfileUsername(strings.TrimSpace(token.PreferredUsername)) {
+		ou.PreferredUsername = token.PreferredUsername
+	}
+}
+
 func (ou *OidcUser) ToOauthUser() *OauthUser {
-	var username string
-	// 使用 PreferredUsername，如果不存在，降级到 Email 前缀
-	if ou.PreferredUsername != "" {
-		username = ou.PreferredUsername
-	} else {
-		username = strings.ToLower(ou.Email)
+	var username, name string
+	for _, candidate := range []string{ou.PreferredUsername, ou.Username, ou.Login, ou.UID, ou.UniqueName} {
+		if value := strings.TrimSpace(candidate); UsableProfileUsername(value) {
+			username = value
+			break
+		}
+	}
+	for _, candidate := range []string{ou.Name, ou.DisplayName, ou.DisplayNameAlt, strings.TrimSpace(ou.GivenName+" "+ou.FamilyName)} {
+		if name = strings.TrimSpace(candidate); name != "" { break }
 	}
 
 	return &OauthUser{
 		OpenId:        ou.Sub,
-		Name:          ou.Name,
+		Name:          name,
 		Username:      username,
 		Email:         ou.Email,
 		VerifiedEmail: ou.VerifiedEmail,

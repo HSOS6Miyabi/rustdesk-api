@@ -381,6 +381,7 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 	profile, isOIDC := userData.(*model.OidcUser)
 	if isOIDC && (!ok || rawIDToken == "") { return errors.New("IdTokenVerifyError"), nil }
 	var subject string
+	var tokenProfile model.OidcUser
 	if ok && rawIDToken != "" {
 		// 验证 ID Token
 		v := provider.Verifier(&oidc.Config{ClientID: oauthConfig.ClientID})
@@ -390,6 +391,9 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 			return errors.New("IdTokenVerifyError"), nil
 		}
 		subject = idToken.Subject
+		if isOIDC {
+			if err2 := idToken.Claims(&tokenProfile); err2 != nil { return errors.New("IDTokenClaimsError"), nil }
+		}
 		if nonce != "" {
 			// 验证 nonce
 			var claims struct {
@@ -409,6 +413,11 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 
 	// 获取用户信息
 	client = oauthConfig.Client(ctx, token)
+	if isOIDC && provider.UserInfoEndpoint() == "" {
+		if subject == "" || tokenProfile.Sub != subject { return errors.New("IdTokenVerifyError"), nil }
+		*profile = tokenProfile
+		return nil, client
+	}
 	resp, err := client.Get(provider.UserInfoEndpoint())
 	if err != nil {
 		Logger.Warn("failed getting user info: ", err)
@@ -427,7 +436,10 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 		return errors.New("DecodeOauthUserInfoError"), nil
 	}
 
-	if isOIDC && (subject == "" || profile.Sub != subject) { return errors.New("IdTokenVerifyError"), nil }
+	if isOIDC {
+		if subject == "" || profile.Sub != subject { return errors.New("IdTokenVerifyError"), nil }
+		profile.MergeMissingProfile(tokenProfile)
+	}
 	return nil, client
 }
 
