@@ -66,11 +66,10 @@ func InviteUser(email string,groupID,inviterID uint,days int)error{
 func AcceptUserInvitation(raw,username,nickname,password string) error{
 	username=strings.ToLower(strings.TrimSpace(username))
 	nickname=strings.TrimSpace(nickname)
-	if len(raw)!=43||!invitationUsername.MatchString(username)||
+	if len(raw)!=43||!invitationUsername.MatchString(username)||!model.UsableProfileUsername(username)||
 		len(password)<8||len(password)>72||len([]rune(nickname))>100{
 		return errors.New("invalid account details or invitation")
 	}
-	if nickname==""{nickname=username}
 	secret,err:=utils.EncryptPassword(password)
 	if err!=nil{return err}
 	now:=time.Now().Unix()
@@ -85,7 +84,7 @@ func AcceptUserInvitation(raw,username,nickname,password string) error{
 		}
 		var existing int64
 		if err:=tx.Model(&model.User{}).
-			Where("email = ? OR username = ?",invitation.Email,username).
+			Where("email = ? OR LOWER(username) = ? OR LOWER(legacy_login_name) = ?",invitation.Email,username,username).
 			Count(&existing).Error;err!=nil{return err}
 		if existing!=0{return errors.New("email or username is already registered")}
 		result:=tx.Model(&model.UserInvitation{}).

@@ -107,6 +107,7 @@ func UserBind(rg *gin.RouterGroup) {
 	{
 		cont := &admin.User{}
 		aR.GET("/current", cont.Current)
+		aR.POST("/profile", cont.UpdateProfile)
 		aR.POST("/avatar", (&admin.Avatar{}).Upload)
 		aR.DELETE("/avatar", (&admin.Avatar{}).Remove)
 		aR.POST("/changeCurPwd", cont.ChangeCurPwd)

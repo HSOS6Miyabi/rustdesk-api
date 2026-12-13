@@ -270,6 +270,32 @@ func (ct *User) Current(c *gin.Context) {
 	responseLoginSuccess(c, u, t)
 }
 
+// UpdateProfile changes only the authenticated account's profile.
+func (ct *User) UpdateProfile(c *gin.Context) {
+	var input struct {
+		Username string `json:"username" binding:"required"`
+		Nickname string `json:"nickname"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		response.Fail(c, 101, "请输入有效的用户名")
+		return
+	}
+	current := service.AllService.UserService.CurUser(c)
+	if current == nil || current.Id == 0 {
+		response.Fail(c, 403, "请先登录")
+		return
+	}
+	user, err := service.AllService.UserService.UpdateOwnProfile(current.Id, input.Username, input.Nickname)
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	payload := &adResp.LoginPayload{}
+	payload.FromUser(user)
+	payload.RouteNames = service.AllService.UserService.RouteNames(user)
+	response.Success(c, payload)
+}
+
 // ChangeCurPwd 修改当前用户密码
 // @Tags 用户
 // @Summary 修改当前用户密码
@@ -403,7 +429,7 @@ func (ct *User) Register(c *gin.Context) {
 		regStatus = model.COMMON_STATUS_ENABLE
 	}
 
-	u := service.AllService.UserService.Register(f.Username, f.Email, f.Password, regStatus)
+	u := service.AllService.UserService.Register(f.Username, f.Email, f.Password, regStatus, f.Nickname)
 	if u == nil || u.Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
 		return

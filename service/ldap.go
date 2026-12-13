@@ -1,7 +1,9 @@
 package service
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/config"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -47,6 +50,8 @@ type LdapUser struct {
 	Email           string
 	FirstName       string
 	LastName        string
+	DisplayName     string
+	Identity        string
 	MemberOf        []string
 	EnableAttrValue string
 	Enabled         bool
@@ -54,6 +59,7 @@ type LdapUser struct {
 
 // Name returns the full name of an LDAP user.
 func (lu *LdapUser) Name() string {
+	if name := strings.TrimSpace(lu.DisplayName); name != "" { return name }
 	return strings.TrimSpace(fmt.Sprintf("%s %s", lu.FirstName, lu.LastName))
 }
 
@@ -141,6 +147,9 @@ func (ls *LdapService) Authenticate(username, password string) (*model.User, err
 		return nil, ErrLdapPasswordNotMatch
 	}
 	ldapUser, err := ls.GetUserInfoByUsernameLdap(username)
+	if errors.Is(err, ErrLdapUserNotFound) && strings.Contains(username, "@") {
+		ldapUser, err = ls.GetUserInfoByEmailLdap(username)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -198,36 +207,72 @@ func (ls *LdapService) isUserInGroup(cfg *config.Ldap, ldapUser *LdapUser, group
 // If the user exists and Ldap.Sync is enabled, it updates local info.
 func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.User, error) {
 	userService := &UserService{}
-	if lu == nil || strings.TrimSpace(lu.Username) == "" {
+	if lu == nil || (strings.TrimSpace(lu.Username) == "" && strings.TrimSpace(lu.Email) == "" && lu.Identity == "") {
 		return nil, ErrLdapUserNotFound
 	}
 	localUser := &model.User{}
-	err := DB.Where("username = ?", lu.Username).First(localUser).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
+	err := gorm.ErrRecordNotFound
+	var identity *string
+	if lu.Identity != "" {
+		digest := sha256.Sum256([]byte(strings.TrimSpace(cfg.Url)+"\x00"+strings.ToLower(strings.TrimSpace(cfg.BaseDn))+"\x00"+lu.Identity))
+		key := hex.EncodeToString(digest[:])
+		identity = &key
+		err = DB.Where("ldap_identity = ?", key).First(localUser).Error
 	}
+	// Preserve the previous exact-username association for existing installations.
+	if errors.Is(err, gorm.ErrRecordNotFound) && strings.TrimSpace(lu.Username) != "" {
+		err = DB.Where("username = ?", lu.Username).First(localUser).Error
+	}
+	// An older passwordless, non-administrator account containing only an
+	// email can be associated if its email uniquely matches the directory.
+	if errors.Is(err, gorm.ErrRecordNotFound) && strings.TrimSpace(lu.Email) != "" {
+		var matches []model.User
+		if e := DB.Where("LOWER(email) = ?", strings.ToLower(strings.TrimSpace(lu.Email))).Limit(2).Find(&matches).Error; e != nil { return nil, e }
+		if len(matches) == 1 && matches[0].NeedsProfileCompletion() && matches[0].Password == "" && !userService.IsAdmin(&matches[0]) && matches[0].LDAPIdentity == nil {
+			*localUser = matches[0]
+			err = nil
+		}
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) { return nil, err }
+	if localUser.LDAPIdentity != nil && identity != nil && *localUser.LDAPIdentity != *identity {
+		return nil, errors.New("LDAP identity does not match the existing account")
+	}
+	name := strings.ToLower(strings.TrimSpace(lu.Username))
+	if !model.UsableProfileUsername(name) { name = "" }
 	isAdmin := ls.isUserAdmin(cfg, lu)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		newUser := lu.ToUser(nil)
-		// Typically, you don’t store LDAP user passwords locally.
-		// If needed, you can set a random password here.
-		newUser.IsAdmin = &isAdmin
+		newUser.IsAdmin, newUser.LDAPIdentity = &isAdmin, identity
 		newUser.GroupId = 1
-		if err := DB.Create(newUser).Error; err != nil {
-			return nil, errors.Join(ErrLdapCreateUserFailed, err)
-		}
+		newUser.Nickname = externalRealName(lu.Name())
+		if err := DB.Transaction(func(tx *gorm.DB) error {
+			available, err := profileUsernameAvailable(tx, name, 0)
+			if err != nil { return err }
+			if !available { name, err = temporaryProfileUsername(tx); if err != nil { return err } }
+			newUser.Username = name
+			return tx.Create(newUser).Error
+		}); err != nil { return nil, errors.Join(ErrLdapCreateUserFailed, err) }
 		return newUser, nil
 	}
-
-	// If the user already exists and sync is enabled, update local info
-	if cfg.User.Sync {
-		lu.ToUser(localUser)
-		localUser.IsAdmin = &isAdmin
-		if err := userService.Update(localUser, "email", "nickname", "is_admin", "status"); err != nil {
-			return nil, err
+	// Refresh profile fields independently of the optional privilege/status sync.
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		var current model.User
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).First(&current, localUser.Id).Error; err != nil { return err }
+		if current.LDAPIdentity != nil && identity != nil && *current.LDAPIdentity != *identity { return errors.New("LDAP identity does not match the existing account") }
+		if err := syncExternalProfile(tx, &current, name, lu.Name()); err != nil { return err }
+		if current.LDAPIdentity == nil && identity != nil {
+			if err := tx.Model(&current).Update("ldap_identity", identity).Error; err != nil { return err }
+			current.LDAPIdentity = identity
 		}
+		*localUser = current
+		return nil
+	}); err != nil { return nil, err }
+	if cfg.User.Sync {
+		localUser.Email = lu.Email
+		localUser.IsAdmin = &isAdmin
+		if lu.Enabled { localUser.Status = model.COMMON_STATUS_ENABLE } else { localUser.Status = model.COMMON_STATUS_DISABLED }
+		if err := userService.Update(localUser, "email", "is_admin", "status"); err != nil { return nil, err }
 	}
-
 	return localUser, nil
 }
 
@@ -367,6 +412,7 @@ func (ls *LdapService) buildUserAttributes(cfg *config.Ldap) []string {
 		ls.fieldEmail(cfg),
 		ls.fieldFirstName(cfg),
 		ls.fieldLastName(cfg),
+		"displayName", "entryUUID", "objectGUID",
 		ls.fieldMemberOf(),
 		ls.fieldUserEnableAttr(cfg),
 	}
@@ -380,8 +426,14 @@ func (ls *LdapService) userResultToLdapUser(cfg *config.Ldap, entry *ldap.Entry)
 		Email:           entry.GetAttributeValue(ls.fieldEmail(cfg)),
 		FirstName:       entry.GetAttributeValue(ls.fieldFirstName(cfg)),
 		LastName:        entry.GetAttributeValue(ls.fieldLastName(cfg)),
+		DisplayName:     entry.GetAttributeValue("displayName"),
 		MemberOf:        entry.GetAttributeValues(ls.fieldMemberOf()),
 		EnableAttrValue: entry.GetAttributeValue(ls.fieldUserEnableAttr(cfg)),
+	}
+	if value := entry.GetAttributeValue("entryUUID"); value != "" {
+		lu.Identity = "uuid:" + strings.ToLower(value)
+	} else if value := entry.GetRawAttributeValue("objectGUID"); len(value) > 0 {
+		lu.Identity = "guid:" + hex.EncodeToString(value)
 	}
 	// Check if the user is enabled based on the LDAP configuration
 	ls.isUserEnabled(cfg, lu)

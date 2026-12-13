@@ -12,6 +12,7 @@ type LoginPayload struct {
 	RouteNames []string `json:"route_names"`
 	Nickname   string   `json:"nickname"`
 	HasLocalPassword bool `json:"has_local_password"`
+	ProfileCompletionRequired bool `json:"profile_completion_required"`
 }
 
 func (lp *LoginPayload) FromUser(user *model.User) {
@@ -22,6 +23,7 @@ func (lp *LoginPayload) FromUser(user *model.User) {
 	lp.Avatar = user.AvatarURL()
 	lp.Nickname = user.Nickname
 	lp.HasLocalPassword = user.Password != ""
+	lp.ProfileCompletionRequired = user.NeedsProfileCompletion()
 }
 
 type UserOauthItem struct {

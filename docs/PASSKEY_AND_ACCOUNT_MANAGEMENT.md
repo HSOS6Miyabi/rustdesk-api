@@ -1,6 +1,12 @@
 # 个人账户与 Passkey 登录
 
-登录 `/_admin/`，打开“账户 → 个人设置”，可以查看账户名称、昵称和邮箱，并管理本地密码、双重认证、邮箱登录验证及 Passkey。SSO、LDAP 和普通账户都可以使用这些功能。桌面端会根据窗口宽度排列卡片，手机端自动显示单列布局。
+登录 `/_admin/`，打开“账户 → 个人设置”，可以查看用户名、真实姓名（昵称）和邮箱，并管理本地密码、双重认证、邮箱登录验证及 Passkey。SSO、LDAP 和普通账户都可以使用这些功能。桌面端会根据窗口宽度排列卡片，手机端自动显示单列布局。
+
+## 用户名与真实姓名
+
+注册和接受邀请时必须填写用户名，真实姓名可留空。真实姓名与 RustDesk 客户端的 `display_name` 及数据库的 `nickname` 对应。用户可在个人设置中修改真实姓名；历史账户缺少用户名、使用邮箱或自动生成的临时用户名时，登录管理控制台会提示设置正式用户名。修改后的原用户名及邮箱仍可作为唯一匹配账户的登录标识，当前用户名优先匹配。
+
+OIDC 优先读取 `preferred_username`，兼容 `username`、`login`、`uid` 和 `unique_name`；真实姓名优先读取 `name`，兼容 `displayName`、`display_name` 及姓名分项。UserInfo 缺少的资料可从已验证的 ID Token 补充。LDAP 优先读取 `displayName`，再使用配置的姓与名属性。再次登录时自动更新有值的资料；若提供方未返回可用的用户名或真实姓名，则保留已有资料。用户名冲突时保留当前账户的名称。LDAP 的权限、状态和邮箱同步仍遵循原有同步配置。
 
 ## 设置本地备用密码
 
@@ -46,7 +52,8 @@ Passkey 需要通过 HTTPS 使用。本机开发时允许通过 `localhost` 或 
 | POST | `/api/admin/passkey/login/finish` | 验证 Passkey 并登录 |
 | POST | `/api/admin/user/update` | 管理员修改用户资料 |
 | POST | `/api/admin/user/changePwd` | 管理员重设用户密码 |
-| GET | `/api/admin/user/current` | 返回当前用户资料和 `has_local_password` 字段 |
+| GET | `/api/admin/user/current` | 返回当前用户资料、`has_local_password` 和 `profile_completion_required` 字段 |
+| POST | `/api/admin/user/profile` | 设置尚未补全的用户名及本人的真实姓名 |
 | POST | `/api/admin/user/changeCurPwd` | 为本人首次设置本地密码或修改已有密码 |
 | POST | `/api/admin/user/mfa/reset` | 管理员清除用户双重认证 |
 
