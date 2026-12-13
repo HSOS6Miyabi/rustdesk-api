@@ -3767,10 +3767,15 @@ test("operation messages leave drawer and page actions usable across viewport si
       assert.equal(await region.locator(".toast-message").textContent(),longMessage);
       assert.equal(await name.inputValue(),"消息测试分组");
       await assertMessageRegionAndButton(page,region,submit);
+      await region.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+      assert.ok(await region.evaluate(node=>node.scrollTop>0),"long error must be scrollable");
       await submit.click();
       await region.getByText("（重复 2 次）",{exact:false}).waitFor();
+      assert.equal(await region.evaluate(node=>node.scrollTop),0,"new feedback must be readable");
+      await region.evaluate(node=>{node.scrollTop=node.scrollHeight;});
       await submit.click();
       await region.getByText("请检查群组名称",{exact:true}).waitFor();
+      assert.equal(await region.evaluate(node=>node.scrollTop),0,"latest error must be visible");
       assert.equal(await region.locator(".toast").count(),2);
       await assertMessageRegionAndButton(page,region,submit);
       const bounds=await region.evaluate(node=>({height:node.getBoundingClientRect().height,viewport:innerHeight,overflow:document.documentElement.scrollWidth>innerWidth+2}));

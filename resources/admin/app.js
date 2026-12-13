@@ -622,7 +622,11 @@
         throw error;
       }
       return data.data===undefined?data:data.data;
-    }catch(e){if(e.name==="AbortError")throw Error("请求超时");throw e;}finally{clearTimeout(timer);}
+    }catch(e){
+      if(epoch!==accountEpoch)throw Error("登录状态已变更");
+      if(e.name==="AbortError")throw Error("请求超时");
+      throw e;
+    }finally{clearTimeout(timer);}
   }
   const toastDurations={success:3000,info:4000,warning:8000,error:0};
   const toastPriority={success:0,info:1,warning:2,error:3};
@@ -761,6 +765,7 @@
     });
     const moved=toastRegion.parentElement!==host.parent||toastRegion.nextElementSibling!==host.before;
     if(moved)host.parent.insertBefore(toastRegion,host.before);
+    if(reveal&&!toastRegion.contains(focused))toastRegion.scrollTop=0;
     if(scope==="login"&&(moved||reveal)){
       // Login uses document scrolling. Reveal the message immediately after
       // the submit button, keeping both in view whenever the viewport fits.

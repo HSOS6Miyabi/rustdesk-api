@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "app.js"), "utf8")
-  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker,sendCommand,isValidIP,loadPageReferences,toast,toastMessages,toastScope,syncToastRegion,dismissToast,setAccountToken}; bootstrap().catch");
+  .replace("  bootstrap().catch", "  window.testHooks={state,load,saveEditor,lookupPicker,sendCommand,isValidIP,loadPageReferences,toast,toastMessages,toastScope,syncToastRegion,dismissToast,setAccountToken,request}; bootstrap().catch");
 
 function storage(initial = {}) {
   const entries = new Map(Object.entries(initial));
@@ -2882,4 +2882,17 @@ test("operation messages follow the active dialog and clear on account change",a
   assert.equal(toastMessages.size,0);
   toast("登录状态已变更",true);
   assert.equal(toastMessages.size,0);
+});
+
+test("operation messages ignore failed requests from a previous account",async()=>{
+  const app=createConsole(true);await app.settle();
+  let reject;
+  app.behavior.beforeRequest=endpoint=>endpoint==="/user/list"?new Promise((_,fail)=>{reject=fail;}):undefined;
+  const pending=app.hooks.request("/user/list").catch(error=>app.hooks.toast(error.message,true));
+  await app.settle();
+  assert.equal(typeof reject,"function");
+  app.hooks.setAccountToken("different-account");
+  reject(new Error("Previous account request failed"));
+  await pending;
+  assert.equal(app.hooks.toastMessages.size,0);
 });
