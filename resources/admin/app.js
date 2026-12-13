@@ -69,11 +69,11 @@
     addressbooks: {name:"地址簿",icon:"book",section:"工作空间",endpoint:"address_book",search:"keyword",columns:[["id","设备 ID"],["alias","备注"],["hostname","主机名"],["username","登录账户"],["platform","平台"]],fields:[["id","设备 ID","text",true],["alias","备注"],["hostname","主机名"],["username","登录账户"],["password","连接密码","password"],["platform","平台"],["user_id","所有者 ID","number"],["collection_id","地址簿 ID","number"],["forceAlwaysRelay","强制使用中继","checkbox"]]},
     collections: {name:"地址簿分类",icon:"folder",section:"工作空间",endpoint:"address_book_collection",search:"keyword",columns:[["id","编号"],["name","分类名称"],["user_id","所有者 ID"],["created_at","创建时间"]],fields:[["name","名称","text",true],["user_id","所有者 ID","number",true]]},
     tags: {name:"设备标签",icon:"tag",section:"工作空间",endpoint:"tag",columns:[["id","编号"],["name","标签名称"],["color","颜色"],["collection_id","地址簿 ID"],["created_at","创建时间"]],fields:[["name","名称","text",true],["color","颜色","color",true],["user_id","所有者 ID","number"],["collection_id","地址簿 ID","number"]]},
-    mygroups: {name:"我的群组",icon:"layers",section:"个人管理",endpoint:"my/group",columns:[["id","编号"],["name","群组名称"],["type","分组类型"],["personal_role","我的角色"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
-    groups: {name:"用户分组",icon:"layers",section:"成员管理",endpoint:"group",admin:true,columns:[["id","编号"],["name","分组名称"],["type","分组类型"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["owner_user_id","创建者"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
+    mygroups: {name:"我的群组",icon:"layers",section:"个人管理",endpoint:"my/group",search:"keyword",columns:[["id","编号"],["name","群组名称"],["type","分组类型"],["personal_role","我的角色"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
+    groups: {name:"用户分组",icon:"layers",section:"成员管理",endpoint:"group",search:"keyword",admin:true,columns:[["id","编号"],["name","分组名称"],["type","分组类型"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["owner_user_id","创建者"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
     users: {name:"用户账户",icon:"users",section:"成员管理",endpoint:"user",admin:true,search:"keyword",columns:[["id","编号"],["username","用户名"],["nickname","昵称"],["email","邮箱"],["group_id","主要分组"],["device_count","设备数"],["is_admin","账户类型"],["status","状态"],["created_at","创建时间"]],fields:[["username","用户名","text",true],["password","初始密码","password",true],["nickname","昵称"],["email","邮箱","email"],["group_id","主要分组 ID","number",true],["is_admin","管理员","checkbox"],["status","账户状态","status"],["remark","备注","textarea"]]},
     deployed: {name:"设备部署记录",icon:"monitor",section:"设备管理",endpoint:"device_deployment",admin:true,readonly:true,columns:[["id","编号"],["device_id","设备 ID"],["owner_user_id","部署账户 ID"],["status","部署状态"],["created_at","部署时间"]]},
-    devicegroups: {name:"设备分组",icon:"grid",section:"设备管理",endpoint:"device_group",admin:true,columns:[["id","编号"],["name","名称"],["device_count","设备数"],["policy_name","安全策略"],["control_role_name","控制角色"],["created_at","创建时间"]],fields:[["name","名称","text",true]]},
+    devicegroups: {name:"设备分组",icon:"grid",section:"设备管理",endpoint:"device_group",search:"keyword",admin:true,columns:[["id","编号"],["name","名称"],["device_count","设备数"],["policy_name","安全策略"],["control_role_name","控制角色"],["created_at","创建时间"]],fields:[["name","名称","text",true]]},
     oauth: {name:"OIDC / SSO",icon:"key",section:"系统管理",endpoint:"oauth",admin:true,columns:[["id","编号"],["display_name","显示名称"],["op","认证标识"],["oauth_type","类型"],["issuer","颁发者"],["auto_group_ids","自动加入分组"],["auto_register","自动注册"],["pkce_enable","PKCE"],["created_at","创建时间"]],fields:[["display_name","登录按钮名称"],["op","认证标识"],["oauth_type","登录类型","oauth_type",true],["issuer","Issuer URL"],["scopes","Scopes"],["client_id","Client ID","text",true],["client_secret","Client Secret","password",true],["auto_register","允许自动注册","checkbox"],["auto_group_ids","自动加入的用户分组"],["pkce_enable","启用 PKCE","checkbox"],["pkce_method","PKCE 方法"]]},
     trash: {name:"地址簿回收站",icon:"book",section:"个人管理",endpoint:"my/address_book/trash",readonly:true,columns:[["id","设备 ID"],["alias","别名"],["hostname","主机名"],["collection_id","地址簿编号"],["deleted_at","删除时间"]]},
     myRules: {name:"我的地址簿共享规则",icon:"shield",section:"个人管理",endpoint:"my/address_book_collection_rule",columns:[["id","编号"],["collection_id","地址簿 ID"],["type","分享对象"],["to_id","对象 ID"],["rule","权限"]],fields:[["collection_id","地址簿 ID","number",true],["type","对象类型","rule_type",true],["to_id","对象 ID（所有用户填 0）","number",true],["rule","权限级别","rule",true]]},
@@ -451,7 +451,8 @@
         kind==="collection"&&!state.isAdmin?"/my/address_book_collection/list":source.path;
       const pending=(async()=>{
         try{
-          const data=await request(path+"?page=1&page_size=200");
+          const groupReference=kind==="user_group"||kind==="device_group";
+          const data=await request(path+"?page=1&page_size=200"+(groupReference?"&summary=0":""));
           const rows=Array.isArray(data)?data:data?.list||[];
           if(epoch!==accountEpoch||cache!==state.referenceLoaded)return;
           state.referenceRows[kind]=rows;
@@ -1166,7 +1167,7 @@
       if(k==="overview"){
         const reqs=[request(endpoint(state.isAdmin?"devices":"mydevices")+"/list?page=1&page_size=5&sort_by=last_online_time&sort_dir=desc")];
         reqs.push(state.isAdmin?request("/user/list?page=1&page_size=1"):request("/my/address_book/list?page=1&page_size=1"));
-        reqs.push(state.isAdmin?request("/group/list?page=1&page_size=1"):request("/contact/list"));
+        reqs.push(state.isAdmin?request("/group/list?page=1&page_size=1&summary=0"):request("/contact/list"));
         const out=await Promise.allSettled(reqs);
         const val=i=>out[i].status==="fulfilled"?out[i].value:{};
         const contacts=val(2);

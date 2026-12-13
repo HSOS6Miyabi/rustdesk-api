@@ -2758,3 +2758,16 @@ test("large group roster requests only a page and exposes incremental management
   assert.match(app.root.innerHTML,/member-add/);
   assert.doesNotMatch(app.root.innerHTML,/member-replace/);
 });
+
+test("group management sends keyword searches to the database",async()=>{
+  const app=createConsole(true);await app.settle();
+  for(const [view,endpoint] of [["groups","/group/list"],["devicegroups","/device_group/list"],["mygroups","/my/group/list"]]){
+    app.fixtures[endpoint]={list:[{id:999,name:"Remote group"}],total:1};
+    await app.open(view);
+    app.hooks.state.query="Remote group";
+    await app.hooks.load();
+    const request=app.calls.filter(call=>call.endpoint===endpoint&&new URLSearchParams(call.query).get("keyword")==="Remote group").at(-1);
+    assert.ok(request,view+" did not search the server");
+    assert.match(app.root.innerHTML,/Remote group/);
+  }
+});
