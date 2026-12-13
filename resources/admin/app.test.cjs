@@ -2739,3 +2739,22 @@ test("global group management uses the same administrator settings",async()=>{
   await app.action("group-roles-save");
   assert.deepEqual(app.calls.find(call=>call.endpoint==="/group/administrators").body,{group_id:3,changes:[{user_id:25,role:2}]});
 });
+
+test("large group roster requests only a page and exposes incremental management",async()=>{
+  const app=createConsole(true);await app.settle();
+  app.fixtures["/group/list"]={list:[{id:3,name:"Large group",type:2,member_count:50000}],total:1};
+  app.behavior.beforeRequest=(endpoint,_options,url)=>{
+    if(endpoint==="/group/members"){
+      const page=Number(url.searchParams.get("page")||1);
+      return responseData({group_id:3,page,page_size:100,total:50000,user_ids:[page],users:[{id:page,username:"member-"+page}]});
+    }
+  };
+  await app.open("groups");
+  await app.action("members",{id:"3"});
+  const calls=app.calls.filter(x=>x.endpoint==="/group/members");
+  assert.equal(calls.length,1);
+  assert.equal(new URLSearchParams(calls[0].query).get("page_size"),"100");
+  assert.match(app.root.innerHTML,/member-remove/);
+  assert.match(app.root.innerHTML,/member-add/);
+  assert.doesNotMatch(app.root.innerHTML,/member-replace/);
+});

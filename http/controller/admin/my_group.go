@@ -84,6 +84,12 @@ func (m *MyGroup) Members(c *gin.Context) {
 	id, ok := myGroupId(c)
 	if !ok { return }
 	user := service.AllService.UserService.CurUser(c)
+	if page,size,paged := groupRosterParams(c); paged {
+		result,err := service.AllService.GroupService.PersonalGroupRoster(user.Id,id,page,size,c.Query("keyword"),false)
+		if err != nil { response.Fail(c,101,err.Error()); return }
+		response.Success(c,result)
+		return
+	}
 	ids, err := service.AllService.GroupService.PersonalGroupMembers(user.Id, id)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
 	users, err := groupRoster(id, ids)
@@ -115,6 +121,12 @@ func (m *MyGroup) Anchors(c *gin.Context) {
 	id, ok := myGroupId(c)
 	if !ok { return }
 	user := service.AllService.UserService.CurUser(c)
+	if page,size,paged := groupRosterParams(c); paged {
+		result,err := service.AllService.GroupService.PersonalGroupRoster(user.Id,id,page,size,c.Query("keyword"),true)
+		if err != nil { response.Fail(c,101,err.Error()); return }
+		response.Success(c,result)
+		return
+	}
 	ids, err := service.AllService.GroupService.PersonalGroupAnchors(user.Id, id)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
 	users, err := publicUsers(ids)
@@ -127,7 +139,7 @@ func (m *MyGroup) SetAnchors(c *gin.Context) {
 	if err := c.ShouldBindJSON(&input); err != nil { response.Fail(c, 101, err.Error()); return }
 	if len(input.UserIds) > 10000 { response.Fail(c, 101, "单次最多设置 10000 名公共成员"); return }
 	user := service.AllService.UserService.CurUser(c)
-	if err := service.AllService.GroupService.ChangeOwnedAnchors(user.Id, input.GroupId, input.UserIds); err != nil {
+	if err := service.AllService.GroupService.ChangeOwnedAnchorsByAction(user.Id, input.GroupId, input.UserIds, input.Action); err != nil {
 		response.Fail(c, 101, err.Error()); return
 	}
 	response.Success(c, nil)

@@ -171,6 +171,18 @@ func (gs *GroupService) ReplaceAnchors(groupId uint, ids []uint) error {
 }
 
 func (gs *GroupService) replaceAnchors(groupId uint, ids []uint, actorId uint) error {
+	return gs.changeAnchors(groupId, ids, actorId, "replace")
+}
+
+func (gs *GroupService) ChangeAnchors(groupId uint, ids []uint, action string) error {
+	return gs.changeAnchors(groupId, ids, 0, action)
+}
+
+func (gs *GroupService) changeAnchors(groupId uint, ids []uint, actorId uint, action string) error {
+	if action == "" { action = "replace" }
+	if action != "replace" && action != "add" && action != "remove" {
+		return errors.New("invalid anchor operation")
+	}
 	ids = distinctUserIDs(ids)
 	return DB.Transaction(func(tx *gorm.DB) error {
 		group, err := lockMembershipGroup(tx, groupId)
@@ -179,6 +191,10 @@ func (gs *GroupService) replaceAnchors(groupId uint, ids []uint, actorId uint) e
 			if _, err := requireGroupManagement(tx, group, actorId); err != nil { return err }
 		}
 		if group.Type != model.GroupTypeAnchor { return errors.New("group is not an anchor group") }
+		if action == "remove" {
+			if len(ids) == 0 { return nil }
+			return tx.Where("group_id = ? AND user_id IN ?", groupId, ids).Delete(&model.GroupAnchor{}).Error
+		}
 		if len(ids) > 0 {
 			var members []uint
 			secondary := tx.Model(&model.GroupMembership{}).Select("user_id").Where("group_id = ?", groupId)
@@ -187,8 +203,8 @@ func (gs *GroupService) replaceAnchors(groupId uint, ids []uint, actorId uint) e
 				Order("id").Pluck("id", &members).Error; err != nil { return err }
 			if len(members) != len(ids) { return errors.New("请先将所选用户加入本组，再设置公共成员") }
 		}
-		if err := tx.Where("group_id = ?", groupId).Delete(&model.GroupAnchor{}).Error; err != nil {
-			return err
+		if action == "replace" {
+			if err := tx.Where("group_id = ?", groupId).Delete(&model.GroupAnchor{}).Error; err != nil { return err }
 		}
 		anchors := make([]model.GroupAnchor, 0, len(ids))
 		for _, userID := range ids {
@@ -197,7 +213,7 @@ func (gs *GroupService) replaceAnchors(groupId uint, ids []uint, actorId uint) e
 		if len(anchors) == 0 {
 			return nil
 		}
-		return tx.CreateInBatches(&anchors, 200).Error
+		return tx.Clauses(clause.OnConflict{DoNothing:true}).CreateInBatches(&anchors, 200).Error
 	})
 }
 

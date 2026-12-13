@@ -83,9 +83,23 @@ func (ct *Group) SetRoles(c *gin.Context) {
 	response.Success(c, nil)
 }
 
+// Optional pagination preserves the original roster response for older clients.
+func groupRosterParams(c *gin.Context) (uint,uint,bool) {
+	if c.Query("page") == "" && c.Query("page_size") == "" && c.Query("keyword") == "" { return 0,0,false }
+	page,_ := strconv.ParseUint(c.DefaultQuery("page","1"),10,32)
+	size,_ := strconv.ParseUint(c.DefaultQuery("page_size","100"),10,32)
+	return uint(page),uint(size),true
+}
+
 func (ct *Group) Members(c *gin.Context) {
 	id, ok := memberGroupID(c)
 	if !ok { return }
+	if page,size,paged := groupRosterParams(c); paged {
+		result,err := service.AllService.GroupService.GroupRoster(id,page,size,c.Query("keyword"),false)
+		if err != nil { response.Fail(c,101,err.Error()); return }
+		response.Success(c,result)
+		return
+	}
 	ids, err := service.AllService.GroupService.MemberIds(id)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
 	users, err := groupRoster(id, ids)
@@ -110,6 +124,12 @@ func (ct *Group) BatchMembers(c *gin.Context) {
 func (ct *Group) Anchors(c *gin.Context) {
 	id, ok := memberGroupID(c)
 	if !ok { return }
+	if page,size,paged := groupRosterParams(c); paged {
+		result,err := service.AllService.GroupService.GroupRoster(id,page,size,c.Query("keyword"),true)
+		if err != nil { response.Fail(c,101,err.Error()); return }
+		response.Success(c,result)
+		return
+	}
 	ids, err := service.AllService.GroupService.AnchorIds(id)
 	if err != nil { response.Fail(c, 101, err.Error()); return }
 	users, err := publicUsers(ids)
@@ -125,7 +145,7 @@ func (ct *Group) SetAnchors(c *gin.Context) {
 	if len(req.UserIds) > 10000 {
 		response.Fail(c, 101, "单次操作最多包含 10000 名用户"); return
 	}
-	if err := service.AllService.GroupService.ReplaceAnchors(req.GroupId, req.UserIds); err != nil {
+	if err := service.AllService.GroupService.ChangeAnchors(req.GroupId, req.UserIds, req.Action); err != nil {
 		response.Fail(c, 101, err.Error()); return
 	}
 	response.Success(c, nil)

@@ -186,6 +186,10 @@ func (gs *GroupService) ChangeOwnedMembers(actorId, groupId uint, ids []uint, ac
 }
 
 func (gs *GroupService) ChangeOwnedAnchors(actorId, groupId uint, ids []uint) error {
+	return gs.ChangeOwnedAnchorsByAction(actorId, groupId, ids, "replace")
+}
+
+func (gs *GroupService) ChangeOwnedAnchorsByAction(actorId, groupId uint, ids []uint, action string) error {
 	if actorId == 0 || groupId == 0 { return ErrGroupManagement }
-	return gs.replaceAnchors(groupId, ids, actorId)
+	return gs.changeAnchors(groupId, ids, actorId, action)
 }
