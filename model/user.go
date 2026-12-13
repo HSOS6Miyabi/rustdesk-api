@@ -13,7 +13,7 @@ type User struct {
 	// Email	string     	`json:"email" `
 	Password string     `json:"-" gorm:"default:'';not null;"`
 	Nickname string     `json:"nickname" gorm:"default:'';not null;"`
-	LDAPIdentity *string `json:"-" gorm:"size:64;uniqueIndex"`
+	LDAPIdentity *string `json:"-" gorm:"column:ldap_identity;size:64;uniqueIndex"`
 	LegacyLoginName string `json:"-" gorm:"default:'';not null;index"`
 	Avatar   string     `json:"avatar" gorm:"default:'';not null;"`
 	GroupId  uint       `json:"group_id" gorm:"default:0;not null;index"`

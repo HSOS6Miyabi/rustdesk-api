@@ -21,3 +21,18 @@ func TestOIDCProfileClaimMapping(t *testing.T) {
 	user.MergeMissingProfile(OidcUser{Sub:"s",PreferredUsername:"alice",DisplayName:"Alice Example"})
 	if profile := user.ToOauthUser(); profile.Username!="alice" || profile.Name!="Alice Example" { t.Fatalf("token claims lost: %+v",profile) }
 }
+
+func TestOIDCEmailVerificationFallbackRequiresMatchingEmail(t *testing.T) {
+	token := OidcUser{Sub:"s",OauthUserBase:OauthUserBase{Email:"alice@example.test"},VerifiedEmail:true,EmailVerificationPresent:true}
+	for _, item := range []struct{ raw string; verified bool }{
+		{`{"sub":"s","email":"alice@example.test"}`,true},
+		{`{"sub":"s","email":"alice@example.test","email_verified":false}`,false},
+		{`{"sub":"s","email":"different@example.test"}`,false},
+		{`{"sub":"s"}`,true},
+	} {
+		var user OidcUser
+		if err := json.Unmarshal([]byte(item.raw),&user); err != nil { t.Fatal(err) }
+		user.MergeMissingProfile(token)
+		if user.VerifiedEmail != item.verified { t.Fatalf("unexpected verification state for %s",item.raw) }
+	}
+}

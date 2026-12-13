@@ -131,6 +131,7 @@ type OidcUser struct {
 	OauthUserBase
 	Sub               string `json:"sub"`
 	VerifiedEmail     bool   `json:"email_verified"`
+	EmailVerificationPresent bool `json:"-"`
 	PreferredUsername string `json:"preferred_username"`
 	Username          string `json:"username"`
 	Login             string `json:"login"`
@@ -149,12 +150,15 @@ func (ou *OidcUser) UnmarshalJSON(data []byte) error {
 	var core struct {
 		OauthUserBase
 		Sub string `json:"sub"`
-		VerifiedEmail bool `json:"email_verified"`
+		VerifiedEmail *bool `json:"email_verified"`
 		PreferredUsername string `json:"preferred_username"`
 		Picture string `json:"picture"`
 	}
 	if err := json.Unmarshal(data, &core); err != nil { return err }
-	*ou = OidcUser{OauthUserBase:core.OauthUserBase, Sub:core.Sub, VerifiedEmail:core.VerifiedEmail, PreferredUsername:core.PreferredUsername, Picture:core.Picture}
+	*ou = OidcUser{OauthUserBase:core.OauthUserBase, Sub:core.Sub, PreferredUsername:core.PreferredUsername, Picture:core.Picture}
+	if core.VerifiedEmail != nil {
+		ou.VerifiedEmail, ou.EmailVerificationPresent = *core.VerifiedEmail, true
+	}
 	var claims map[string]json.RawMessage
 	if err := json.Unmarshal(data, &claims); err != nil { return err }
 	for key, target := range map[string]*string{
@@ -169,7 +173,11 @@ func (ou *OidcUser) UnmarshalJSON(data []byte) error {
 // MergeMissingProfile uses the verified ID token as a fallback for claims
 // omitted by UserInfo. Subject verification is performed by the caller.
 func (ou *OidcUser) MergeMissingProfile(token OidcUser) {
-	if ou.Email == "" { ou.Email, ou.VerifiedEmail = token.Email, token.VerifiedEmail }
+	if ou.Email == "" {
+		ou.Email, ou.VerifiedEmail, ou.EmailVerificationPresent = token.Email, token.VerifiedEmail, token.EmailVerificationPresent
+	} else if !ou.EmailVerificationPresent && strings.EqualFold(ou.Email, token.Email) && token.VerifiedEmail {
+		ou.VerifiedEmail, ou.EmailVerificationPresent = true, true
+	}
 	for _, pair := range []struct { target *string; fallback string }{
 		{&ou.PreferredUsername, token.PreferredUsername},
 		{&ou.Username, token.Username}, {&ou.Login, token.Login},

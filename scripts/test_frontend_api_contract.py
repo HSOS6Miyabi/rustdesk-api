@@ -707,6 +707,7 @@ def check_real_changes(admin):
     check(updated_profile["id"] == user_id and updated_profile["username"] == username
           and updated_profile["nickname"] == "", "Optional real name was not cleared")
     check(user.success("GET", "/user/current")["nickname"] == "", "Profile update did not persist")
+    user.success("POST", "/user/profile", {"username": username, "nickname": "Updated"})
     _, denied = user.send("POST", "/user/profile", {"username": "admin", "nickname": "Invalid"})
     check(denied.get("code") != 0, "Personal profile update claimed another username")
     rows = user.success("GET", "/my/peer/list?keyword=" + device_id + "&page=1&page_size=30")["list"]
