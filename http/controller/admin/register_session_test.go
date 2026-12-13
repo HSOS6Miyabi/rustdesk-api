@@ -57,11 +57,11 @@ func TestRegistrationHandlesFailedSessionCreation(t *testing.T) {
 	if body := send(`{"username":"mismatch","password":"password-one","confirm_password":"password-two"}`); !strings.Contains(body, `"code":101`) {
 		t.Fatalf("mismatched passwords accepted: %s", body)
 	}
-	if body := send(`{"username":"new-account","password":"password-one","confirm_password":"password-one"}`); !strings.Contains(body, `"code":101`) {
+	if body := send(`{"username":"new-account","nickname":"Real name","password":"password-one","confirm_password":"password-one"}`); !strings.Contains(body, `"code":101`) {
 		t.Fatalf("failed login returned success: %s", body)
 	}
 	var users []model.User
-	if err := db.Find(&users).Error; err != nil || len(users) != 1 || users[0].Username != "new-account" {
+	if err := db.Find(&users).Error; err != nil || len(users) != 1 || users[0].Username != "new-account" || users[0].Nickname != "Real name" {
 		t.Fatalf("unexpected registered accounts: %+v (%v)", users, err)
 	}
 	var count int64

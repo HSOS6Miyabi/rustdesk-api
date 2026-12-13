@@ -71,7 +71,7 @@
     tags: {name:"设备标签",icon:"tag",section:"工作空间",endpoint:"tag",columns:[["id","编号"],["name","标签名称"],["color","颜色"],["collection_id","地址簿 ID"],["created_at","创建时间"]],fields:[["name","名称","text",true],["color","颜色","color",true],["user_id","所有者 ID","number"],["collection_id","地址簿 ID","number"]]},
     mygroups: {name:"我的群组",icon:"layers",section:"个人管理",endpoint:"my/group",search:"keyword",columns:[["id","编号"],["name","群组名称"],["type","分组类型"],["personal_role","我的角色"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
     groups: {name:"用户分组",icon:"layers",section:"成员管理",endpoint:"group",search:"keyword",admin:true,columns:[["id","编号"],["name","分组名称"],["type","分组类型"],["member_count","成员数"],["device_count","成员设备数"],["anchor_count","公共成员数"],["owner_user_id","创建者"],["created_at","创建时间"]],fields:[["name","名称","text",true],["type","类型","group_type",true]]},
-    users: {name:"用户账户",icon:"users",section:"成员管理",endpoint:"user",admin:true,search:"keyword",columns:[["id","编号"],["username","用户名"],["nickname","昵称"],["email","邮箱"],["group_id","主要分组"],["device_count","设备数"],["is_admin","账户类型"],["status","状态"],["created_at","创建时间"]],fields:[["username","用户名","text",true],["password","初始密码","password",true],["nickname","昵称"],["email","邮箱","email"],["group_id","主要分组 ID","number",true],["is_admin","管理员","checkbox"],["status","账户状态","status"],["remark","备注","textarea"]]},
+    users: {name:"用户账户",icon:"users",section:"成员管理",endpoint:"user",admin:true,search:"keyword",columns:[["id","编号"],["username","用户名"],["nickname","真实姓名"],["email","邮箱"],["group_id","主要分组"],["device_count","设备数"],["is_admin","账户类型"],["status","状态"],["created_at","创建时间"]],fields:[["username","用户名","text",true],["password","初始密码","password",true],["nickname","真实姓名"],["email","邮箱","email"],["group_id","主要分组 ID","number",true],["is_admin","管理员","checkbox"],["status","账户状态","status"],["remark","备注","textarea"]]},
     deployed: {name:"设备部署记录",icon:"monitor",section:"设备管理",endpoint:"device_deployment",admin:true,readonly:true,columns:[["id","编号"],["device_id","设备 ID"],["owner_user_id","部署账户 ID"],["status","部署状态"],["created_at","部署时间"]]},
     devicegroups: {name:"设备分组",icon:"grid",section:"设备管理",endpoint:"device_group",search:"keyword",admin:true,columns:[["id","编号"],["name","名称"],["device_count","设备数"],["policy_name","安全策略"],["control_role_name","控制角色"],["created_at","创建时间"]],fields:[["name","名称","text",true]]},
     oauth: {name:"OIDC / SSO",icon:"key",section:"系统管理",endpoint:"oauth",admin:true,columns:[["id","编号"],["display_name","显示名称"],["op","认证标识"],["oauth_type","类型"],["issuer","颁发者"],["auto_group_ids","自动加入分组"],["auto_register","自动注册"],["pkce_enable","PKCE"],["created_at","创建时间"]],fields:[["display_name","登录按钮名称"],["op","认证标识"],["oauth_type","登录类型","oauth_type",true],["issuer","Issuer URL"],["scopes","Scopes"],["client_id","Client ID","text",true],["client_secret","Client Secret","password",true],["auto_register","允许自动注册","checkbox"],["auto_group_ids","自动加入的用户分组"],["pkce_enable","启用 PKCE","checkbox"],["pkce_method","PKCE 方法"]]},
@@ -829,15 +829,16 @@
     }
     const options=state.options||{};
     const cap=options.need_captcha?'<div class="login-field"><label for="captcha">验证码</label><div style="display:flex;gap:10px"><input name="captcha" id="captcha" required placeholder="输入验证码"><button class="btn" type="button" data-action="captcha">刷新</button></div><input type="hidden" name="captcha_id" value="'+esc(state.captcha&&state.captcha.id||"")+'">'+(state.captcha&&state.captcha.b64?'<img alt="验证码" style="max-height:72px;max-width:220px;margin-top:10px" src="'+esc(state.captcha.b64.startsWith("data:")?state.captcha.b64:"data:image/png;base64,"+state.captcha.b64)+'">':"")+"</div>":"";
-    const passwordForm=options.disable_pwd?'<p class="warning">当前服务已关闭密码登录，请选择下方的单点登录服务。</p>':'<form id="login-form"><div class="login-field"><label for="username">用户名</label><input id="username" autocomplete="username" name="username" placeholder="输入用户名" required></div><div class="login-field"><label for="password">密码</label><input type="password" id="password" name="password" autocomplete="current-password" placeholder="输入密码" required></div>'+cap+'<button type="submit" class="btn btn-primary login-submit">登录控制台 '+icon("arrow",17)+'</button></form><button type="button" class="btn" data-action="forgot-password">忘记密码</button>';
+    const passwordForm=options.disable_pwd?'<p class="warning">当前服务已关闭密码登录，请选择下方的单点登录服务。</p>':'<form id="login-form"><div class="login-field"><label for="username">用户名或邮箱</label><input id="username" autocomplete="username" name="username" placeholder="输入用户名或邮箱" required></div><div class="login-field"><label for="password">密码</label><input type="password" id="password" name="password" autocomplete="current-password" placeholder="输入密码" required></div>'+cap+'<button type="submit" class="btn btn-primary login-submit">登录控制台 '+icon("arrow",17)+'</button></form><button type="button" class="btn" data-action="forgot-password">忘记密码</button>';
     const ops=(options.ops||[]).map(op=>{const n=typeof op==="string"?op:op.op||op.name;const label=options.provider_names?.[n]||n;return n?'<button type="button" class="btn" data-action="oidc" data-id="'+esc(n)+'">使用 '+esc(label)+' 登录 '+icon("arrow",14)+'</button>':"";}).join("");
+    const registerEntry=options.register?'<button type="button" class="btn" data-action="register-account">注册账户</button>':"";
     const passkeyEntry='<button type="button" class="btn passkey-login-button" data-action="passkey-login">'+icon("lock",17)+' 使用 Passkey 登录</button>';
     const ssoWarning=state.ssoError?'<div class="warning" role="alert">'+esc(state.ssoError)+
       (sessionStorage.getItem("rustdesk.console.oidc")?
         '<button type="button" class="btn btn-sm" data-action="oidc-retry">重试完成登录</button>':"")+'</div>':"";
     const authorizationHint=state.authorization?'<div class="authorization-login-note">'+icon("monitor",20)+
       '<div><strong>继续 RustDesk 客户端登录</strong><p>登录后请确认设备信息，完成客户端授权。</p></div></div>':"";
-    root.innerHTML='<div class="login-shell"><section class="login-art"><div class="brand-row">'+brand()+'</div><div><p class="eyebrow" style="color:#83e7d4">PRIVATE INFRASTRUCTURE</p><h1>远程设备管理，<br><em>一切尽在掌握。</em></h1><p>统一管理远程设备、联系人、共享群组与用户账户。界面可适应电脑、平板和手机。</p></div><div class="login-foot">RustDesk Self-hosted Control Center</div></section><section class="login-right"><div class="login-card"><p class="eyebrow">WELCOME BACK</p><h2>登录控制台</h2><p class="login-intro">'+esc(state.config.title||"请使用 RustDesk API 账户登录")+'</p>'+authorizationHint+ssoWarning+passwordForm+'<div class="login-options">'+passkeyEntry+ops+'</div><p class="login-help">首次安装的管理员密码可在服务端启动日志中查看。请通过 HTTPS 连接管理页面。</p></div></section></div>';
+    root.innerHTML='<div class="login-shell"><section class="login-art"><div class="brand-row">'+brand()+'</div><div><p class="eyebrow" style="color:#83e7d4">PRIVATE INFRASTRUCTURE</p><h1>远程设备管理，<br><em>一切尽在掌握。</em></h1><p>统一管理远程设备、联系人、共享群组与用户账户。界面可适应电脑、平板和手机。</p></div><div class="login-foot">RustDesk Self-hosted Control Center</div></section><section class="login-right"><div class="login-card"><p class="eyebrow">WELCOME BACK</p><h2>登录控制台</h2><p class="login-intro">'+esc(state.config.title||"请使用 RustDesk API 账户登录")+'</p>'+authorizationHint+ssoWarning+passwordForm+'<div class="login-options">'+passkeyEntry+ops+registerEntry+'</div><p class="login-help">首次安装的管理员密码可在服务端启动日志中查看。请通过 HTTPS 连接管理页面。</p></div></section></div>';
     root.innerHTML+=loginRecoveryModal();
   }
   function loginRecoveryModal(){
@@ -862,12 +863,21 @@
         '<button class="btn" data-action="close-modal">取消</button>'+
         '<button class="btn btn-primary" type="submit" form="forgot-password-form">发送恢复邮件</button>');
     }
+    if(current.kind==="register-account"){
+      const body='<form id="register-account-form"><div class="form-grid">'+
+        '<div class="field"><label for="registration-username">用户名</label><input id="registration-username" name="username" autocomplete="username" minlength="2" maxlength="32" required></div>'+
+        '<div class="field"><label for="registration-nickname">真实姓名（选填）</label><input id="registration-nickname" name="nickname" autocomplete="name" maxlength="100"></div>'+
+        '<div class="field"><label for="registration-email">邮箱（选填）</label><input id="registration-email" name="email" type="email" autocomplete="email" maxlength="253"></div>'+
+        '<div class="field"><label for="registration-password">密码</label><input id="registration-password" name="password" type="password" autocomplete="new-password" minlength="4" maxlength="32" required></div>'+
+        '<div class="field"><label for="registration-confirm">确认密码</label><input id="registration-confirm" name="confirm_password" type="password" autocomplete="new-password" minlength="4" maxlength="32" required></div></div></form>';
+      return modal("注册账户","请设置用户名及登录密码，真实姓名可留空。",body,'<button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-primary" form="register-account-form">注册</button>');
+    }
     if(current.kind==="accept-invitation"){
       const body='<form id="accept-invitation-form"><div class="form-grid">'+
         '<div class="field"><label for="invited-username">用户名</label>'+
         '<input id="invited-username" name="username" autocomplete="username" minlength="3" maxlength="64" required></div>'+
-        '<div class="field"><label for="invited-nickname">显示名称</label>'+
-        '<input id="invited-nickname" name="nickname" autocomplete="name"></div>'+
+        '<div class="field"><label for="invited-nickname">真实姓名（选填）</label>'+
+        '<input id="invited-nickname" name="nickname" autocomplete="name" maxlength="100"></div>'+
         '<div class="field"><label for="invited-password">登录密码</label>'+
         '<input id="invited-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></div>'+
         '<div class="field"><label for="invited-password-confirm">确认密码</label>'+
@@ -946,7 +956,12 @@
     }else render();
   }
   let renderedContentKey="";
+  function needsProfileCompletion(){return state.user?.profile_completion_required===true;}
+  function requireProfileModal(){
+    if(needsProfileCompletion()&&state.modal?.kind!=="account-profile")state.modal={kind:"account-profile",required:true};
+  }
   function render(preserveDialog=false){
+    requireProfileModal();
     const contentKey=activeKey();
     const oldContent=root.querySelector(".main > .content");
     const contentScroll=renderedContentKey===contentKey?(oldContent?.scrollTop||0):0;
@@ -972,7 +987,7 @@
       if(loginValues){const user=document.getElementById("username"),password=document.getElementById("password");if(user)user.value=loginValues[0]||"";if(password)password.value=loginValues[1]||"";}
       renderedContentKey="";restoreFocus();return;
     }
-    if(state.authorization){root.innerHTML=authorizationPage();restoreFocus();renderedContentKey="";return;}
+    if(state.authorization){root.innerHTML=authorizationPage()+(needsProfileCompletion()?renderModal():"");restoreFocus();renderedContentKey="";return;}
     const oldScroll=root.querySelector(".side-scroll");
     if(oldScroll)state.navScroll=oldScroll.scrollTop;
     const tableOffsets=preserveDialog?Array.from(root.querySelectorAll?.(".table-scroll")||[],node=>node.scrollLeft):[];
@@ -1074,6 +1089,7 @@
     if(state.authorization===auth)render();
   }
   async function resumeAuthorization(){
+    if(needsProfileCompletion()){render();return true;}
     if(!state.authorization){
       const pending=authorizationRoute(sessionStorage.getItem(authorizationStorageKey));
       if(pending)captureAuthorization("#"+pending.path);
@@ -1139,6 +1155,7 @@
     return safeWebClientReturnPath("/webclient2/?"+target.toString());
   }
   function returnToWebClient(){
+    if(needsProfileCompletion()){render();return true;}
     const target=safeWebClientReturnPath(sessionStorage.getItem("rustdesk.console.return"));
     if(!target)return false;
     sessionStorage.removeItem("rustdesk.console.return");
@@ -2603,7 +2620,8 @@
       '<section class="panel profile-summary"><div class="profile-summary-id">'+userAvatar(account.id||account.username,account.nickname||account.username,"profile-avatar",{url:account.avatar,byName:!account.id})+''+
       '<div><h2>'+esc(account.nickname||account.username||"当前账户")+'</h2><p>@'+esc(account.username||"")+'</p>'+
       '<div class="profile-avatar-actions"><button type="button" class="btn btn-sm" data-action="avatar-edit">修改头像</button>'+
-      (account.avatar?'<button type="button" class="btn btn-sm" data-action="avatar-remove">移除头像</button>':"")+'</div></div></div>'+
+      (account.avatar?'<button type="button" class="btn btn-sm" data-action="avatar-remove">移除头像</button>':"")+
+      '<button type="button" class="btn btn-sm" data-action="edit-account-profile">编辑个人资料</button></div></div></div>'+
       '<div class="profile-summary-meta"><span>电子邮箱 <strong>'+esc(account.email||"未设置")+'</strong></span><span>身份 <strong>'+(state.isAdmin?"系统管理员":"普通用户")+'</strong></span></div></section>'+
       '<div class="profile-grid">'+securityCards+'</div>';
   }
@@ -3050,7 +3068,7 @@
     ]:[
       ["用户编号",info.id||(/^[0-9]+$/.test(id)?id:"")],
       ["用户名",info.username||(/^[0-9]+$/.test(id)?"":id)],
-      ["昵称",info.nickname],["邮箱",info.email],
+      ["真实姓名",info.nickname],["邮箱",info.email],
       ["账户类型",info.is_admin===undefined?"":info.is_admin?"管理员":"普通用户"],
       ["账户状态",info.status===undefined?"":Number(info.status)===1?"已启用":"已停用"],
       ["主要分组",info.group_id?entityLink("group",info.group_id,relations.groups?.find(item=>Number(item.id)===Number(info.group_id))?.name||referenceText("user_group",info.group_id)):"",true],
@@ -3194,6 +3212,15 @@
   }
   function renderModal(){
     const m=state.modal;if(!m)return "";
+    if(m.kind==="account-profile"){
+      const required=needsProfileCompletion(),account=state.user||{};
+      const body='<form id="account-profile-form"><div class="form-grid">'+
+        '<div class="field"><label for="profile-username">用户名</label><input id="profile-username" name="username" autocomplete="username" value="'+esc(required?"":account.username||"")+'" '+(required?'minlength="2" maxlength="64" required':'readonly')+'></div>'+
+        '<div class="field"><label for="profile-nickname">真实姓名（选填）</label><input id="profile-nickname" name="nickname" autocomplete="name" maxlength="100" value="'+esc(account.nickname||"")+'"></div></div></form>';
+      return modal(required?"完善个人资料":"编辑个人资料",required?"请设置正式用户名。真实姓名可留空。":"真实姓名用于在 RustDesk 中显示。",body,
+        (required?'<button type="button" class="btn" data-action="logout">退出登录</button>':'<button type="button" class="btn" data-action="close-modal">取消</button>')+
+        '<button type="submit" class="btn btn-primary" form="account-profile-form">保存资料</button>');
+    }
     if(m.kind==="device-group-devices"&&deviceGroupManager)return deviceGroupManager.renderModal(m);
     if(m.kind==="entity")return entityPanel(m);
     if(m.kind==="edit"){
@@ -3809,7 +3836,7 @@
       closePickerDialog();return;
     }
     if((clickTarget?.id==="modal-overlay"||clickTarget?.closest?.("#modal-overlay"))&&!clickTarget?.closest?.(".drawer")){
-      if(state.modal?.saving)return;
+      if(state.modal?.saving||needsProfileCompletion())return;
       if(state.modal?.previous||state.modal?.savedView)restorePreviousModal();else{state.modal=null;render();}return;
     }
     const el=event.target.closest("[data-action],[data-view]");
@@ -4175,7 +4202,7 @@
     if(a==="theme"){state.theme=state.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=state.theme;localStorage.setItem("rustdesk.console.theme",state.theme);render();return;}
     if(a==="mobile-open"||a==="mobile-close"){state.mobile=a==="mobile-open";render();return;}
     if(a==="close-modal"){
-      if(state.modal?.saving)return;
+      if(state.modal?.saving||needsProfileCompletion())return;
       if(state.modal?.kind==="mfa-login"){state.modal=null;await getOptions();render();return;}
       if(state.modal?.previous||state.modal?.savedView){restorePreviousModal();return;}
       if(["public-reset-password","accept-invitation"].includes(state.modal?.kind))location.hash="#/overview";
@@ -4193,6 +4220,8 @@
       }catch(err){toast(err.message,true);}
       return;
     }
+    if(a==="register-account"&&state.options?.register&&!state.token){state.modal={kind:"register-account"};render();return;}
+    if(a==="edit-account-profile"&&state.user){state.modal={kind:"account-profile"};render();return;}
     if(a==="forgot-password"){state.modal={kind:"forgot-password"};render();return;}
     if(a==="logout"){await logout();return;}
     if(a==="submit-access-rule"){
@@ -4707,7 +4736,7 @@
   document.addEventListener("submit",async event=>{
     const f=event.target;
     const formID=f.getAttribute("id");
-    if(!["login-form","edit-form","contact-form","command-form","password-form","notification-form","client-profile-form","push-channel-form","push-stream-key-form","device-transfer-form","reset-password-form","retention-form","mail-settings-form","mail-test-form","forgot-password-form","public-password-reset-form","accept-invitation-form","mfa-login-form","mfa-activate-form","mfa-confirm-form","email-verification-form"].includes(formID))return;
+    if(!["login-form","register-account-form","account-profile-form","edit-form","contact-form","command-form","password-form","notification-form","client-profile-form","push-channel-form","push-stream-key-form","device-transfer-form","reset-password-form","retention-form","mail-settings-form","mail-test-form","forgot-password-form","public-password-reset-form","accept-invitation-form","mfa-login-form","mfa-activate-form","mfa-confirm-form","email-verification-form"].includes(formID))return;
     event.preventDefault();
     const submission=accountEpoch+":"+formID;if(pendingForms.has(submission))return;pendingForms.add(submission);
     const submitter=event.submitter;if(submitter)submitter.disabled=true;
@@ -4766,6 +4795,38 @@
         render();
         if(action==="disable")toast("双重认证已解除");
       }catch(err){toast(err.message,true);}
+      return;
+    }
+    if(formID==="account-profile-form"){
+      if(state.modal?.kind!=="account-profile"||!state.user)return;
+      const epoch=accountEpoch;
+      try{
+        const result=await request("/user/profile","POST",{username:f.elements.username.value.trim(),nickname:f.elements.nickname.value.trim()});
+        if(epoch!==accountEpoch)return;
+        if(!result?.username||result.profile_completion_required)throw Error("请设置有效的用户名");
+        state.user={...state.user,...result,token:state.token};
+        state.modal=null;invalidateReferences();avatarDirectory?.clear();
+        if(await resumeAuthorization())return;
+        if(returnToWebClient())return;
+        render();await load();toast("个人资料已保存");
+      }catch(err){if(epoch===accountEpoch)toast(err.message,true);}
+      return;
+    }
+    if(formID==="register-account-form"){
+      if(state.modal?.kind!=="register-account"||state.token)return;
+      const password=f.elements.password.value;
+      if(password!==f.elements.confirm_password.value){toast("两次输入的密码不一致",true);return;}
+      const epoch=accountEpoch;
+      try{
+        const result=await request("/user/register","POST",{username:f.elements.username.value.trim(),nickname:f.elements.nickname.value.trim(),email:f.elements.email.value.trim(),password,confirm_password:password});
+        if(epoch!==accountEpoch)return;
+        if(!result?.token)throw Error("账户已创建，请登录");
+        setAccountToken(result.token);saveConsoleToken(result.token);state.user=result;
+        state.isAdmin=Array.isArray(result.route_names)&&result.route_names.includes("*");
+        if(await resumeAuthorization())return;
+        if(returnToWebClient())return;
+        state.page="overview";location.hash="#/overview";render();await load();toast("注册成功");
+      }catch(err){if(epoch===accountEpoch)toast(err.message,true);}
       return;
     }
     if(formID==="accept-invitation-form"){

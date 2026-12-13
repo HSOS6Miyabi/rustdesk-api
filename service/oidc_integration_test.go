@@ -34,6 +34,8 @@ func signedOIDCTestToken(t *testing.T, key *rsa.PrivateKey, issuer, nonce string
 		"iat":time.Now().Add(-time.Minute).Unix(),
 		"exp":time.Now().Add(time.Hour).Unix(),
 		"nonce":nonce,
+		"preferred_username":"oidc-member",
+		"displayName":"OIDC Test Member",
 	})
 	if err != nil { t.Fatal(err) }
 	value := base64.RawURLEncoding.EncodeToString(header)+"."+
@@ -90,8 +92,8 @@ func TestOIDCProviderAuthorizationAndAutomaticGroupEnrollment(t *testing.T) {
 			}
 			userInfoRequests++
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"sub":userinfoSubject,"preferred_username":"oidc-member",
-				"name":"OIDC Test Member","email":"oidc@example.test","email_verified":true,
+				"sub":userinfoSubject,
+				"email":"oidc@example.test","email_verified":true,
 			})
 		default:
 			http.NotFound(w,r)
@@ -135,7 +137,7 @@ func TestOIDCProviderAuthorizationAndAutomaticGroupEnrollment(t *testing.T) {
 	err,profile:=oauth.Callback("fake-authorization-code",verifier,"local-oidc-test",nonce)
 	if err!=nil{t.Fatal(err)}
 	if profile==nil||profile.OpenId!="oidc-test-subject"||
-		profile.Email!="oidc@example.test"||profile.Username!="oidc-member" {
+		profile.Email!="oidc@example.test"||profile.Username!="oidc-member"||profile.Name!="OIDC Test Member" {
 		t.Fatalf("OIDC profile mismatch: %+v",profile)
 	}
 	if tokenRequests==0||userInfoRequests==0 {

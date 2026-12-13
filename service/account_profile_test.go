@@ -1,0 +1,66 @@
+package service
+
+import (
+	"testing"
+
+	"github.com/lejianwen/rustdesk-api/v2/config"
+	"github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
+)
+
+func TestProfileCompletionPreservesLegacyIdentityAndPassword(t *testing.T) {
+	defer setupGroupDB(t)()
+	old := Config
+	Config = &config.Config{}
+	defer func(){ Config = old }()
+	us := &UserService{}
+	hash, err := utils.EncryptPassword("legacy-password")
+	if err != nil { t.Fatal(err) }
+	user := &model.User{Username:"legacy@example.test", Email:"legacy@example.test", Password:hash, GroupId:1}
+	if err := DB.Create(user).Error; err != nil { t.Fatal(err) }
+	if !user.NeedsProfileCompletion() { t.Fatal("legacy email username was not detected") }
+	if _, err := us.UpdateOwnProfile(user.Id, user.Username, ""); err == nil { t.Fatal("accepted email as permanent username") }
+	saved, err := us.UpdateOwnProfile(user.Id, "Legacy", "")
+	if err != nil || saved.Id != user.Id || saved.Username != "legacy" || saved.Nickname != "" || saved.Password != hash || saved.Email != user.Email || saved.NeedsProfileCompletion() { t.Fatalf("profile: %+v %v", saved, err) }
+	if got := us.InfoByUsernamePassword(user.Email, "legacy-password"); got.Id != user.Id { t.Fatal("legacy email login stopped working") }
+	if _, err := us.UpdateOwnProfile(user.Id, "renamed", ""); err == nil { t.Fatal("established username changed") }
+	if _, err := us.UpdateOwnProfile(user.Id, "legacy", "Real name"); err != nil { t.Fatal(err) }
+	blank := &model.User{Email:"blank@example.test", Password:hash, GroupId:1}
+	if err := DB.Create(blank).Error; err != nil { t.Fatal(err) }
+	got := us.InfoByUsernamePassword(blank.Email, "legacy-password")
+	if got.Id != blank.Id || got.Username == "" || !got.NeedsProfileCompletion() { t.Fatalf("legacy blank username login: %+v", got) }
+}
+
+func TestOAuthProfileRefreshUsesBoundIdentity(t *testing.T) {
+	defer setupGroupDB(t)()
+	old := Config
+	Config = &config.Config{}
+	defer func(){ Config = old }()
+	if err := DB.AutoMigrate(&model.UserThird{}); err != nil { t.Fatal(err) }
+	yes, no := true, false
+	provider := &model.Oauth{Op:"profile-test",OauthType:model.OauthTypeOidc,AutoRegister:&yes}
+	if err := DB.Create(provider).Error; err != nil { t.Fatal(err) }
+	us := &UserService{}
+	err, first := us.RegisterByOauth(&model.OauthUser{OpenId:"subject",Email:"user@example.test",VerifiedEmail:true},provider.Op)
+	if err != nil || first == nil || first.Username == "" || !first.NeedsProfileCompletion() { t.Fatalf("registration: %+v %v", first, err) }
+	if err := DB.Model(provider).Update("auto_register",no).Error; err != nil { t.Fatal(err) }
+	err, second := us.RegisterByOauth(&model.OauthUser{OpenId:"subject",Username:"updated",Name:"Real name"},provider.Op)
+	if err != nil || second == nil || second.Id != first.Id || second.Username != "updated" || second.Nickname != "Real name" || second.Email != first.Email { t.Fatalf("refresh: %+v %v",second,err) }
+	occupied := &model.User{Username:"occupied"}
+	if err := DB.Create(occupied).Error; err != nil { t.Fatal(err) }
+	err, third := us.RegisterByOauth(&model.OauthUser{OpenId:"subject",Username:"occupied"},provider.Op)
+	if err != nil || third == nil || third.Id != first.Id || third.Username != "updated" || third.Nickname != "Real name" { t.Fatalf("collision: %+v %v",third,err) }
+}
+
+func TestLDAPProfileRefreshKeepsExistingAccount(t *testing.T) {
+	defer setupGroupDB(t)()
+	cfg := &config.Ldap{Url:"ldaps://directory.example.test",BaseDn:"dc=example,dc=test"}
+	svc := &LdapService{}
+	old := &model.User{Username:"old-name",Nickname:"Old name",Email:"old@example.test",GroupId:1}
+	if err := DB.Create(old).Error; err != nil { t.Fatal(err) }
+	first, err := svc.mapToLocalUser(cfg,&LdapUser{Identity:"uuid:stable",Username:"old-name",DisplayName:"First name",Enabled:true})
+	if err != nil || first == nil || first.Id != old.Id || first.Nickname != "First name" { t.Fatalf("initial LDAP sync: %+v %v", first, err) }
+	second, err := svc.mapToLocalUser(cfg,&LdapUser{Identity:"uuid:stable",Username:"new-name",DisplayName:"Real name",Enabled:true})
+	if err != nil || second == nil || second.Id != old.Id || second.Username != "new-name" || second.Nickname != "Real name" || second.Email != old.Email { t.Fatalf("LDAP rename: %+v %v",second,err) }
+	if _, err := svc.mapToLocalUser(cfg,&LdapUser{Identity:"uuid:different",Username:"new-name",Enabled:true}); err == nil { t.Fatal("mismatched LDAP identity reused account") }
+}

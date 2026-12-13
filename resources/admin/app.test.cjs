@@ -2896,3 +2896,28 @@ test("operation messages ignore failed requests from a previous account",async()
   await pending;
   assert.equal(app.hooks.toastMessages.size,0);
 });
+
+test("incomplete legacy profile is prompted while an optional name stays optional",async()=>{
+  const app=createConsole(false,{}, {},{fixtures:{"/user/current":{id:12,username:"legacy@example.test",nickname:"",email:"legacy@example.test",route_names:[],profile_completion_required:true}}});
+  await app.settle();await app.settle();
+  assert.match(app.root.innerHTML,/完善个人资料/);
+  assert.match(app.root.innerHTML,/真实姓名（选填）/);
+  assert.match(app.root.innerHTML,/id="profile-username"[^>]*required/);
+  await app.action("close-modal");
+  assert.match(app.root.innerHTML,/完善个人资料/);
+  app.fixtures["/user/profile"]={id:12,username:"legacy",nickname:"",email:"legacy@example.test",route_names:[],profile_completion_required:false};
+  app.fixtures["/user/current"]=app.fixtures["/user/profile"];
+  await app.events.submit({target:{getAttribute:()=>"account-profile-form",elements:{username:{value:"legacy"},nickname:{value:""}}},preventDefault(){}});
+  assert.ok(app.calls.some(x=>x.endpoint==="/user/profile"&&x.body.username==="legacy"&&x.body.nickname===""));
+  assert.doesNotMatch(app.root.innerHTML,/完善个人资料/);
+});
+
+test("registration shows required username and optional real name when enabled",async()=>{
+  const app=createConsole(false,{"rustdesk.console.token":""},{},{fixtures:{"/login-options":{ops:[],register:true}}});
+  await app.settle();await app.settle();
+  assert.match(app.root.innerHTML,/data-action="register-account"/);
+  await app.action("register-account");
+  assert.match(app.root.innerHTML,/id="registration-username"[^>]*required/);
+  assert.match(app.root.innerHTML,/真实姓名（选填）/);
+  assert.doesNotMatch(app.root.innerHTML,/id="registration-nickname"[^>]*required/);
+});
