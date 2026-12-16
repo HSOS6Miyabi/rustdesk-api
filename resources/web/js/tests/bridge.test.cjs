@@ -227,3 +227,74 @@ test("directory drop preserves mixed file entries and reports selection limits",
   }
   await assert.rejects(collect({items:[{kind:"file",webkitGetAsEntry:()=>deep}]}),/20/);
 });
+
+async function inputBridge(){
+  const {BrowserClipboardSync}=await import("../src/browser_clipboard.mjs");
+  const {installRemoteShortcutCapture,isBrowserEditable}=await import("../src/remote_shortcuts.mjs");
+  const timers=[],reads=[],keys=[],text=[],handlers={};
+  const conn={
+    _sessionMode:"desktop",_peerInfo:{},_ws:{},
+    sendClipboardText(value){text.push(value);return true;},
+    inputKey(key,down){keys.push([key,down]);}
+  };
+  const window={
+    parent:{__rustdeskReadHostClipboard:()=>new Promise(resolve=>reads.push(resolve))},
+    addEventListener(name,handler){handlers[name]=handler;}
+  };
+  const context={
+    window,document:{visibilityState:"visible"},navigator:{},
+    getConn:()=>conn, BrowserClipboardSync,installRemoteShortcutCapture,isBrowserEditable,
+    setTimeout(fn,ms){timers.push({fn,ms});}
+  };
+  const begin=source.indexOf("const clipboardSync=");
+  const end=source.indexOf('document.addEventListener("fullscreenchange"',begin);
+  vm.runInNewContext(source.slice(begin,end).replaceAll("export function", "function"),context);
+  const api=window.__rustdeskClipboardAccess;
+  api.enable();
+  const paste=()=>{
+    const evt={key:"v",code:"KeyV",ctrlKey:true};
+    handlers.keydown(evt);handlers.keyup(evt);
+  };
+  const run=ms=>{
+    const i=timers.findIndex(t=>t.ms===ms);
+    if(i>=0)timers.splice(i,1)[0].fn();
+  };
+  return {api,paste,reads,text,keys,run};
+}
+
+test("an earlier clipboard read cannot complete a later paste",async()=>{
+  const {paste,reads,text,keys,run}=await inputBridge();
+  paste();paste();
+  reads[0]({available:true,text:"old"});
+  await new Promise(resolve=>setImmediate(resolve));
+  reads[1]({available:true,text:"current"});
+  await new Promise(resolve=>setImmediate(resolve));
+  run(80);
+  assert.deepEqual(text,["current"]);
+  assert.deepEqual(keys,[["v",true],["v",false]]);
+});
+
+test("a prior clipboard timeout cannot consume the next pending read",async()=>{
+  const {paste,reads,text,keys,run}=await inputBridge();
+  paste();paste();
+  run(900);
+  reads[1]({available:true,text:"current"});
+  await new Promise(resolve=>setImmediate(resolve));
+  run(80);run(900);
+  assert.deepEqual(text,["current"]);
+  assert.deepEqual(keys,[["v",true],["v",false]]);
+});
+
+test("suspended or disabled tabs discard scheduled paste keys, even after reactivation",async()=>{
+  for(const action of ["disable","suspendText"]){
+    const {api,keys,run}=await inputBridge();
+    assert.equal(api.pasteText("first"),true);
+    api[action]();
+    api.enable();
+    run(90);
+    assert.deepEqual(keys,[]);
+    assert.equal(api.pasteText("next"),true);
+    run(90);
+    assert.deepEqual(keys,[["v",true],["v",false]]);
+  }
+});

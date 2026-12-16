@@ -414,77 +414,63 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 
 	user := service.AllService.UserService.CurUser(c)
 	allowedOwners, anchorMode, err := anchorDirectoryScope(user)
-	if err != nil { response.Error(c, err.Error()); return }
-	myAbCollectionList := service.AllService.AddressBookService.ListCollectionByUserId(user.Id)
-	for _, ab := range myAbCollectionList.AddressBookCollection {
+	if err != nil {
+		directoryUnavailable(c, err)
+		return
+	}
+	profiles, err := service.ReadSharedAddressBookProfiles(user)
+	if err != nil {
+		directoryUnavailable(c, err)
+		return
+	}
+	for _, profile := range profiles {
+		if anchorMode && !allowedOwners[profile.OwnerID] {
+			continue
+		}
 		res = append(res, &api.SharedProfilesPayload{
-			Guid:  a.ComposeGuid(user.GroupId, user.Id, ab.Id),
-			Name:  ab.Name,
+			Guid:  a.ComposeGuid(profile.GroupID, profile.OwnerID, profile.CollectionID),
+			Name:  profile.Name,
+			Owner: profile.Owner,
+			Rule:  profile.Rule,
+		})
+	}
+
+	// A single owner's GUIDs share a complete group-user prefix. The final
+	// order is: earlier shared profiles, personal profiles, later shares.
+	sort.Slice(res, func(i, j int) bool { return res[i].Guid < res[j].Guid })
+	firstOwn := a.ComposeGuid(user.GroupId, user.Id, 0)
+	cut := uint(sort.Search(len(res), func(i int) bool { return res[i].Guid >= firstOwn }))
+
+	// Saturate out-of-range page numbers without overflowing start+size.
+	start := ^uint(0) >> 1
+	if page-1 <= start/size {
+		start = (page - 1) * size
+	}
+	end := start + size
+	skip := max(start, cut) - cut
+	take := max(end, cut) - cut - skip
+	own, ownedTotal, err := service.ReadOwnedProfilePage(c.Request.Context(), user.Id, skip, take)
+	if err != nil {
+		directoryUnavailable(c, err)
+		return
+	}
+
+	rows := make([]*api.SharedProfilesPayload, 0, size)
+	rows = append(rows, res[min(start, cut):min(end, cut)]...)
+	for _, book := range own {
+		rows = append(rows, &api.SharedProfilesPayload{
+			Guid:  a.ComposeGuid(user.GroupId, user.Id, book.Id),
+			Name:  book.Name,
 			Owner: user.Username,
 			Rule:  model.ShareAddressBookRuleRuleFullControl,
 		})
 	}
-
-	sharedCollections := make(map[uint]bool)
-	rules := service.AllService.AddressBookService.CollectionReadRules(user)
-	for _, rule := range rules {
-		sharedCollections[rule.CollectionId] = true
+	// Translate a combined-list boundary back to the shared suffix.
+	after := func(bound uint) uint {
+		return min(uint(len(res)), max(cut+ownedTotal, bound)-ownedTotal)
 	}
-	collectionIDs := make([]uint, 0, len(sharedCollections))
-	for id := range sharedCollections {
-		collectionIDs = append(collectionIDs, id)
-	}
-	collections := service.AllService.AddressBookService.ListCollectionByIds(collectionIDs)
-	owners := make(map[uint]bool, len(collections))
-	for _, collection := range collections {
-		owners[collection.UserId] = true
-	}
-	ownerIDs := make([]uint, 0, len(owners))
-	for id := range owners {
-		ownerIDs = append(ownerIDs, id)
-	}
-	users := service.AllService.UserService.ListByIds(ownerIDs)
-	userByID := make(map[uint]*model.User, len(users))
-	for _, owner := range users {
-		userByID[owner.Id] = owner
-	}
-	effectiveRules, err := service.AllService.AddressBookService.BatchUserMaxRules(user, collections)
-	if err != nil { response.Error(c, err.Error()); return }
-	for _, collection := range collections {
-		if collection.UserId == user.Id {
-			continue
-		}
-		if anchorMode && !allowedOwners[collection.UserId] {
-			continue
-		}
-		owner := userByID[collection.UserId]
-		if owner == nil {
-			continue
-		}
-		effective := effectiveRules[collection.Id]
-		if effective < model.ShareAddressBookRuleRuleRead {
-			continue
-		}
-		res = append(res, &api.SharedProfilesPayload{
-			Guid: a.ComposeGuid(owner.GroupId, owner.Id, collection.Id),
-			Name: collection.Name,
-			Owner: owner.Username,
-			Rule: effective,
-		})
-	}
-
-	total := len(res)
-	// Sort by the complete GUID for stable pages across database drivers.
-	sort.Slice(res, func(i, j int) bool { return res[i].Guid < res[j].Guid })
-	if page-1 > uint(total)/size {
-		res = res[:0]
-	} else {
-		start := (page-1)*size
-		end := start+size
-		if end > uint(total) { end = uint(total) }
-		res = res[start:end]
-	}
-	c.JSON(http.StatusOK, gin.H{"total": total, "data": res})
+	rows = append(rows, res[after(start):after(end)]...)
+	c.JSON(http.StatusOK, gin.H{"total": uint(len(res)) + ownedTotal, "data": rows})
 }
 
 // ParseGuid

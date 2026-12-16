@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"fmt"
 	"github.com/go-redis/redis/v8"
@@ -23,6 +24,7 @@ import (
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const DatabaseVersion = 294
@@ -440,62 +442,145 @@ func DatabaseAutoUpdate() error {
 	}
 
 	if !db.Migrator().HasTable(&model.Version{}) {
-		if err := Migrate(uint(version)); err != nil { return err }
-	} else {
-		//查找最后一个version
-		var v model.Version
-		if err := db.Last(&v).Error; err != nil { return fmt.Errorf("read database migration version: %w", err) }
-		if v.Version > uint(version) {
-			return fmt.Errorf("database schema version %d is newer than supported version %d", v.Version, version)
+		return bootstrapDatabase(db, uint(version))
+	}
+	var v model.Version
+	if err := db.Last(&v).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errMissingMigrationHistory
 		}
-		needsMigration := v.Version < uint(version)
-		if !needsMigration {
-			var err error
-			needsMigration, err = databaseSchemaNeedsMigration(db)
-			if err != nil { return fmt.Errorf("inspect database schema: %w", err) }
+		return fmt.Errorf("read database migration version: %w", err)
+	}
+	if v.Version > uint(version) {
+		return fmt.Errorf("database schema version %d is newer than supported version %d", v.Version, version)
+	}
+	needsMigration := v.Version < uint(version)
+	if !needsMigration {
+		var err error
+		needsMigration, err = databaseSchemaNeedsMigration(db)
+		if err != nil {
+			return fmt.Errorf("inspect database schema: %w", err)
 		}
-		if needsMigration {
-			if err := Migrate(uint(version)); err != nil { return err }
-		}
-
-		// 245迁移
-		if v.Version < 245 {
-			//oauths 表的 oauth_type 字段设置为 op同样的值
-			for _, statement := range []string{"update oauths set oauth_type = op", "update oauths set issuer = 'https://accounts.google.com' where op = 'google'", "update user_thirds set oauth_type = third_type, op = third_type"} {
-				if err := db.Exec(statement).Error; err != nil { return fmt.Errorf("legacy OAuth migration: %w", err) }
-			}
-			//通过email迁移旧的google授权
-			uts := make([]model.UserThird, 0)
-			if err := db.Where("oauth_type = ?", "google").Find(&uts).Error; err != nil { return err }
-			for _, ut := range uts {
-				if ut.UserId > 0 {
-					if err := db.Model(&model.User{}).Where("id = ?", ut.UserId).Update("email", ut.OpenId).Error; err != nil { return err }
-				}
-			}
-		}
-		if v.Version < 246 {
-			if err := db.Exec("update oauths set issuer = 'https://accounts.google.com' where op = 'google' and issuer is null").Error; err != nil { return err }
+	}
+	if needsMigration {
+		if err := Migrate(uint(version)); err != nil {
+			return err
 		}
 	}
 	return service.CleanGroupAnchors(db)
 }
+
+var errMissingMigrationHistory = errors.New("existing application tables have no migration history; verify the database target and restore a consistent backup, or use a separate empty database for a new installation")
+
+func bootstrapDatabase(db *gorm.DB, version uint) error {
+	initialize := func(tx *gorm.DB) error {
+		// Missing metadata alone is not proof that seeding is safe.
+		names, err := tx.Migrator().GetTables()
+		if err != nil {
+			return fmt.Errorf("inspect tables before initialization: %w", err)
+		}
+		existing := make(map[string]bool, len(names))
+		for _, name := range names {
+			existing[strings.ToLower(name)] = true
+		}
+		for _, entity := range databaseMigrationModels {
+			stmt := &gorm.Statement{DB: tx}
+			if err := stmt.Parse(entity); err != nil {
+				return fmt.Errorf("inspect database model %T: %w", entity, err)
+			}
+			if existing[strings.ToLower(stmt.Schema.Table)] {
+				return errMissingMigrationHistory
+			}
+		}
+		if err := migrateDatabase(tx, version, true); err != nil {
+			return err
+		}
+		return service.CleanGroupAnchors(tx)
+	}
+	switch db.Dialector.Name() {
+	case "sqlite", "postgres":
+		// Roll back the schema with the first checkpoint and seed records.
+		return db.Transaction(initialize)
+	default:
+		// MySQL implicitly commits DDL. Never guess how to resume a partial
+		// installation without reliable version metadata.
+		return initialize(db)
+	}
+}
+
+// Run historical data changes on the same connection and transaction as
+// the version checkpoint. DDL runs separately because MySQL can commit it.
+func migrateLegacyOAuth(tx *gorm.DB, previous uint) error {
+	if previous < 245 {
+		for _, statement := range []string{
+			"update oauths set oauth_type = op",
+			"update oauths set issuer = 'https://accounts.google.com' where op = 'google'",
+			"update user_thirds set oauth_type = third_type, op = third_type",
+		} {
+			if err := tx.Exec(statement).Error; err != nil {
+				return err
+			}
+		}
+		var links []model.UserThird
+		if err := tx.Select("user_id", "open_id").Where("oauth_type = ? AND user_id > 0", "google").Find(&links).Error; err != nil {
+			return err
+		}
+		for _, link := range links {
+			if err := tx.Model(&model.User{}).Where("id = ?", link.UserId).Update("email", link.OpenId).Error; err != nil {
+				return err
+			}
+		}
+	}
+	if previous < 246 {
+		return tx.Exec("update oauths set issuer = 'https://accounts.google.com' where op = 'google' and issuer is null").Error
+	}
+	return nil
+}
+
 func Migrate(version uint) error {
+	return migrateDatabase(global.DB, version, false)
+}
+
+func migrateDatabase(db *gorm.DB, version uint, bootstrap bool) error {
 	global.Logger.Info("Migrating....", version)
-	err := global.DB.AutoMigrate(databaseMigrationModels...)
+	err := db.AutoMigrate(databaseMigrationModels...)
 	if err != nil {
 		return fmt.Errorf("auto-migrate database tables: %w", err)
 	}
-	if err:=ensureAuditCleanupIndexes(global.DB);err!=nil {
+	if err := ensureAuditCleanupIndexes(db); err != nil {
 		return fmt.Errorf("create audit cleanup indexes: %w", err)
 	}
-	return global.DB.Transaction(func(tx *gorm.DB) error {
-		var matchingVersions int64
-		if err := tx.Model(&model.Version{}).Where("version >= ?", version).Count(&matchingVersions).Error; err != nil { return err }
-		if matchingVersions > 0 { return nil }
-		if err := tx.Create(&model.Version{Version: version}).Error; err != nil { return fmt.Errorf("write database migration version: %w", err) }
-		var vc int64
-		if err := tx.Model(&model.Version{}).Count(&vc).Error; err != nil { return err }
-		if vc == 1 {
+	return db.Transaction(func(tx *gorm.DB) error {
+		// Lock the stable first checkpoint before re-reading the latest one.
+		// Another server may have completed this upgrade while we waited.
+		var first model.Version
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&first).Error
+		fresh := errors.Is(err, gorm.ErrRecordNotFound)
+		if err != nil && !fresh {
+			return fmt.Errorf("lock database migration version: %w", err)
+		}
+		if fresh && !bootstrap {
+			return errMissingMigrationHistory
+		}
+		if !fresh {
+			var latest model.Version
+			if err := tx.Order("version DESC").Take(&latest).Error; err != nil {
+				return fmt.Errorf("read database migration version: %w", err)
+			}
+			if latest.Version > version {
+				return fmt.Errorf("database schema version %d is newer than supported version %d", latest.Version, version)
+			}
+			if latest.Version == version {
+				return nil
+			}
+			if err := migrateLegacyOAuth(tx, latest.Version); err != nil {
+				return fmt.Errorf("legacy OAuth migration: %w", err)
+			}
+		}
+		if err := tx.Create(&model.Version{Version: version}).Error; err != nil {
+			return fmt.Errorf("write database migration version: %w", err)
+		}
+		if fresh {
 		localizer := global.Localizer("")
 		defaultGroup, _ := localizer.LocalizeMessage(&i18n.Message{
 			ID: "DefaultGroup",
@@ -530,7 +615,7 @@ func Migrate(version uint) error {
 		var err error
 		admin.Password, err = utils.EncryptPassword(pwd)
 		if err != nil {
-			global.Logger.Fatalf("failed to generate admin password: %v", err)
+			return fmt.Errorf("failed to generate admin password: %w", err)
 		}
 		if err := tx.Create(admin).Error; err != nil { return err }
 		}

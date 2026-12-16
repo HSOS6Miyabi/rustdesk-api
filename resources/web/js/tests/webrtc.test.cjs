@@ -216,7 +216,7 @@ test("RelayResponse preserves the WebRTC answer and its original relay plan",()=
 const compiledConnection=ts.transpileModule(fs.readFileSync(path.join(src,"connection.ts"),"utf8"),{
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true}
 }).outputText;
-async function negotiate(packets,{open=true,mode="desktop"}={}){
+async function negotiate(packets,{open=true,mode="desktop",unsupported=false}={}){
   const seen={elapsed:0,relays:[],errors:[],offers:[],fresh:0,remote:[],ice:[],verified:[]};
   const channel=fakeChannel();
   channel.readyState="connecting";
@@ -225,6 +225,7 @@ async function negotiate(packets,{open=true,mode="desktop"}={}){
     async createOffer(){return {type:"offer",sdp:"v=0\r\na=fingerprint:sha-256 AA:BB\r\n"};}
     async setLocalDescription(value){this.localDescription=value;}
     async setRemoteDescription(value){
+      if(unsupported)throw Error("Unsupported SDP profile");
       this.remoteDescription=value;seen.remote.push(value);
       if(open)channel.readyState="open";
     }
@@ -301,4 +302,12 @@ test("a stalled direct channel can use a ready relay, but no route keeps the neg
   const silent=await negotiate([]);
   assert.equal(silent.elapsed,15000);
   assert.equal(silent.fresh,1);
+});
+
+test("browser-incompatible SDP uses the ready relay instead of negotiating a second route",async()=>{
+  const seen=await negotiate([answerPacket(19,{sdp:fixtureAnswer})],{unsupported:true});
+  assert.deepEqual(seen.relays,[{uuid:"fixture-leg",rtcClosed:true}]);
+  assert.equal(seen.fresh+seen.elapsed,0);
+  const noRelay=await negotiate([answerPacket(11,{sdp:fixtureAnswer})],{unsupported:true});
+  assert.equal(noRelay.fresh,1);
 });

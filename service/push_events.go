@@ -203,7 +203,8 @@ func processPushHeartbeat(event PushEvent) error {
 		if errors.Is(err, gorm.ErrRecordNotFound) { return nil }
 		if err != nil { return err }
 		var old model.PushPresence
-		err = tx.Where("peer_row_id = ?", event.PeerRowID).Take(&old).Error
+		err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("peer_row_id = ?", event.PeerRowID).Take(&old).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			online = true
 			if err := tx.Create(&model.PushPresence{
@@ -212,7 +213,11 @@ func processPushHeartbeat(event PushEvent) error {
 			}).Error; err != nil { return err }
 		} else {
 			if err != nil { return err }
-			if old.LastSeenAt > now { now = old.LastSeenAt }
+			// A queued heartbeat may arrive behind a newer write or a timeout.
+			// Do not restore a stale IP or re-announce an expired observation.
+			if old.LastSeenAt > now || (!old.Online && old.LastSeenAt == now) {
+				return nil
+			}
 			online = !old.Online
 			if err := tx.Model(&model.PushPresence{}).Where("peer_row_id = ?", event.PeerRowID).
 				Updates(map[string]interface{}{

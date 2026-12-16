@@ -17,7 +17,7 @@ import (
 func Run(engine *gin.Engine, address string) error {
     listener, err := net.Listen("tcp", address)
     if err != nil { return err }
-    server := &stdhttp.Server{Handler: engine, ReadHeaderTimeout: 10 * time.Second}
+    server := newAPIServer(engine)
     ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
     defer stop()
     done := make(chan error, 1)

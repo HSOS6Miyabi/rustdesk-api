@@ -228,6 +228,10 @@ export class BrowserFileClipboard {
       const formats=message.format_list.formats||[];
       this.remoteDescriptorFormat=formats.find(item=>String(item.format||"").toLowerCase()==="filegroupdescriptorw")?.id??null;
       this.generation++;
+      // A changed file list already invalidates every in-flight block. Don't
+      // keep the old stream or its download slot waiting for a 25s timeout.
+      if(this.downloading&&this.pendingData.size)
+        this.cancelPending(new Error("Remote clipboard changed during download"));
       this.emit({format_list_response:{msg_flags:1}});
       const present=this.remoteDescriptorFormat!==null;
       this.resolveRemoteFormatWaiters(present);

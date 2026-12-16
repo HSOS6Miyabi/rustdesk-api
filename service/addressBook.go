@@ -285,32 +285,37 @@ func (s *AddressBookService) CollectionInfoById(id uint) *model.AddressBookColle
 
 // CollectionReadRules locates shared address books for an account using its
 // primary group, additional memberships, and public sharing rules.
-func (s *AddressBookService) CollectionReadRules(user *model.User) (res []*model.AddressBookCollectionRule) {
+func (s *AddressBookService) CollectionReadRules(user *model.User) []*model.AddressBookCollectionRule {
+	rules, _ := s.collectionReadRules(user)
+	return rules
+}
+
+func (s *AddressBookService) collectionReadRules(user *model.User) (res []*model.AddressBookCollectionRule, err error) {
 	if user == nil || user.Id == 0 {
-		return nil
+		return nil, errors.New("user ID is required")
 	}
 	if err := DB.Where("type = ? AND to_id = ? AND rule > 0",
 		model.ShareAddressBookRuleTypePersonal, user.Id).Find(&res).Error; err != nil {
-		return nil
+		return nil, err
 	}
 	groups, err := (&GroupService{}).GroupIdsForUser(user)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if len(groups) > 0 {
 		var groupRules []*model.AddressBookCollectionRule
 		if err := DB.Where("type = ? AND to_id IN ? AND rule > 0",
 			model.ShareAddressBookRuleTypeGroup, groups).Find(&groupRules).Error; err != nil {
-			return nil
+			return nil, err
 		}
 		res = append(res, groupRules...)
 	}
 	var publicRules []*model.AddressBookCollectionRule
 	if err := DB.Where("type = ? AND to_id = 0 AND rule > 0",
 		model.ShareAddressBookRuleTypeAll).Find(&publicRules).Error; err != nil {
-		return nil
+		return nil, err
 	}
-	return append(res, publicRules...)
+	return append(res, publicRules...), nil
 }
 
 // BatchUserMaxRules determines shared collection permissions from one rule

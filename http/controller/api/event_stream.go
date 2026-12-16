@@ -1,6 +1,7 @@
 package api
 
 import (
+    "context"
     "fmt"
     "net/http"
     "strings"
@@ -11,6 +12,14 @@ import (
 )
 
 type EventStream struct{}
+
+type streamShutdownKey struct{}
+
+// WithEventStreamShutdown associates the lifetime of a single server with
+// its streams. Routes mounted outside that server have no shutdown channel.
+func WithEventStreamShutdown(ctx context.Context, done <-chan struct{}) context.Context {
+    return context.WithValue(ctx, streamShutdownKey{}, done)
+}
 
 // Stream exposes a bounded per-user SSE subscription to an events.read API key.
 // Browsers should use fetch with an Authorization header to avoid URL credentials.
@@ -55,12 +64,14 @@ func (*EventStream) Stream(c *gin.Context) {
     _, _ = c.Writer.WriteString("retry: 3000\n: connected\n\n")
     c.Writer.Flush()
 
+    stopping, _ := c.Request.Context().Value(streamShutdownKey{}).(<-chan struct{})
     heartbeat := time.NewTicker(20 * time.Second)
     defer heartbeat.Stop()
     lastAuth := time.Now()
     for {
         select {
         case <-c.Request.Context().Done(): return
+        case <-stopping: return
         case <-subscription.Done: return
         case event := <-subscription.Messages:
             if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event.Type, event.Data); err != nil { return }

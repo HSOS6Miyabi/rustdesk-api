@@ -34,10 +34,24 @@ const snapshot=event=>({
   ctrlKey:!!event.ctrlKey,altKey:!!event.altKey,
   shiftKey:!!event.shiftKey,metaKey:!!event.metaKey
 });
-export function installRemoteShortcutCapture({target,isActive,send,paste,sendText=()=>{},allowEscape=()=>false}){
+export function installRemoteShortcutCapture({target,isActive,send,paste,sendText=()=>{},allowEscape=()=>false,session=()=>null}){
   const held=new Map();
-  let composing=false,compositionEnd="",compositionAt=0;
-  const eligible=event=>isActive()&&!isBrowserEditable(event.target);
+  let composing=false,compositionEnd="",compositionAt=0,owner=session();
+  // The iframe survives reconnect. Keys and IME state belong to the transport
+  // that received the original keydown, never its replacement.
+  const syncSession=()=>{
+    const current=session();
+    if(owner===current)return;
+    owner=current;
+    held.clear();
+    composing=false;
+    compositionEnd="";
+    compositionAt=0;
+  };
+  const eligible=event=>{
+    syncSession();
+    return isActive()&&!isBrowserEditable(event.target);
+  };
   const cancel=event=>{
     event.preventDefault?.();
     event.stopImmediatePropagation?.();
@@ -63,6 +77,7 @@ export function installRemoteShortcutCapture({target,isActive,send,paste,sendTex
       }
       return;
     }
+    if(event.repeat)return; // no matching press in this session
     held.set(id,{key,forward:!isPaste,flags:snapshot(event)});
     if(isPaste){paste(event);return;}
     // Extended Unicode characters are sent as text, including emoji.
@@ -78,6 +93,7 @@ export function installRemoteShortcutCapture({target,isActive,send,paste,sendTex
     send(key,true,event);
   };
   const keyup=event=>{
+    syncSession();
     const key=String(event.code||remoteKey(event));
     const item=held.get(key);
     if(!item)return;
@@ -86,6 +102,7 @@ export function installRemoteShortcutCapture({target,isActive,send,paste,sendTex
     if(item.forward)send(item.key,false,event);
   };
   const release=()=>{
+    syncSession();
     for(const item of held.values()){
       if(item.forward)send(item.key,false,{ctrlKey:false,altKey:false,shiftKey:false,metaKey:false});
     }
@@ -117,13 +134,14 @@ export function installRemoteShortcutCapture({target,isActive,send,paste,sendTex
     event.stopImmediatePropagation?.();
   };
   const compositionend=event=>{
-    if(!eligible(event))return;
+    const active=eligible(event),started=composing;
     composing=false;
+    if(!active)return;
     const value=String(event.data||"");
     if(value){
       compositionEnd=value;
       compositionAt=Date.now();
-      sendText(value);
+      if(started)sendText(value);
     }
     event.stopImmediatePropagation?.();
   };

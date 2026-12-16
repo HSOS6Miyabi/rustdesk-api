@@ -13,6 +13,7 @@ export default class Websock {
   _eventHandlers: { [key in Keys]: Function };
   _buf: Incoming[];
   _waiting: Waiter[];
+  private _cancelOpen?: () => void;
   _status: any;
   _latency: number;
   _secretKey: [Uint8Array, number, number] | undefined;
@@ -106,11 +107,18 @@ export default class Websock {
     return new Promise((resolve, reject) => {
       const timeoutHandle=setTimeout(() => {
         if (this._status != "open") {
-          this.close();
           reject(new Error("WebSocket connection timed out"));
+          this.close();
         }
       }, timeout);
+      this._cancelOpen=()=>{
+        this._cancelOpen=undefined;
+        clearTimeout(timeoutHandle);
+        reject(new Error("WebSocket connection closed before opening"));
+      };
       this._websocket.onopen = () => {
+        if(!this._cancelOpen)return;
+        this._cancelOpen=undefined;
         clearTimeout(timeoutHandle);
         this._latency = new Date().getTime() - this._latency;
         this._status = "open";
@@ -126,6 +134,7 @@ export default class Websock {
         resolve(this);
       };
       this._websocket.onclose = (e) => {
+        this._cancelOpen=undefined;
         clearTimeout(timeoutHandle);
         this.rejectWaiters(new Error("WebSocket connection was closed"));
         if (this._status == "open") {
@@ -139,6 +148,7 @@ export default class Websock {
         reject("Reset by the peer");
       };
       this._websocket.onerror = (e: any) => {
+        this._cancelOpen=undefined;
         clearTimeout(timeoutHandle);
         this.rejectWaiters(new Error("WebSocket connection failed"));
         if (!this._status) {
@@ -179,6 +189,7 @@ export default class Websock {
   }
 
   close() {
+    this._cancelOpen?.();
     this.rejectWaiters(new Error("WebSocket connection closed"));
     this._status = "";
     if (this._websocket) {

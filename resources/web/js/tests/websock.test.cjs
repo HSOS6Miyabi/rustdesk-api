@@ -77,7 +77,7 @@ function createFixture(decrypt=data=>data){
     await ready;
     return ws;
   };
-  return {open,scheduled:()=>scheduled};
+  return {open,Connection,scheduled:()=>scheduled};
 }
 
 test("event-driven WebSocket messages do not use short-interval polling",async()=>{
@@ -156,4 +156,19 @@ test("WebSocket closes and rejects waiting readers when decryption fails",async(
   assert.doesNotThrow(()=>ws._websocket.emit([1,2,3]));
   await rejected;
   assert.equal(ws._websocket.readyState,3);
+});
+
+test("cancelling a connecting socket settles immediately and ignores a queued open event",async()=>{
+  const {Connection}=createFixture();
+  const ws=new Connection("wss://desk.test/ws/id");
+  let opened=0;
+  ws.on("open",()=>opened++);
+  const opening=assert.rejects(ws.open(1000),/closed before opening/i);
+  // A browser can delay the native close event until the next task.
+  ws._websocket.close=()=>{ws._websocket.readyState=3;};
+  ws.close();
+  ws._websocket.accept();
+  await opening;
+  assert.equal(opened,0);
+  await assert.rejects(ws.next(),/not open/);
 });

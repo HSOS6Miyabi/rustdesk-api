@@ -23,26 +23,39 @@ type ActiveConnectionDetails struct {
     ParticipantRecorded bool `json:"participant_recorded"`
 }
 
-// EnrichActiveConnections uses two bounded queries to identify the participants
-// without performing one database lookup for each active connection.
+// EnrichActiveConnections fetches one current audit per device and connection,
+// then resolves the associated devices and accounts in batches.
 func EnrichActiveConnections(rows []model.DeviceActiveConnection) ([]ActiveConnectionDetails, error) {
     out := make([]ActiveConnectionDetails, len(rows))
     if len(rows) == 0 { return out, nil }
-    conditions := make([]string, 0, len(rows))
-    args := make([]interface{}, 0, len(rows)*2)
     deviceIDs := make(map[string]bool, len(rows)*2)
     for i, row := range rows {
         out[i].DeviceActiveConnection = row
         deviceIDs[row.DeviceId] = true
-        conditions = append(conditions, "(peer_id = ? AND conn_id = ?)")
-        args = append(args, row.DeviceId, row.ConnId)
     }
-    var audits []model.AuditConn
-    err := DB.Model(&model.AuditConn{}).
-        Select("id, peer_id, conn_id, from_peer, from_name, from_user_id, to_user_id, from_account, to_account, from_device_name, to_device_name, ip, close_time").
-        Where(strings.Join(conditions, " OR "), args...).
-        Order("id DESC").Limit(len(rows)*4).Find(&audits).Error
-    if err != nil { return nil, err }
+    // A global history limit lets one frequently reused connection number
+    // displace another active session. Use the (peer_id, conn_id) index and
+    // keep LIMIT inside each lookup. Include closed audits: a newer close
+    // must prevent an older participant from being shown.
+    audits := make([]model.AuditConn, 0, len(rows))
+    for start := 0; start < len(rows); start += 100 {
+        batch := rows[start:min(start+100, len(rows))]
+        queries := make([]string, 0, len(batch))
+        args := make([]interface{}, 0, len(batch))
+        for _, row := range batch {
+            latest := DB.Model(&model.AuditConn{}).
+                Select("id, peer_id, conn_id, from_peer, from_name, from_user_id, to_user_id, from_account, to_account, from_device_name, to_device_name, ip, close_time").
+                Where("peer_id = ? AND conn_id = ?", row.DeviceId, row.ConnId).
+                Order("id DESC").Limit(1)
+            queries = append(queries, "SELECT * FROM (?) AS latest_audit")
+            args = append(args, latest)
+        }
+        var found []model.AuditConn
+        if err := DB.Raw(strings.Join(queries, " UNION ALL "), args...).Scan(&found).Error; err != nil {
+            return nil, err
+        }
+        audits = append(audits, found...)
+    }
     byConnection := make(map[string]model.AuditConn, len(rows))
     connectionKey := func(device string, conn int64) string { return device + "\x00" + strconv.FormatInt(conn, 10) }
     for _, record := range audits {

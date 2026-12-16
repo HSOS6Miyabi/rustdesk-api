@@ -325,3 +325,24 @@ test("replacing clipboard files during an asynchronous read invalidates that res
   assert.equal(response.requested_data.length,0);
   clipboard.close();
 });
+
+test("a changed clipboard list retires an outstanding file block without waiting for its timer",async()=>{
+  const {BrowserFileClipboard}=await lib();
+  const {clipboard,sent,saved}=mock(BrowserFileClipboard);
+  clipboard.enable();
+  clipboard.offerFiles([new File(["abc"],"sample.txt")]);
+  const list=sent.at(-1).cliprdr;
+  await clipboard.handle(list);
+  const download=clipboard.download().catch(error=>error);
+  await clipboard.handle({format_data_response:{msg_flags:1,format_data:clipboard.descriptors}});
+  await next();
+  const stream=sent.at(-1).cliprdr.file_contents_request.stream_id;
+  await clipboard.handle({format_list:{formats:[]}});
+  const retired=!clipboard.downloading && clipboard.pendingData.size===0;
+  await clipboard.handle({file_contents_response:{msg_flags:1,stream_id:stream,requested_data:Uint8Array.of(1,2,3)}});
+  const result=await download;
+  clipboard.close();
+  assert.equal(retired,true);
+  assert.match(result.message,/changed during download/);
+  assert.deepEqual(saved,[]);
+});

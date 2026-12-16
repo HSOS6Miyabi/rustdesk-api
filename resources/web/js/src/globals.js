@@ -162,18 +162,18 @@ window.__rustdeskClipboardAccess={
         return result;
     },
     disable(){
-        clipboardSync.setEnabled(false);
+        suspendClipboardInput();
         currentFileClipboard?.disable();
         getConn()?.setBrowserClipboardEnabled?.(false);
     },
-    suspendText(){clipboardSync.setEnabled(false);},
+    suspendText(){suspendClipboardInput();},
     sendLocal(text){return clipboardSync.sendLocal(text);},
     pasteText(text){
         if(!clipboardSync.enabled||getConn()?._sessionMode!=="desktop"||
            !getConn()?._peerInfo)return false;
         const sent=clipboardSync.sendLocal(text);
         if(!sent&&text!==clipboardSync.lastLocal&&text!==clipboardSync.lastRemote)return false;
-        setTimeout(pasteIntoRemoteExplorer,90);
+        setTimeout(remotePasteTarget().run,90);
         return true;
     },
     async downloadRemoteFiles(){
@@ -182,7 +182,7 @@ window.__rustdeskClipboardAccess={
     },
     cancelRemoteFiles(){return currentFileClipboard?.cancelDownload()??false;},
     offerFiles(files,paste=false){
-        return currentFileClipboard?.offerFiles(files,paste?pasteIntoRemoteExplorer:undefined)??false;
+        return currentFileClipboard?.offerFiles(files,paste?remotePasteTarget().run:undefined)??false;
     },
     hasRemoteFiles(){return currentFileClipboard?.hasRemoteFiles()??false;}
 };
@@ -193,7 +193,29 @@ function announceClipboardReady(){
             window.parent.__rustdeskClipboardReady(window);
     }catch{}
 }
-let pendingRemotePaste=false;
+// A clipboard read can finish after another paste, a tab switch or a reconnect.
+// Give each request its own identity, including the delayed Ctrl+V callback.
+let pendingRemotePaste=null, clipboardEpoch=0;
+function suspendClipboardInput(){
+    clipboardEpoch++;
+    pendingRemotePaste=null;
+    clipboardSync.setEnabled(false);
+}
+function remoteDesktopActive(){
+    return getConn()?._sessionMode==="desktop"&&
+        Boolean(getConn()?._peerInfo)&&document.visibilityState!=="hidden"&&
+        !window.frameElement?.classList?.contains("session-inactive");
+}
+function remotePasteTarget(){
+    const epoch=clipboardEpoch,bridge=currentFileClipboard;
+    const current=()=>epoch===clipboardEpoch&&bridge===currentFileClipboard&&
+        !bridge?.closed&&clipboardSync.enabled&&remoteDesktopActive();
+    const request={
+        pending:()=>current()&&pendingRemotePaste===request,
+        run:()=>{if(current())pasteIntoRemoteExplorer();}
+    };
+    return request;
+}
 function pasteIntoRemoteExplorer(){
     const conn=getConn();
     if(conn?._sessionMode!=="desktop")return;
@@ -203,19 +225,18 @@ function pasteIntoRemoteExplorer(){
 const clipboardPasteTimeout=900;
 function acceptClipboardFiles(files){
     if(!files.length||!currentFileClipboard)return false;
-    const wantsPaste=pendingRemotePaste;
-    pendingRemotePaste=false;
+    const request=pendingRemotePaste;
+    pendingRemotePaste=null;
     try{
-        return currentFileClipboard.offerFiles(
-            files,wantsPaste?pasteIntoRemoteExplorer:undefined);
+        return currentFileClipboard.offerFiles(files,request?.run);
     }catch(error){
         msgbox("error","文件剪贴板",String(error?.message||error));
         return false;
     }
 }
-function acceptClipboardText(text){
-    if(!pendingRemotePaste)return;
-    pendingRemotePaste=false;
+function acceptClipboardText(text,request=pendingRemotePaste){
+    if(!request?.pending())return;
+    pendingRemotePaste=null;
     if(text){
         const sent=clipboardSync.sendLocal(text);
         if(!sent&&text!==clipboardSync.lastLocal&&text!==clipboardSync.lastRemote){
@@ -224,16 +245,16 @@ function acceptClipboardText(text){
         }
     }
     // Wait for the clipboard message to reach the peer before Ctrl+V.
-    setTimeout(pasteIntoRemoteExplorer,80);
+    setTimeout(request.run,80);
 }
-function requestBrowserClipboard(){
-    if(!clipboardSync.enabled)return;
+function requestBrowserClipboard(request){
+    if(!request.pending())return;
     const api=navigator.clipboard;
     if(!api)return;
     try{
         if(typeof api.read==="function"){
             Promise.resolve(api.read()).then(async items=>{
-                if(!pendingRemotePaste)return;
+                if(!request.pending())return;
                 const files=[];
                 let text="";
                 for(const item of items||[]){
@@ -249,20 +270,19 @@ function requestBrowserClipboard(){
                         files.push(new File([blob],"clipboard-image."+extension,{type}));
                     }
                 }
-                if(!pendingRemotePaste)return;
+                if(!request.pending())return;
                 if(files.length)acceptClipboardFiles(files);
-                else acceptClipboardText(text);
+                else acceptClipboardText(text,request);
             }).catch(()=>{});
         }else if(typeof api.readText==="function"){
-            Promise.resolve(api.readText()).then(text=>acceptClipboardText(text)).catch(()=>{});
+            Promise.resolve(api.readText()).then(text=>acceptClipboardText(text,request)).catch(()=>{});
         }
     }catch{}
 }
 installRemoteShortcutCapture({
     target:window,
-    isActive:()=>getConn()?._sessionMode==="desktop"&&
-        Boolean(getConn()?._peerInfo)&&document.visibilityState!=="hidden"&&
-        !window.frameElement?.classList?.contains("session-inactive"),
+    isActive:remoteDesktopActive,
+    session:()=>getConn()?._ws,
     send:(name,down,event)=>getConn()?.inputKey(name,down,false,
         event.altKey,event.ctrlKey,event.shiftKey,event.metaKey),
     sendText:text=>{
@@ -277,24 +297,25 @@ installRemoteShortcutCapture({
             pasteIntoRemoteExplorer();
             return;
         }
-        pendingRemotePaste=true;
+        const request=remotePasteTarget();
+        pendingRemotePaste=request;
         try{
             const readFromParent=window.parent!==window&&window.parent.__rustdeskReadHostClipboard;
             if(typeof readFromParent==="function"){
                 Promise.resolve(readFromParent(window)).then(result=>{
-                    if(!pendingRemotePaste)return;
+                    if(!request.pending())return;
                     if(result?.available&&result.text){
-                        acceptClipboardText(result.text);
+                        acceptClipboardText(result.text,request);
                         return;
                     }
-                    requestBrowserClipboard();
-                }).catch(()=>requestBrowserClipboard());
-            }else requestBrowserClipboard();
-        }catch{requestBrowserClipboard();}
+                    requestBrowserClipboard(request);
+                }).catch(()=>requestBrowserClipboard(request));
+            }else requestBrowserClipboard(request);
+        }catch{requestBrowserClipboard(request);}
         setTimeout(()=>{
-            if(!pendingRemotePaste)return;
-            pendingRemotePaste=false;
-            pasteIntoRemoteExplorer();
+            if(!request.pending())return;
+            pendingRemotePaste=null;
+            request.run();
         },clipboardPasteTimeout);
     }
 });
@@ -320,7 +341,7 @@ window.addEventListener("paste",event=>{
         return;
     }
     if(Array.from(data?.types||[]).includes("Files")&&!files.length){
-        pendingRemotePaste=false;
+        pendingRemotePaste=null;
         msgbox("error","File Clipboard","浏览器无法读取资源管理器中的文件，请改用文件传输标签上传。");
         return;
     }
@@ -394,6 +415,12 @@ export function newConn() {
     window.curConn?.close();
     const conn = new Connection();
     setConn(conn);
+    attachSessionBridges(conn);
+    return conn;
+}
+
+export function attachSessionBridges(conn) {
+    suspendClipboardInput();
     currentBrowserTransfer=new BrowserFileTransfer({
         send:payload=>conn.sendFileMessage(payload),
         emit:pushEvent,
@@ -408,7 +435,6 @@ export function newConn() {
     });
     conn.setFileClipboard(currentFileClipboard);
     announceClipboardReady();
-    return conn;
 }
 
 function openLocalFilePicker(folder=false) {
@@ -524,7 +550,7 @@ function installFileDrop(){
             if(!current())return;
             if(!selected.files.length)throw Error("所选目录没有可传输的文件");
             if(connection?._sessionMode==="desktop"){
-                if(!currentFileClipboard?.offerFiles(selected.files,pasteIntoRemoteExplorer))
+                if(!currentFileClipboard?.offerFiles(selected.files,remotePasteTarget().run))
                     throw Error("远程文件剪贴板尚未准备好");
             }else window.__rustdeskReceiveFiles(selected.files,selected.directory);
         }catch(error){

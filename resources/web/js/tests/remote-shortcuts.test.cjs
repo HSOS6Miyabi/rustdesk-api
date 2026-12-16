@@ -164,3 +164,36 @@ test("repeating a captured paste key never forwards an unmatched physical key",a
   assert.deepEqual(c.pastes,["KeyV"]);
   assert.deepEqual(c.sends,[]);
 });
+
+test("reconnect discards held keys, repeats and IME completion from the previous stream",async()=>{
+  const {installRemoteShortcutCapture}=await load();
+  const listeners={},keys=[],text=[];
+  let session=1;
+  installRemoteShortcutCapture({
+    target:{addEventListener(name,fn){listeners[name]=fn;}},
+    isActive:()=>true,session:()=>session,
+    send:(name,down)=>keys.push([session,name,down]),sendText:value=>text.push(value),paste(){}
+  });
+  listeners.keydown(key("a","KeyA"));
+  listeners.compositionstart({});
+  session++;
+  listeners.compositionend({data:"过期"});
+  listeners.beforeinput({inputType:"insertFromComposition",data:"过期"});
+  listeners.keydown(key("a","KeyA",{repeat:true}));
+  listeners.keyup(key("a","KeyA"));
+  listeners.keydown(key("a","KeyA"));
+  listeners.keyup(key("a","KeyA"));
+  listeners.compositionstart({});
+  listeners.compositionend({data:"当前"});
+  assert.deepEqual(keys,[[1,"a",true],[2,"a",true],[2,"a",false]]);
+  assert.deepEqual(text,["当前"]);
+});
+
+test("composition ending after focus moves to a local field does not freeze later remote input",async()=>{
+  const c=capture();await c.install();
+  c.listeners.compositionstart({});
+  c.listeners.compositionend({target:{closest:s=>s.includes("input")?{}:null},data:"local"});
+  c.listeners.keydown(key("b","KeyB"));
+  c.listeners.keyup(key("b","KeyB"));
+  assert.deepEqual(c.sends.map(([k,down])=>[k,down]),[["b",true],["b",false]]);
+});

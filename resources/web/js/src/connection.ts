@@ -45,6 +45,13 @@ type DrawCallback = (data: Uint8Array) => void;
 
 export default class Connection {
   _ws: Websock | WebRTCTransport | undefined;
+  // Closing a session invalidates work already queued by browsers, including
+  // a reconnect on the same Connection instance. Keep setup handles separate
+  // from the data transport until the new route is usable.
+  private _generation = 0;
+  private _opening?: Websock;
+  private _pendingRtc?: WebRTCTransport;
+  private _cancelDecoderLoad?: () => void;
   _id: string;
   _hash: message.Hash | undefined;
   _msgbox: MsgboxCallback;
@@ -185,18 +192,23 @@ export default class Connection {
   }
 
   async start(id: string) {
+    const generation = this._generation;
     try {
       await this._start(id);
     } catch (e: any) {
+      if (generation !== this._generation) return;
+      this.close();
       this.msgbox(
         "error",
         "Connection Error",
-        e.type == "close" ? "Reset by the peer" : String(e)
+        e?.type == "close" ? "Reset by the peer" : String(e)
       );
     }
   }
 
   async _start(id: string) {
+    const generation = this._generation;
+    this._id = id;
     this._peerInfo=undefined;this._hash=undefined;this._firstFrame=false;
     if (!this._options) {
       this._options = globals.getPeers()[id] || {};
@@ -224,43 +236,54 @@ export default class Connection {
       }
     }
     if(this._sessionMode==="desktop"||this._sessionMode==="camera")await this.loadVideoDecoder();
-    this._id=id;
+    if(generation!==this._generation)return;
     if(preferWebRTC() &&
        typeof RTCPeerConnection!=="undefined"){
-      let response: rendezvous.RendezvousMessage | undefined;
+      let attempt: boolean | rendezvous.RendezvousMessage = false;
       try{
-        const attempt=await this.connectWebRTC(id);
-        if(attempt===true)return;
-        if(attempt)response=attempt;
+        attempt=await this.connectWebRTC(id);
       }catch(error){
+        if(generation!==this._generation)return;
         console.warn("WebRTC direct connection failed, switching to WebSocket relay:",error);
       }
-      // The RTC socket has been closed. Never consume a relay UUID twice.
-      if(response)return this.handleRendezvousResponse(response);
+      if(generation!==this._generation)return;
+      // Only negotiation failures may request another route. A dropped or
+      // closed established session must never start a second connection.
+      if(attempt===true){
+        globals.pushEvent("connection_ready",{secure:true,direct:true});
+        return this.msgLoop();
+      }
+      if(attempt)return this.handleRendezvousResponse(attempt);
     }
     const uri = getDefaultUri();
     const ws = new Websock(uri, true);
-    this._ws = ws;
-    this._id = id;
-    console.log(
-      new Date() + ": Conntecting to rendezvoous server: " + uri + ", for " + id
-    );
-    await ws.open();
-    console.log(new Date() + ": Connected to rendezvoous server");
-    const conn_type = this._sessionMode==="file"
-      ? rendezvous.ConnType.FILE_TRANSFER
-      : rendezvous.ConnType.DEFAULT_CONN;
-    const nat_type = rendezvous.NatType.SYMMETRIC;
-    const punch_hole_request = rendezvous.PunchHoleRequest.fromPartial({
-      id,
-      licence_key: connectionKey() || undefined,
-      conn_type,
-      nat_type,
-      token: sessionStorage.getItem("rustdesk.console.token") || undefined,
-    });
-    ws.sendRendezvous({ punch_hole_request });
-    const msg = (await ws.next(12000)) as rendezvous.RendezvousMessage;
-    ws.close();
+    this._opening = ws;
+    let msg: rendezvous.RendezvousMessage;
+    try {
+      console.log(
+        new Date() + ": Conntecting to rendezvoous server: " + uri + ", for " + id
+      );
+      await ws.open();
+      if(generation!==this._generation)return;
+      console.log(new Date() + ": Connected to rendezvoous server");
+      const conn_type = this._sessionMode==="file"
+        ? rendezvous.ConnType.FILE_TRANSFER
+        : rendezvous.ConnType.DEFAULT_CONN;
+      const nat_type = rendezvous.NatType.SYMMETRIC;
+      const punch_hole_request = rendezvous.PunchHoleRequest.fromPartial({
+        id,
+        licence_key: connectionKey() || undefined,
+        conn_type,
+        nat_type,
+        token: sessionStorage.getItem("rustdesk.console.token") || undefined,
+      });
+      ws.sendRendezvous({ punch_hole_request });
+      msg = (await ws.next(12000)) as rendezvous.RendezvousMessage;
+    } finally {
+      ws.close();
+      if(this._opening===ws)this._opening=undefined;
+    }
+    if(generation!==this._generation)return;
     return this.handleRendezvousResponse(msg);
   }
 
@@ -310,7 +333,7 @@ export default class Connection {
   async connectWebRTC(id:string):Promise<boolean | rendezvous.RendezvousMessage>{
     const key=connectionKey();
     if(!key.trim())return false;
-    const ws=new Websock(getDefaultUri(),true);
+    const generation=this._generation;
     const pc=new RTCPeerConnection({
       iceTransportPolicy:"all",
       iceServers:[
@@ -319,9 +342,18 @@ export default class Connection {
         {urls:"stun:stun.antisip.com:3478"}
       ]
     });
-    const channel=pc.createDataChannel("bootstrap",{ordered:true});
-    const transport=new WebRTCTransport(pc,channel);
-    let connected=false,offerSent=false;
+    let channel: RTCDataChannel, transport: WebRTCTransport, ws: Websock;
+    try{
+      channel=pc.createDataChannel("bootstrap",{ordered:true});
+      transport=new WebRTCTransport(pc,channel);
+      ws=new Websock(getDefaultUri(),true);
+    }catch(error){
+      pc.close();
+      throw error;
+    }
+    this._opening=ws;
+    this._pendingRtc=transport;
+    let connected=false,offerSent=false,ready=false;
     let sessionKey="",peerKey:Uint8Array|undefined;
     const pendingLocal:IceCandidate[]=[];
     const pendingRemote:IceCandidate[]=[];
@@ -331,14 +363,14 @@ export default class Connection {
         // The controlled device's first UDP signaling packet may arrive
         // after the initial candidate; send it again once.
         setTimeout(()=>{
-          if(!connected && ws._status==="open"){
+          if(this._opening===ws && !connected && ws._status==="open"){
             try{ws.sendICE(candidate)}catch{}
           }
         },400);
       }catch(error){console.debug("ICE candidate send:",error);}
     };
     pc.onicecandidate=event=>{
-      if(!event.candidate||!sessionKey)return;
+      if(this._opening!==ws||!event.candidate||!sessionKey)return;
       const value:IceCandidate={
         id, socket_addr:new Uint8Array(),
         session_key:sessionKey,
@@ -359,8 +391,11 @@ export default class Connection {
     };
     try{
       await ws.open();
+      if(generation!==this._generation)return false;
       const offer=await pc.createOffer();
+      if(generation!==this._generation)return false;
       await pc.setLocalDescription(offer);
+      if(generation!==this._generation)return false;
       const local=pc.localDescription;
       if(!local?.sdp)throw new Error("WebRTC local SDP missing");
       sessionKey=fingerprintFromSDP(local.sdp);
@@ -377,7 +412,7 @@ export default class Connection {
       let end=Date.now()+15000;
       let fallback: rendezvous.RendezvousMessage | undefined;
       let answerReceived=false;
-      while(Date.now()<end && !connected){
+      while(generation===this._generation && Date.now()<end && !connected){
         if(answerReceived&&channel.readyState==="open"){connected=true;break}
         let message:ExtendedRendezvous;
         try{message=await ws.next(Math.max(1,Math.min(500,end-Date.now()))) as ExtendedRendezvous}
@@ -386,7 +421,9 @@ export default class Connection {
           if(fallback)return fallback;
           throw error;
         }
+        if(generation!==this._generation)return false;
         if(message.ice_candidate){await applyRemote(message.ice_candidate)}
+        if(generation!==this._generation)return false;
         const phr=message.punch_hole_response, rr=message.relay_response;
         if(phr?.other_failure || rr?.refuse_reason)return message;
         const response=rr ?? phr;
@@ -398,28 +435,43 @@ export default class Connection {
           return false;
         }
         if(!response.pk?.length)return false;
-        const answer=decodeWebRTCEndpoint(response.webrtc_sdp_answer);
-        await pc.setRemoteDescription(answer);
+        try{
+          const answer=decodeWebRTCEndpoint(response.webrtc_sdp_answer);
+          await pc.setRemoteDescription(answer);
+        }catch(error){
+          // This browser may not support the offered SDP. The peer may
+          // already be waiting at the relay included in this same reply.
+          if(rr?.uuid && rr.version)return message;
+          throw error;
+        }
+        if(generation!==this._generation)return false;
         answerReceived=true;
         peerKey=response.pk;
         if(rr?.uuid && rr.version){
           fallback=message;
           end=Math.min(end,Date.now()+RELAY_PREFERENCE_MS);
         }
-        for(const candidate of pendingRemote.splice(0))await applyRemote(candidate);
+        for(const candidate of pendingRemote.splice(0)){
+          if(generation!==this._generation)return false;
+          await applyRemote(candidate);
+        }
       }
+      if(generation!==this._generation)return false;
       if(!answerReceived||channel.readyState!=="open"||!peerKey?.length)return fallback ?? false;
       this._ws=transport;
+      this._pendingRtc=undefined;
       if(!(await this.secure(peerKey)))throw new Error("WebRTC peer identity validation failed");
-      ws.close();
-      globals.pushEvent("connection_ready",{secure:true,direct:true});
-      await this.msgLoop();
-      return true;
+      ready=generation===this._generation;
+      return ready;
     }finally{
       ws.close();
       pc.onicecandidate=null;
-      transport.close();
-      if(this._ws===transport)this._ws=undefined;
+      if(this._opening===ws)this._opening=undefined;
+      if(this._pendingRtc===transport)this._pendingRtc=undefined;
+      if(!ready){
+        transport.close();
+        if(this._ws===transport)this._ws=undefined;
+      }
     }
   }
 
@@ -434,7 +486,10 @@ export default class Connection {
     const uuid = rr.uuid;
     console.log(new Date() + ": Connecting to relay server: " + uri);
     const ws = new Websock(uri, false);
+    this._opening = ws;
     await ws.open();
+    if(this._opening!==ws)return;
+    this._opening = undefined;
     console.log(new Date() + ": Connected to relay server");
     this._ws = ws;
     const request_relay = rendezvous.RequestRelay.fromPartial({
@@ -443,12 +498,15 @@ export default class Connection {
     });
     ws.sendRendezvous({ request_relay });
     const secure = (await this.secure(pk)) || false;
+    if(this._ws!==ws)return;
     globals.pushEvent("connection_ready", { secure, direct: false });
     await this.msgLoop();
   }
 
   async secure(pk: Uint8Array | undefined) {
-    const isRTC=this._ws instanceof WebRTCTransport;
+    const ws=this._ws;
+    if(!ws)return;
+    const isRTC=ws instanceof WebRTCTransport;
     if (pk) {
       const RS_PK = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
       try {
@@ -466,6 +524,7 @@ export default class Connection {
         console.error(e);
         pk = undefined;
       }
+      if(this._ws!==ws)return;
       if (!pk)
         console.error(
           "Handshake failed: invalid public key from rendezvous server"
@@ -475,29 +534,32 @@ export default class Connection {
     if (!pk) {
       // send an empty message out in case server is setting up secure and waiting for first message
       const public_key = message.PublicKey.fromPartial({});
-      this._ws?.sendMessage({ public_key });
+      ws.sendMessage({ public_key });
       return;
     }
-    const msg = (await this._ws?.next(12000)) as message.Message;
+    const msg = (await ws.next(12000)) as message.Message;
+    if(this._ws!==ws)return;
     let signedId: any = msg?.signed_id;
     if(isRTC&&!signedId)throw new Error("WebRTC peer did not provide a signed identity");
     if (!signedId) {
       console.error("Handshake failed: invalid message type");
       const public_key = message.PublicKey.fromPartial({});
-      this._ws?.sendMessage({ public_key });
+      ws.sendMessage({ public_key });
       return;
     }
     try {
       signedId = await globals.verify(signedId.id, Uint8Array.from(pk!));
     } catch (e) {
       console.error(e);
+      if(this._ws!==ws)return;
       // fall back to non-secure connection in case pk mismatch
       console.error("pk mismatch, fall back to non-secure");
       const public_key = message.PublicKey.fromPartial({});
-      this._ws?.sendMessage({ public_key });
+      ws.sendMessage({ public_key });
       return;
     }
-    if(isRTC&&!fingerprintMatches(signedId,(this._ws as WebRTCTransport).remoteSDP())){
+    if(this._ws!==ws)return;
+    if(isRTC&&!fingerprintMatches(signedId,(ws as WebRTCTransport).remoteSDP())){
       throw new Error("WebRTC DTLS certificate does not match the signed peer identity");
     }
     const idpk = message.IdPk.decode(signedId);
@@ -507,7 +569,7 @@ export default class Connection {
     if (id != this._id!) {
       console.error("Handshake failed: sign failure");
       const public_key = message.PublicKey.fromPartial({});
-      this._ws?.sendMessage({ public_key });
+      ws.sendMessage({ public_key });
       return;
     }
     if(isRTC&&theirPk.length!==32)throw new Error("Invalid WebRTC peer public key");
@@ -516,7 +578,7 @@ export default class Connection {
         "Handshake failed: invalid public box key length from peer"
       );
       const public_key = message.PublicKey.fromPartial({});
-      this._ws?.sendMessage({ public_key });
+      ws.sendMessage({ public_key });
       return;
     }
     const [mySk, asymmetric_value] = globals.genBoxKeyPair();
@@ -526,15 +588,17 @@ export default class Connection {
       asymmetric_value,
       symmetric_value,
     });
-    this._ws?.sendMessage({ public_key });
-    this._ws?.setSecretKey(secret_key);
+    ws.sendMessage({ public_key });
+    ws.setSecretKey(secret_key);
     console.log("secured");
     return true;
   }
 
   async msgLoop() {
-    while (true) {
-      const msg = (await this._ws?.next()) as message.Message;
+    const ws=this._ws;
+    while (ws && ws===this._ws) {
+      const msg = (await ws.next()) as message.Message;
+      if(ws!==this._ws)return;
       // console.log("msg", msg);
       if (msg?.hash) {
         this._hash = msg?.hash;
@@ -588,6 +652,7 @@ export default class Connection {
         const cb = msg?.clipboard;
         if (cb.compress) {
           const c = await decompress(cb.content);
+          if(ws!==this._ws)return;
           if (!c) continue;
           cb.content = c;
         }
@@ -597,6 +662,7 @@ export default class Connection {
       } else if (msg?.cursor_data) {
         const cd = msg?.cursor_data;
         const c = await decompress(cd.colors);
+        if(ws!==this._ws)return;
         if (!c) continue;
         cd.colors = c;
         globals.pushEvent("cursor_data", cd);
@@ -637,6 +703,7 @@ export default class Connection {
           let bytes=response.data;
           if(response.compressed){
             const uncompressed=await decompress(bytes);
+            if(ws!==this._ws)return;
             if(!uncompressed)continue;
             bytes=uncompressed;
           }
@@ -648,7 +715,9 @@ export default class Connection {
       } else if(msg?.file_response){
         const response=msg.file_response;
         const handled=await this._fileBridge?.handleMessage(msg);
-        if(response.dir)globals.pushEvent("file_dir",{value:JSON.stringify(response.dir),is_local:false});
+        if(ws!==this._ws)return;
+        if(response.dir&&!this._fileBridge?.isRetired?.(response.dir.id))
+          globals.pushEvent("file_dir",{value:JSON.stringify(response.dir),is_local:false});
         if(response.error&&!handled)globals.pushEvent("job_error",{id:response.error.id,err:response.error.error});
         if(response.done&&!handled)globals.pushEvent("job_done",{id:response.done.id,file_num:response.done.file_num});
       } else if (msg?.audio_frame) {
@@ -666,10 +735,25 @@ export default class Connection {
   }
 
   close() {
+    this._generation++;
+    this._opening?.close();
+    this._opening=undefined;
+    this._pendingRtc?.close();
+    this._pendingRtc=undefined;
     this._fileClipboard?.close();
     this._fileBridge?.close();
     this._ws?.close();
+    this._ws=undefined;
+    this._peerInfo=undefined;
+    this._hash=undefined;
+    this.resetDecoder();
+  }
+
+  private resetDecoder() {
     this._decoderGeneration++;
+    this._cancelDecoderLoad?.();
+    this._cancelDecoderLoad=undefined;
+    this._softwareDecoderLoading=undefined;
     this._nativeDecoder?.close();
     this._nativeDecoder=undefined;
     this._nativePixels=undefined;
@@ -715,6 +799,9 @@ export default class Connection {
 
   async reconnect() {
     this.close();
+    // Transfer and clipboard bridges are permanently closed with the old
+    // connection. Never reuse their pending jobs on the replacement socket.
+    if(globals.getConn?.()===this)globals.attachSessionBridges(this);
     await this.start(this._id);
   }
 
@@ -830,9 +917,11 @@ export default class Connection {
       this._nativePixels=new Uint8Array(count);
     // This path reads decoded pixels only once and avoids WebGL readPixels,
     // the extra vertical flip, and the OGV.js YUV-to-RGB render pass.
-    await frame.copyTo(this._nativePixels,{format:"RGBA",
+    const decoder=this._nativeDecoder,pixels=this._nativePixels;
+    await frame.copyTo(pixels,{format:"RGBA",
       layout:[{offset:0,stride:width*4}]});
-    window.onRgba(display,this._nativePixels);
+    if(decoder!==this._nativeDecoder||pixels!==this._nativePixels)return false;
+    window.onRgba(display,pixels);
     this.firstDecodedFrame();
     return false;
   }
@@ -869,8 +958,9 @@ export default class Connection {
           onDecoded:()=>{this._performanceStats.decoded++},
           onDropped:()=>{this._performanceStats.dropped++},
           display:async(frame:any,decodeMs:number,_bytes:number,displayIndex:number)=>{
-            const started=performance.now();
+            const decoder=this._nativeDecoder,started=performance.now();
             const transferred=await this.drawNativeFrame(frame,displayIndex);
+            if(decoder!==this._nativeDecoder)return transferred;
             this.reportVideoPerformance(decodeMs,performance.now()-started,codec,
               transferred?"WebCodecs · 直接显示":"WebCodecs");
             return transferred;
@@ -889,8 +979,9 @@ export default class Connection {
     }
     const decoder=this._videoDecoder;
     decodeVp9Frames(frames,decoder,
-      ()=>this.sendVideoReceived(),
+      ()=>{if(decoder===this._videoDecoder)this.sendVideoReceived()},
       (frame:any,decodeMs:number)=>{
+        if(decoder!==this._videoDecoder)return;
         const started=performance.now();
         this.draw(frame);
         this.firstDecodedFrame();
@@ -915,11 +1006,12 @@ export default class Connection {
           __video_codecs:this._supportedCodecs} as any);
       }catch(updateError){console.warn("Video capability update failed",updateError)}
     }
+    const generation=this._decoderGeneration;
     try{
       await this.ensureSoftwareVp9Decoder();
-      this.refresh();
+      if(generation===this._decoderGeneration)this.refresh();
     }catch(loadError){
-      this.msgbox("error","Video Decoder",String(loadError));
+      if(generation===this._decoderGeneration)this.msgbox("error","Video Decoder",String(loadError));
     }
   }
 
@@ -995,7 +1087,10 @@ export default class Connection {
       }
       globals.pushEvent("permission", { [name]: p.enabled });
     } else if (misc.switch_display && this._peerInfo) {
-      this.loadVideoDecoder().catch(error=>this.msgbox("error","Video Decoder",String(error)));
+      const loading=this.loadVideoDecoder(),generation=this._decoderGeneration;
+      loading.catch(error=>{
+        if(generation===this._decoderGeneration)this.msgbox("error","Video Decoder",String(error));
+      });
       globals.pushEvent("switch_display", misc.switch_display);
     } else if (misc.close_reason) {
       this.msgbox("error", "Connection Error", misc.close_reason);
@@ -1082,13 +1177,17 @@ export default class Connection {
   }
 
   async inputOsPassword(seq: string) {
+    const ws=this._ws;
     this.inputMouse();
     await sleep(50);
+    if(ws!==this._ws)return;
     this.inputMouse(0, 3, 3);
     await sleep(50);
+    if(ws!==this._ws)return;
     this.inputMouse(1 | (1 << 3));
     this.inputMouse(2 | (1 << 3));
     await sleep(1200);
+    if(ws!==this._ws)return;
     const key_event = message.KeyEvent.fromPartial({ press: true, seq });
     this._ws?.sendMessage({ key_event });
   }
@@ -1194,12 +1293,7 @@ export default class Connection {
   }
 
   async loadVideoDecoder():Promise<void> {
-    this._decoderGeneration++;
-    this._nativeDecoder?.close();
-    this._nativeDecoder=undefined;
-    this._nativePixels=undefined;
-    this._videoDecoder?.close();
-    this._videoDecoder=undefined;
+    this.resetDecoder();
     const generation=this._decoderGeneration;
     const supported=await discoverNativeVideoCodecs();
     if(generation!==this._decoderGeneration)return;
@@ -1224,6 +1318,12 @@ export default class Connection {
         completed=true;
         reject(new Error("VP9 video decoder initialization timed out"));
       },12000);
+      this._cancelDecoderLoad=()=>{
+        if(completed)return;
+        completed=true;
+        clearTimeout(timeout);
+        resolve();
+      };
       const ready=(decoder:any)=>{
         if(completed||generation!==this._decoderGeneration){
           decoder.close?.();
@@ -1244,7 +1344,10 @@ export default class Connection {
     });
     this._softwareDecoderLoading=loading;
     try{await loading}finally{
-      if(this._softwareDecoderLoading===loading)this._softwareDecoderLoading=undefined;
+      if(this._softwareDecoderLoading===loading){
+        this._cancelDecoderLoad=undefined;
+        this._softwareDecoderLoading=undefined;
+      }
     }
   }
 
@@ -1289,14 +1392,18 @@ function getrUriFromRs(
     }
     return configuredWsHost + (isRelay ? "/ws/relay" : "/ws/id");
   }
-  if (uri.indexOf(":") > 0) {
-    const tmp = uri.split(":");
-    const port = parseInt(tmp[1]);
-    uri = tmp[0] + ":" + (port + (isRelay ? roffset || 3 : 2));
-  } else {
-    uri += ":" + (PORT + (isRelay ? 3 : 2));
+  // Only a bracketed IPv6 literal has an unambiguous optional port.
+  // A relay advertised with its own port uses a different offset from the
+  // relay derived from the configured ID server.
+  const endpoint = uri.trim();
+  const explicit = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(endpoint);
+  if (explicit) {
+    const port = Number(explicit[2]) + (isRelay ? roffset || 3 : 2);
+    return SCHEMA + explicit[1] + ":" + port;
   }
-  return SCHEMA + uri;
+  const host = endpoint.includes(":") && !endpoint.startsWith("[")
+    ? "[" + endpoint + "]" : endpoint;
+  return SCHEMA + host + ":" + (PORT + (isRelay ? 3 : 2));
 }
 
 function hash(datas: (string | Uint8Array)[]): Uint8Array {

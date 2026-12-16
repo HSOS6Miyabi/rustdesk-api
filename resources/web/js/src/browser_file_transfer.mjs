@@ -104,6 +104,10 @@ export class BrowserFileTransfer {
     if(this.send(message)===false)throw new Error("File transfer message could not be sent");
   }
 
+  isRetired(id) {
+    return this.retiredJobs.has(id);
+  }
+
   retire(job) {
     clearTimeout(job.idleTimer);
     this.jobs.delete(job.id);
@@ -437,7 +441,7 @@ export class BrowserFileTransfer {
     const id=response.dir?.id??response.digest?.id??response.block?.id??
       response.done?.id??response.error?.id;
     const job=this.jobs.get(id);
-    if(!job)return this.retiredJobs.has(id);
+    if(!job)return this.isRetired(id);
     if(job.direction==="upload"&&response.error){
       this.fail(job,new Error(response.error.error||"Remote upload failed"));
       return true;
