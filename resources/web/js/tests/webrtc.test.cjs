@@ -186,3 +186,119 @@ test("WebRTC rejects empty continuation fragments without retaining a pending re
   await rejected;
   assert.equal(channel.readyState,"closed");
 });
+
+// The controlled 1.5.x client may answer a SYMMETRIC offer with either
+// RendezvousMessage.relay_response (19) or punch_hole_response (11).
+function answerPacket(kind,{sdp="",refusal="",pk=[41,42]}={}){
+  const relay=kind===19;
+  const codec=relay?rendezvous.RelayResponse:rendezvous.PunchHoleResponse;
+  const body=codec.encode(codec.fromPartial({
+    ...(relay?{uuid:"fixture-leg",relay_server:"relay.example.test:21117",
+      version:"1.5.3",refuse_reason:refusal}:{}),
+    pk:Uint8Array.from(pk)
+  }));
+  if(sdp)body.uint32(98).string(sdp); // webrtc_sdp_answer = 12 on both variants
+  return protobuf.Writer.create().uint32((kind<<3)|2).bytes(body.finish()).finish();
+}
+
+const fixtureAnswer=signaling.encodeWebRTCEndpoint({
+  type:"answer",sdp:"v=0\r\na=fingerprint:sha-256 DD:EE\r\n"
+});
+test("RelayResponse preserves the WebRTC answer and its original relay plan",()=>{
+  const response=signaling.decodeRendezvous(answerPacket(19,{sdp:fixtureAnswer})).relay_response;
+  assert.equal(response.webrtc_sdp_answer,fixtureAnswer);
+  assert.equal(response.uuid,"fixture-leg");
+  assert.deepEqual(Array.from(response.pk),[41,42]);
+});
+
+// Exercise the real _start and offer loop with binary replies and a virtual clock.
+// No network or device is used. A second rendezvous is counted, never implicit.
+const compiledConnection=ts.transpileModule(fs.readFileSync(path.join(src,"connection.ts"),"utf8"),{
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true}
+}).outputText;
+async function negotiate(packets,{open=true,mode="desktop"}={}){
+  const seen={elapsed:0,relays:[],errors:[],offers:[],fresh:0,remote:[],ice:[],verified:[]};
+  const channel=fakeChannel();
+  channel.readyState="connecting";
+  class Peer {
+    createDataChannel(){return channel;}
+    async createOffer(){return {type:"offer",sdp:"v=0\r\na=fingerprint:sha-256 AA:BB\r\n"};}
+    async setLocalDescription(value){this.localDescription=value;}
+    async setRemoteDescription(value){
+      this.remoteDescription=value;seen.remote.push(value);
+      if(open)channel.readyState="open";
+    }
+    async addIceCandidate(value){seen.ice.push(value);}
+    close(){seen.closed=true;}
+  }
+  class Socket {
+    async open(){}
+    sendWebRTCOffer(request){seen.offers.push(request);}
+    sendRendezvous(){seen.fresh++;this.fresh=true;}
+    async next(timeout){
+      if(this.fresh)return {};
+      if(packets.length)return signaling.decodeRendezvous(packets.shift());
+      seen.elapsed+=timeout;
+      throw Error("WebSocket message timed out");
+    }
+    close(){}
+  }
+  const imports={
+    "./globals":{getPeers:()=>({}),msgbox:(_type,_title,text)=>seen.errors.push(text),pushEvent(){}},
+    "./websock":Socket,"./webrtc_transport":WebRTCTransport,"./webrtc_protocol":signaling,
+    "./rendezvous.js":rendezvous,"./message.js":messages
+  };
+  const mod={exports:{}};
+  require("node:vm").runInNewContext(compiledConnection,{
+    module:mod,exports:mod.exports,require:name=>imports[name]||{},
+    window:{frameElement:{dataset:{rustdeskHost:"desk.example.test",rustdeskKey:"fixture",rustdeskWebrtc:"Y"}}},
+    localStorage:{getItem:()=>null},sessionStorage:{getItem:()=>null},location:{protocol:"https:"},
+    RTCPeerConnection:Peer, Date:class extends Date{static now(){return seen.elapsed;}},
+    console:{log(){},warn(){},debug(){}}
+  });
+  const session=new mod.exports.default();
+  session.setSessionMode(mode);
+  session.loadVideoDecoder=async()=>{};
+  session.connectRelay=async rr=>seen.relays.push({uuid:rr.uuid,rtcClosed:seen.closed});
+  session.secure=async pk=>{seen.verified.push(Array.from(pk));return true;};
+  session.msgLoop=async()=>{};
+  await session._start("fixture-target");
+  return seen;
+}
+
+test("a relay-only answer reuses the waiting leg without the 15-second wait or a new offer",async()=>{
+  const seen=await negotiate([answerPacket(19)],{mode:"file"});
+  assert.equal(seen.elapsed,0);
+  assert.equal(seen.fresh,0);
+  assert.deepEqual(seen.relays,[{uuid:"fixture-leg",rtcClosed:true}]);
+  assert.equal(seen.offers[0].conn_type,rendezvous.ConnType.FILE_TRANSFER);
+});
+
+test("both answer variants apply queued ICE and pass the peer key to authentication",async()=>{
+  for(const kind of [19,11]){
+    const ice=signaling.encodeICE({id:"fixture-target",socket_addr:new Uint8Array(),
+      session_key:"sha-256 AA:BB",candidate:JSON.stringify({candidate:"candidate:fixture"})});
+    const seen=await negotiate([ice,answerPacket(kind,{sdp:fixtureAnswer})]);
+    assert.equal(seen.remote[0]?.type,"answer");
+    assert.equal(seen.ice[0]?.candidate,"candidate:fixture");
+    assert.deepEqual(seen.verified,[[41,42]]);
+    assert.equal(seen.relays.length,0);
+    assert.equal(seen.fresh,0);
+  }
+});
+
+test("an explicit relay refusal is final even if the response includes SDP",async()=>{
+  const seen=await negotiate([answerPacket(19,{sdp:fixtureAnswer,refusal:"denied"})]);
+  assert.deepEqual(seen.errors,["denied"]);
+  assert.equal(seen.fresh+seen.relays.length+seen.remote.length+seen.elapsed,0);
+});
+
+test("a stalled direct channel can use a ready relay, but no route keeps the negotiation deadline",async()=>{
+  const seen=await negotiate([answerPacket(19,{sdp:fixtureAnswer})],{open:false});
+  assert.equal(seen.elapsed,2500);
+  assert.deepEqual(seen.relays,[{uuid:"fixture-leg",rtcClosed:true}]);
+  assert.equal(seen.fresh,0);
+  const silent=await negotiate([]);
+  assert.equal(silent.elapsed,15000);
+  assert.equal(silent.fresh,1);
+});

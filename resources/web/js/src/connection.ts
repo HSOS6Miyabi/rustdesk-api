@@ -12,6 +12,9 @@ import {decodeVp9Frames} from "./video_pacing.mjs";
 import {discoverNativeVideoCodecs,NativeVideoDecoder} from "./native_video.mjs";
 
 const PORT = 21116;
+// A relay UUID is already waiting. Give direct ICE a short head start
+// without reducing the negotiation window for peers that offered no relay.
+const RELAY_PREFERENCE_MS = 2500;
 // only the first is used to init `HOST`
 const HOSTS = [
   "rs-sg.rustdesk.com",
@@ -224,11 +227,16 @@ export default class Connection {
     this._id=id;
     if(preferWebRTC() &&
        typeof RTCPeerConnection!=="undefined"){
+      let response: rendezvous.RendezvousMessage | undefined;
       try{
-        if(await this.connectWebRTC(id))return;
+        const attempt=await this.connectWebRTC(id);
+        if(attempt===true)return;
+        if(attempt)response=attempt;
       }catch(error){
         console.warn("WebRTC direct connection failed, switching to WebSocket relay:",error);
       }
+      // The RTC socket has been closed. Never consume a relay UUID twice.
+      if(response)return this.handleRendezvousResponse(response);
     }
     const uri = getDefaultUri();
     const ws = new Websock(uri, true);
@@ -253,7 +261,10 @@ export default class Connection {
     ws.sendRendezvous({ punch_hole_request });
     const msg = (await ws.next(12000)) as rendezvous.RendezvousMessage;
     ws.close();
-    console.log(new Date() + ": Got relay response", msg);
+    return this.handleRendezvousResponse(msg);
+  }
+
+  private async handleRendezvousResponse(msg: rendezvous.RendezvousMessage) {
     const phr = msg.punch_hole_response;
     const rr = msg.relay_response;
     if (phr) {
@@ -278,17 +289,25 @@ export default class Connection {
         }
       }
     } else if (rr) {
+      if (rr.refuse_reason) {
+        this.msgbox("error", "Error", rr.refuse_reason);
+        return;
+      }
       if (!rr.version) {
         this.msgbox("error", "Error", "Remote version is low, not support web");
+        return;
+      }
+      if (!rr.uuid) {
+        this.msgbox("error", "Error", "Missing relay connection ID");
         return;
       }
       await this.connectRelay(rr);
     }
   }
 
-  // Prefer an authenticated WebRTC data channel, with the established relay
-  // connection procedure retained as the fallback for unavailable peers.
-  async connectWebRTC(id:string):Promise<boolean>{
+  // true: handled directly; false: request a new route. Return the actual
+  // response when hbbs already provided a relay plan or a terminal error.
+  async connectWebRTC(id:string):Promise<boolean | rendezvous.RendezvousMessage>{
     const key=connectionKey();
     if(!key.trim())return false;
     const ws=new Websock(getDefaultUri(),true);
@@ -348,37 +367,48 @@ export default class Connection {
       if(!sessionKey)throw new Error("WebRTC local DTLS fingerprint missing");
       const request=rendezvous.PunchHoleRequest.fromPartial({
         id,licence_key:key,
-        conn_type:rendezvous.ConnType.DEFAULT_CONN,
+        conn_type:this._sessionMode==="file" ? rendezvous.ConnType.FILE_TRANSFER : rendezvous.ConnType.DEFAULT_CONN,
         nat_type:rendezvous.NatType.SYMMETRIC,
         token:sessionStorage.getItem("rustdesk.console.token")||""
       });
       ws.sendWebRTCOffer(request,encodeWebRTCEndpoint(local));
       offerSent=true;
       for(const candidate of pendingLocal.splice(0))sendCandidate(candidate);
-      const end=Date.now()+15000;
+      let end=Date.now()+15000;
+      let fallback: rendezvous.RendezvousMessage | undefined;
       let answerReceived=false;
       while(Date.now()<end && !connected){
         if(answerReceived&&channel.readyState==="open"){connected=true;break}
         let message:ExtendedRendezvous;
-        try{message=await ws.next(500) as ExtendedRendezvous}
+        try{message=await ws.next(Math.max(1,Math.min(500,end-Date.now()))) as ExtendedRendezvous}
         catch(error){
           if(/timed out|timeout/i.test(String(error)))continue;
+          if(fallback)return fallback;
           throw error;
         }
         if(message.ice_candidate){await applyRemote(message.ice_candidate)}
-        const response=message.punch_hole_response;
-        if(response?.other_failure)throw new Error(response.other_failure);
-        if(response?.webrtc_sdp_answer&&!answerReceived){
-          const answer=decodeWebRTCEndpoint(response.webrtc_sdp_answer);
-          await pc.setRemoteDescription(answer);
-          answerReceived=true;
-          peerKey=response.pk;
-          for(const candidate of pendingRemote.splice(0))await applyRemote(candidate);
+        const phr=message.punch_hole_response, rr=message.relay_response;
+        if(phr?.other_failure || rr?.refuse_reason)return message;
+        const response=rr ?? phr;
+        if(!response || answerReceived)continue;
+        if(!response.webrtc_sdp_answer){
+          // A relay-only peer will not send another answer. A successful
+          // TCP-only punch, unlike a rejection, needs a fresh relay request.
+          if(rr || !phr?.socket_addr.length)return message;
+          return false;
         }
-        // A legacy peer may not answer WebRTC. Keep the relay response and
-        // open a new ordinary relay request when this attempt expires.
+        if(!response.pk?.length)return false;
+        const answer=decodeWebRTCEndpoint(response.webrtc_sdp_answer);
+        await pc.setRemoteDescription(answer);
+        answerReceived=true;
+        peerKey=response.pk;
+        if(rr?.uuid && rr.version){
+          fallback=message;
+          end=Math.min(end,Date.now()+RELAY_PREFERENCE_MS);
+        }
+        for(const candidate of pendingRemote.splice(0))await applyRemote(candidate);
       }
-      if(!answerReceived||channel.readyState!=="open"||!peerKey?.length)return false;
+      if(!answerReceived||channel.readyState!=="open"||!peerKey?.length)return fallback ?? false;
       this._ws=transport;
       if(!(await this.secure(peerKey)))throw new Error("WebRTC peer identity validation failed");
       ws.close();

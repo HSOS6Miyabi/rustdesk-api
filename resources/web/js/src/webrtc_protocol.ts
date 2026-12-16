@@ -13,6 +13,7 @@ export interface IceCandidate {
 export type ExtendedRendezvous = rendezvous.RendezvousMessage & {
   ice_candidate?: IceCandidate;
   punch_hole_response?: rendezvous.PunchHoleResponse & { webrtc_sdp_answer?: string };
+  relay_response?: rendezvous.RelayResponse & { webrtc_sdp_answer?: string };
 };
 
 function stringField(bytes: Uint8Array, target: number): string {
@@ -94,12 +95,13 @@ export function decodeRendezvous(data: Uint8Array): ExtendedRendezvous {
   const reader = new _m0.Reader(data);
   while (reader.pos < reader.len) {
     const tag = reader.uint32();
-    if ((tag >>> 3) === 11 && (tag & 7) === 2) {
+    const field = tag >>> 3;
+    if ((field === 11 || field === 19) && (tag & 7) === 2) {
+      // Both PunchHoleResponse and RelayResponse carry the answer in field 12.
       const body = reader.bytes();
-      if (result.punch_hole_response) {
-        result.punch_hole_response.webrtc_sdp_answer = stringField(body, 12);
-      }
-    } else if ((tag >>> 3) === 29 && (tag & 7) === 2) {
+      const response = field === 11 ? result.punch_hole_response : result.relay_response;
+      if (response) response.webrtc_sdp_answer = stringField(body, 12);
+    } else if (field === 29 && (tag & 7) === 2) {
       result.ice_candidate = decodeICE(reader.bytes());
     } else {
       reader.skipType(tag & 7);
