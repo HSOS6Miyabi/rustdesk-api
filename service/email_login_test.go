@@ -117,6 +117,7 @@ func TestEmailLoginRespectsAccountEmailChangesAndRateLimits(t *testing.T) {
 	if err:=DB.Model(user).Update("email","member@example.test").Error;err!=nil{t.Fatal(err)}
 	if err:=DisableEmailVerification(user.Id);err!=nil{t.Fatal(err)}
 	if _,_,err:=ConfirmAddressVerification(user.Id,secret);err==nil{t.Fatal("disabled enrollment link remained valid")}
+	received=setUpEmailSMTP(t)
 	if err:=SendAddressVerification(user.Id,"","");err!=nil{t.Fatal(err)}
 	fresh:=oneAddressLink(t,received)
 	if _,_,err:=ConfirmAddressVerification(user.Id,fresh);err!=nil{t.Fatal(err)}
