@@ -28,7 +28,7 @@ import (
 	gLogger "gorm.io/gorm/logger"
 )
 
-const DatabaseVersion = 296
+const DatabaseVersion = 297
 
 // @title 管理系统API
 // @version 1.0
@@ -548,6 +548,9 @@ func migrateDatabaseTables(db *gorm.DB, version uint, bootstrap bool) error {
 			if err := migrateLegacyOAuth(tx, latest.Version); err != nil {
 				return fmt.Errorf("legacy OAuth migration: %w", err)
 			}
+		}
+		if err := service.EnsureDeliveryReasonSchema(tx); err != nil {
+			return fmt.Errorf("ensure delivery reason reporting: %w", err)
 		}
 		if err := tx.Create(&model.Version{Version: version}).Error; err != nil {
 			return fmt.Errorf("write database migration version: %w", err)
