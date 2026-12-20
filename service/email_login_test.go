@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lejianwen/rustdesk-api/v2/lib/jwt"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 
 	"github.com/lejianwen/rustdesk-api/v2/internal/mailtest"
@@ -45,7 +46,9 @@ func oneTimeEmailCode(t *testing.T,received <-chan string)string{
 
 func setUpEmailSMTP(t *testing.T)(<-chan string){
 	t.Helper()
-	t.Setenv("RUSTDESK_API_EMAIL_ADDRESS_LINK_KEY","synthetic-key-at-least-32-bytes-long")
+	oldJWT := Jwt
+	Jwt = &jwt.Jwt{Key: "synthetic-key-at-least-32-bytes-long"}
+	t.Cleanup(func(){ Jwt = oldJWT })
 	port,received:=startMockSMTP(t)
 	if _,err:=SaveMailSettings(MailSettingsInput{
 		Enabled:true,Host:"127.0.0.1",Port:port,Security:"none",
