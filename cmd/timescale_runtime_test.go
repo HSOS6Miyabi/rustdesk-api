@@ -121,6 +121,22 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 	must(db.Create(&model.GroupMembership{GroupId: 31, UserId: 503, GroupRole: model.GroupRoleAdmin}))
 	must(db.Create(&model.AuditConn{IdModel: model.IdModel{Id: 481}, PeerId: "fixture-device", FromUserId: 503, ConnId: 29}))
 	must(db.Create(&model.Version{Version: DatabaseVersion - 1}))
+	// Recreate the legacy text column exactly before seeding old installer rows.
+	must(db.Exec("ALTER TABLE client_build_tasks DROP CONSTRAINT client_build_digest_valid, ALTER COLUMN sha256 TYPE varchar(64) USING encode(sha256, 'hex'), ALTER COLUMN sha256 SET NOT NULL"))
+	legacy := strings.Repeat("A1", 32)
+	must(db.Exec("INSERT INTO client_build_tasks(id,profile_id,requested_by,platform,version,config_snapshot,status,filename,sha256,bytes,error) VALUES (701,5,503,'windows','legacy','{}','ready','fixture.exe',?,512,''),(702,5,503,'windows','legacy','{}','pending','pending.exe','',0,''),(703,5,503,'windows','legacy','{}','ready','bad.exe','invalid',1,'')", legacy))
+	if err := migrateRuntimeDatabase(db); err == nil || !strings.Contains(err.Error(), "checksum migration rejected 1 invalid historical row") {
+		t.Fatalf("bad legacy checksum did not fail closed: %v", err)
+	}
+	var unchangedDigest, unchangedType string
+	var unchangedVersion model.Version
+	must(db.Raw("SELECT sha256 FROM client_build_tasks WHERE id=701").Scan(&unchangedDigest))
+	must(db.Raw("SELECT pg_typeof(sha256)::text FROM client_build_tasks WHERE id=701").Scan(&unchangedType))
+	must(db.Order("version DESC").Take(&unchangedVersion))
+	if unchangedDigest != legacy || unchangedType != "character varying" || unchangedVersion.Version != DatabaseVersion - 1 {
+		t.Fatal("rejected historical digest migration changed rows, type or version")
+	}
+	must(db.Exec("DELETE FROM client_build_tasks WHERE id=703"))
 	must(db.Exec("ALTER TABLE users DROP COLUMN ldap_identity, DROP COLUMN legacy_login_name"))
 	must(db.Exec("SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence('users','id'), 600)"))
 
@@ -142,6 +158,15 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 		must(db.Take(&audit, 481))
 		must(db.Order("version DESC").Take(&version))
 		must(db.Model(&model.Version{}).Count(&n))
+		var oldPackage, unfinished model.ClientBuildTask
+		var digestType string
+		must(db.Take(&oldPackage, 701))
+		must(db.Take(&unfinished, 702))
+		must(db.Raw("SELECT pg_typeof(sha256)::text FROM client_build_tasks WHERE id=701").Scan(&digestType))
+		wire, err := oldPackage.Sha256.MarshalJSON()
+		if err != nil || string(wire) != "\"" + strings.ToLower(legacy) + "\"" || digestType != "bytea" || len(unfinished.Sha256) != 0 || oldPackage.Filename != "fixture.exe" || oldPackage.Bytes != 512 || oldPackage.RequestedBy != 503 {
+			t.Fatal("digest replay changed bytes, package metadata or hexadecimal HTTP representation")
+		}
 		if user.Username != "migration-fixture" || user.Password != "synthetic-opaque-hash" ||
 			token.UserId != 503 || token.Token != "synthetic-session-marker" || peer.UserId != 503 ||
 			peer.Uuid != "fixture-uuid" || membership.GroupRole != model.GroupRoleAdmin ||
@@ -149,6 +174,12 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 			n != 2 || !db.Migrator().HasColumn(&model.User{}, "LDAPIdentity") {
 			t.Fatal("historical account, session, devices, audit, ACL or migration replay changed unexpectedly")
 		}
+	}
+	if err := db.Exec("UPDATE client_build_tasks SET sha256=decode('01','hex') WHERE id=701").Error; err == nil {
+		t.Fatal("native schema accepted a malformed binary digest")
+	}
+	if err := db.Exec("UPDATE client_build_tasks SET status='ready' WHERE id=702").Error; err == nil {
+		t.Fatal("native schema accepted a ready package without a digest")
 	}
 	newUser := model.User{Username: "fixture-next-id"}
 	must(db.Create(&newUser))

@@ -127,11 +127,15 @@ func finishClientBuildAttempt(task model.ClientBuildTask, stage, digest string, 
 	if buildErr != nil {
 		return false, failClientBuildAttempt(task, buildErr)
 	}
+	checksum, err := model.ParseClientBuildDigest(digest)
+	if err != nil {
+		return false, failClientBuildAttempt(task, err)
+	}
 	var published bool
 	var moveErr error
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	err = DB.Transaction(func(tx *gorm.DB) error {
 		result := activeClientBuildClaim(tx, task).Updates(map[string]interface{}{
-			"status": "ready", "sha256": digest, "bytes": size, "error": "",
+			"status": "ready", "sha256": checksum, "bytes": size, "error": "",
 			"finished_at": time.Now().Unix(),
 		})
 		if result.Error != nil { return result.Error }

@@ -25,7 +25,7 @@ type ClientBuildTask struct {
 	ConfigSnapshot string `json:"-" gorm:"type:text;not null"`
 	Status string `json:"status" gorm:"size:24;not null;index"`
 	Filename string `json:"filename" gorm:"size:255;not null"`
-	Sha256 string `json:"sha256" gorm:"size:64;not null"`
+	Sha256 ClientBuildDigest `json:"sha256" gorm:"check:client_build_digest_valid,(sha256 IS NULL OR length(sha256) = 32) AND (status <> 'ready' OR sha256 IS NOT NULL)"`
 	Bytes int64 `json:"bytes" gorm:"not null;default:0"`
 	Error string `json:"error" gorm:"size:512;not null"`
 	StartedAt int64 `json:"started_at" gorm:"not null;default:0"`
