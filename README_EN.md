@@ -1,5 +1,7 @@
 # RustDesk API (maintained fork)
 
+> **Database runtime: TimescaleDB only.** Set `RUSTDESK_API_GORM_TYPE=postgresql` and configure `RUSTDESK_API_POSTGRESQL_HOST`, `RUSTDESK_API_POSTGRESQL_USER`, `RUSTDESK_API_POSTGRESQL_PASSWORD`, and (if needed) port and database name. Remote connections should use `verify-full` and a trusted CA. Older SQLite/MySQL databases are only [offline conversion sources](docs/DATABASE_MIGRATION_TO_POSTGRES.md). See the [current Docker, environment, and CLI examples](README.md).
+
 This repository extends [lejianwen/rustdesk-api](https://github.com/lejianwen/rustdesk-api) with a modern administration console, device policies, shared address books, delegated roles, account security, event notifications, client installer tasks, and optional integrations with the accompanying RustDesk Server.
 
 The current API release is [v3.0.0-api.129](https://github.com/HSOS6Miyabi/rustdesk-api/releases/tag/v3.0.0-api.129), using database migration version 292. The console provides responsive layouts, searchable selectors, structured server administration, personal login and remote connection management, administrator-assisted account recovery, WebAuthn Passkey registration and login, and configurable log retention and cleanup.
@@ -224,7 +226,6 @@ displaying data.Frontend code is available at [rustdesk-api-web](https://github.
 
 * [Config File](./conf/config.yaml)
 * Modify the configuration in `conf/config.yaml`. 
-* If `gorm.type` is set to `sqlite`, MySQL-related configurations are not required.
 * Language support: `en` and `zh-CN` are supported. The default is `zh-CN`.
 
 
@@ -251,16 +252,10 @@ The table below does not list all configurations. Please refer to the configurat
 | ----- GIN Configuration -----                          | ---------------------------------------                                                                                                             | ----------------------------- |
 | RUSTDESK_API_GIN_TRUST_PROXY                           | Trusted proxy IPs, separated by commas.                                                                                                             | 192.168.1.2,192.168.1.3       |
 | ----- GORM Configuration -----                         | ---------------------------------------                                                                                                             | ----------------------------- |
-| RUSTDESK_API_GORM_TYPE                                 | Database type (`sqlite` or `mysql`). Default is `sqlite`.                                                                                           | sqlite                        |
+| RUSTDESK_API_GORM_TYPE | Use `postgresql` to connect to a database with TimescaleDB already enabled. | postgresql |
 | RUSTDESK_API_GORM_MAX_IDLE_CONNS                       | Maximum idle connections                                                                                                                            | 10                            |
 | RUSTDESK_API_GORM_MAX_OPEN_CONNS                       | Maximum open connections                                                                                                                            | 100                           |
 | RUSTDESK_API_RUSTDESK_PERSONAL                         | Open Personal Api 1:Enable,0:Disable                                                                                                                | 1                             |
-| ----- MYSQL Configuration -----                        | ---------------------------------------                                                                                                             | ----------------------------- |
-| RUSTDESK_API_MYSQL_USERNAME                            | MySQL username                                                                                                                                      | root                          |
-| RUSTDESK_API_MYSQL_PASSWORD                            | MySQL password                                                                                                                                      | 111111                        |
-| RUSTDESK_API_MYSQL_ADDR                                | MySQL address                                                                                                                                       | 192.168.1.66:3306             |
-| RUSTDESK_API_MYSQL_DBNAME                              | MySQL database name                                                                                                                                 | rustdesk                      |
-| RUSTDESK_API_MYSQL_TLS                             | Whether to enable TLS, optional values: `true`, `false`, `skip-verify`, `custom` | `false`                       |
 | ----- RUSTDESK Configuration -----                     | ---------------------------------------                                                                                                             | ----------------------------- |
 | RUSTDESK_API_RUSTDESK_ID_SERVER                        | Rustdesk ID server address                                                                                                                          | 192.168.1.66:21116            |
 | RUSTDESK_API_RUSTDESK_RELAY_SERVER                     | Rustdesk relay server address                                                                                                                       | 192.168.1.66:21117            |

@@ -104,7 +104,7 @@ API 通过本机回环地址向服务端发送管理命令。直接部署时，A
 
 ## 测试和升级
 
-项目自动检查 Go 后端、浏览器交互、前后端 HTTP 请求、模拟 RustDesk 控制端口回复，以及 SQLite、MySQL、PostgreSQL 的数据库升级过程。正式升级前，应备份数据库、RustDesk Server 身份密钥、API 配置和加密密钥。具体操作见 [部署与配置](DEPLOYMENT.md)。
+项目自动检查 Go 后端、浏览器交互、前后端 HTTP 请求、模拟 RustDesk 控制端口回复，以及原生 TimescaleDB 数据库升级；旧源格式仅测试离线转换。正式升级前，应备份数据库、RustDesk Server 身份密钥、API 配置和加密密钥。具体操作见 [部署与配置](DEPLOYMENT.md)。
 
 ## 页面资源更新与浏览器缓存
 

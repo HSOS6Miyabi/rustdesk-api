@@ -1,6 +1,6 @@
 # RustDesk API
 
-> **正式版本与维护说明：** 当前发行版为 [RustDesk API v3.0.0-api.129](https://github.com/HSOS6Miyabi/rustdesk-api/releases/tag/v3.0.0-api.129)，数据库迁移版本为 **292**。配套服务端为 [RustDesk Server v1.1.17-api.22](https://github.com/HSOS6Miyabi/rustdesk-server/releases/tag/v1.1.17-api.22)。控制台已改善宽屏和手机布局，管理员可以协助用户修改资料、重设密码与清除双重认证，个人账户可以注册、使用和移除 Passkey。日志保存期限、日志归档和手动清理也可以在后台管理。参见 [Passkey 与账户管理](docs/PASSKEY_AND_ACCOUNT_MANAGEMENT.md)、[日志保留与清理](docs/LOG_RETENTION.md) 及 [版本兼容性](docs/COMPATIBILITY.md)。
+> **正式版本与维护说明：** 当前发行版为 [RustDesk API v3.0.0-api.157](https://github.com/HSOS6Miyabi/rustdesk-api/releases/tag/v3.0.0-api.157)，数据库迁移版本为 **294**。配套服务端为 [RustDesk Server v1.1.17-api.26](https://github.com/HSOS6Miyabi/rustdesk-server/releases/tag/v1.1.17-api.26)。控制台已改善宽屏和手机布局，管理员可以协助用户修改资料、重设密码与清除双重认证，个人账户可以注册、使用和移除 Passkey。日志保存期限、日志归档和手动清理也可以在后台管理。参见 [Passkey 与账户管理](docs/PASSKEY_AND_ACCOUNT_MANAGEMENT.md)、[日志保留与清理](docs/LOG_RETENTION.md) 及 [版本兼容性](docs/COMPATIBILITY.md)。
 
 > 当前源码的数据库迁移版本为 **295**，升级说明见 [数据库更新](docs/UPGRADE.md)。
 
@@ -79,7 +79,19 @@ mkdir -p data runtime
 
 Docker 构建前也需要先运行上面的 `npm ci` 与 `npm run build`，以生成 WebClient v2 连接组件。使用 GitHub Release、GHCR 或 Docker Hub 的正式发行镜像时，所需网页文件已包含在发布内容中。
 
-Docker 构建与运行：
+Docker 构建与运行。先在目标数据库启用 TimescaleDB，把连接设置写入权限为 `0600` 的本地 `rustdesk-api.env`，不得提交密码：
+
+```dotenv
+RUSTDESK_API_GORM_TYPE=postgresql
+RUSTDESK_API_POSTGRESQL_HOST=db.example.com
+RUSTDESK_API_POSTGRESQL_PORT=5432
+RUSTDESK_API_POSTGRESQL_USER=rustdesk_api
+RUSTDESK_API_POSTGRESQL_PASSWORD=<本地填写>
+RUSTDESK_API_POSTGRESQL_DBNAME=rustdesk_api
+RUSTDESK_API_POSTGRESQL_SSLMODE=verify-full
+```
+
+TCP 默认校验数据库证书及主机名，目标需提供受信证书。systemd 安装可通过 `/etc/rustdesk-api/timescale.env` 读取同一组变量。挂载的 `/app/data` 保存运行配置和文件，不是数据库。
 
 ```bash
 docker build -t rustdesk-api .
@@ -92,8 +104,8 @@ docker run -d --name rustdesk-api -p 21114:21114 \
 正式镜像同时发布到 GitHub Container Registry（GHCR）和 Docker Hub。两处均提供 Linux AMD64、ARM64 版本，并使用相同的发行版本号和 `latest` 标签：
 
 ```bash
-docker pull ghcr.io/hsos6miyabi/rustdesk-api:v3.0.0-api.129
-docker pull kenvix/rustdesk-api:v3.0.0-api.129
+docker pull ghcr.io/hsos6miyabi/rustdesk-api:v3.0.0-api.157
+docker pull kenvix/rustdesk-api:v3.0.0-api.157
 # 使用 Docker Hub 的最新正式版本
 docker pull kenvix/rustdesk-api:latest
 ```
@@ -101,7 +113,7 @@ docker pull kenvix/rustdesk-api:latest
 使用仓库的 `docker-compose.yaml` 时，可以选择镜像来源：
 
 ```bash
-RUSTDESK_API_IMAGE=kenvix/rustdesk-api:v3.0.0-api.129 docker compose up -d
+RUSTDESK_API_IMAGE=kenvix/rustdesk-api:v3.0.0-api.157 docker compose up -d
 ```
 
 镜像内容和数据目录保持一致；升级时继续挂载 `/app/data`。
@@ -128,7 +140,7 @@ RUSTDESK_API_IMAGE=kenvix/rustdesk-api:v3.0.0-api.129 docker compose up -d
 
 ## 构建、测试及发布
 
-GitHub Actions 检查 Go 后端、浏览器交互、真实 HTTP 接口、数据库兼容性和页面布局。合并代码后，维护者将 `master` 分支中的 `.release-version` 更新为批准的版本号，即可触发 [正式版本发布工作流](https://github.com/HSOS6Miyabi/rustdesk-api/actions/workflows/publish-approved-version.yml)。发布流程会创建版本标签，重新执行测试，再生成 Linux AMD64、Linux ARM64、Windows AMD64 安装包，并将多架构 Docker 镜像同时发布到 GHCR 和 Docker Hub。
+GitHub Actions 检查 Go 后端、浏览器交互、真实 HTTP 接口、数据库兼容性和页面布局。通过验证的 `master` 提交由 [正式版本发布工作流](https://github.com/HSOS6Miyabi/rustdesk-api/actions/workflows/verify-release.yml) 分配新的发行标签。发布流程会创建版本标签，重新执行测试，再生成 Linux AMD64、Linux ARM64、Windows AMD64 安装包，并将多架构 Docker 镜像同时发布到 GHCR 和 Docker Hub。
 
 查看 [维护说明](docs/MAINTENANCE.md) 了解测试和升级过程。
 
@@ -191,7 +203,7 @@ GitHub Actions 检查 Go 后端、浏览器交互、真实 HTTP 接口、数据�
 
 管理员还可以创建独立 API 令牌、管理远程控制权限、编辑设备安全策略、批量维护共享关系及设备登记，并通过“邮件事件通知”选择需要提醒的操作。完整接口和启用方法见 [API 文档](docs/API.md) 及 [部署说明](docs/DEPLOYMENT.md)。
 
-当前正式版本 `v3.0.0-api.127` 的数据库迁移版本为 **292**。正式 SMTP、真实跨系统客户端连接及生产数据库恢复演练应在各自部署环境完成，方法见 [测试说明](docs/TESTING.md) 和 [数据库备份与恢复](docs/DATABASE_BACKUP_RESTORE.md)。
+当前正式版本 `v3.0.0-api.157` 的数据库迁移版本为 **294**。正式 SMTP、真实跨系统客户端连接及生产数据库恢复演练应在各自部署环境完成，方法见 [测试说明](docs/TESTING.md) 和 [数据库备份与恢复](docs/DATABASE_BACKUP_RESTORE.md)。
 
 数据库迁移、备份和恢复方法见 [数据库备份恢复说明](docs/DATABASE_BACKUP_RESTORE.md)。
 ### 迁移到 PostgreSQL

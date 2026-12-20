@@ -41,7 +41,7 @@ python3 scripts/convert_to_postgres.py \
 
 ## 三、从 SQLite 迁移
 
-RustDesk API 默认使用 `data/rustdeskapi.db`。停止 API 服务并确认数据库已经正常关闭后，复制数据库文件，再对副本执行转换。
+启用 SQLite 的旧版 API 通常使用 `data/rustdeskapi.db`；新版 API 不会打开此文件。停止 API 服务并确认数据库已经正常关闭后，复制数据库文件，再对副本执行转换。
 
 ```bash
 cp -p data/rustdeskapi.db sqlite-backup.db

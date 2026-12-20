@@ -2699,7 +2699,7 @@
       if(key==="runtime.mail-encryption-key"||key==="runtime.push-encryption-key"){
         return "更换加密密钥前，请备份现有密钥与数据库，并确认已有加密凭据可以重新加密。";
       }
-      if(key==="gorm.type"||key.startsWith("mysql.")||key.startsWith("postgresql.")){
+      if(key==="gorm.type"||key.startsWith("postgresql.")){
         return "切换数据库前，请在新数据库恢复原有业务数据。保存时将检查目标数据库连接和迁移版本。";
       }
       if(["storage.type","storage.local-dir","storage.s3-endpoint","storage.s3-bucket","storage.s3-prefix"].includes(key)){

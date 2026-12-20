@@ -61,14 +61,10 @@ type addressBookCSVKey struct {
 const addressBookCSVEntryColumns = "row_id,id,collection_id,alias,hostname,username,platform,note,tags,force_always_relay"
 const addressBookCSVLookupBatchSize = 200
 
-// Read existing exact-match records in bounded batches. MySQL may compare
-// device IDs using a case-insensitive collation, so it retains SQL lookups
-// for each row. Missing entries always use the normal lookup before creation.
+// Read existing exact-match records in bounded batches. Missing entries
+// still use the normal lookup before creation.
 func loadAddressBookCSVExisting(tx *gorm.DB, ownerID uint, rows []addressBookImportRow) (map[addressBookCSVKey]model.AddressBook, error) {
 	result := make(map[addressBookCSVKey]model.AddressBook, len(rows))
-	if tx.Dialector.Name() != "sqlite" && tx.Dialector.Name() != "postgres" {
-		return result, nil
-	}
 	keys := make(map[addressBookCSVKey]bool, len(rows))
 	folded := make(map[addressBookCSVKey]bool, len(rows))
 	for _, row := range rows {

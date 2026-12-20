@@ -33,3 +33,14 @@ func TestBootstrapSettingsKeepPrivateLastWorkingCopy(t *testing.T) {
         if saved.Version!=want {t.Fatalf("%q has version %d, want %d",file,saved.Version,want)}
     }
 }
+
+func TestRetiredDatabaseSettingsAreNotAdvertised(t *testing.T) {
+    for _, key := range []string{"mysql.addr", "mysql.username", "mysql.password", "mysql.dbname", "mysql.tls"} {
+        if _, ok := SettingInfo(key); ok {
+            t.Fatalf("retired runtime setting is still advertised: %s", key)
+        }
+    }
+    if _, ok := SettingInfo("postgresql.host"); !ok {
+        t.Fatal("missing native database host setting")
+    }
+}
