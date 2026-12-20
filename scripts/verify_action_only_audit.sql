@@ -34,26 +34,38 @@ PREPARE old_sorted(bigint) AS SELECT id,action FROM old_hot WHERE from_user_id=$
 PREPARE new_sorted(bigint) AS SELECT id,action FROM new_hot WHERE from_user_id=$1 ORDER BY action,id LIMIT 50;
 PREPARE old_insert(bigint) AS INSERT INTO old_hot VALUES($1,1,2,'peer-50',50,'192.0.2.1',now(),'fixture note','new');
 PREPARE new_insert(bigint) AS INSERT INTO new_hot VALUES($1,1,2,'peer-50',50,'192.0.2.1',now(),'fixture note',2);
-CREATE TEMP TABLE duration(kind text,variant text,stratum text,ms double precision);
+CREATE TEMP TABLE duration(kind text,variant text,stratum text,pair_id integer,ms double precision);
 DO $$
-DECLARE i integer; k text; v text; args text; t timestamptz; owner_id bigint; scope text;
+DECLARE i integer; k text; v text; args text; t timestamptz; owner_id bigint; scope text; flip boolean; new_first boolean;
 BEGIN
- -- Owner skew and variant order are orthogonal: each four-pair block has
- -- hot old→new, hot new→old, narrow old→new and narrow new→old.
- FOR i IN 1..180 LOOP
-  scope:=CASE WHEN i%4 IN (0,1) THEN 'hot' ELSE 'narrow' END;
-  owner_id:=CASE WHEN scope='hot' THEN 1 ELSE i%51+2 END;
-  FOR k IN SELECT unnest(ARRAY['insert','latest','csv','sorted']) LOOP
-   FOR v IN SELECT unnest(CASE WHEN i%2=0 THEN ARRAY['old','new'] ELSE ARRAY['new','old'] END) LOOP
+ PERFORM setseed(0.373);
+ -- Run all read phases before inserts, so probe writes do not warm or steepen
+ -- the recent-read tail. Randomize pair order inside each balanced block.
+ FOR k IN SELECT unnest(ARRAY['latest','csv','sorted','insert']) LOOP
+  FOR i IN 1..180 LOOP
+   IF i%4=1 THEN flip:=random() < 0.5; END IF;
+   scope:=CASE WHEN i%4 IN (1,2) THEN 'hot' ELSE 'narrow' END;
+   owner_id:=CASE WHEN scope='hot' THEN 1 ELSE i%51+2 END;
+   new_first:= flip <> (i%2=0);
+   FOR v IN SELECT unnest(CASE WHEN new_first THEN ARRAY['new','old'] ELSE ARRAY['old','new'] END) LOOP
     args := CASE k WHEN 'insert' THEN (200000+i)::text WHEN 'csv' THEN format('%s,%L',owner_id,'%peer-'||(i%41)||'%') ELSE owner_id::text END;
     t:=clock_timestamp(); EXECUTE format('EXECUTE %I(%s)',v||'_'||k,args);
-    IF i>20 THEN INSERT INTO duration VALUES(k,v,CASE WHEN k='insert' THEN 'all' ELSE scope END,extract(epoch FROM clock_timestamp()-t)*1000); END IF;
+    IF i>20 THEN INSERT INTO duration VALUES(k,v,CASE WHEN k='insert' THEN 'all' ELSE scope END,i,extract(epoch FROM clock_timestamp()-t)*1000); END IF;
    END LOOP;
   END LOOP;
  END LOOP;
 END $$;
 CREATE TEMP VIEW p95 AS SELECT kind,variant,stratum,count(*) AS samples,percentile_cont(.5) WITHIN GROUP (ORDER BY ms) AS median,percentile_cont(.95) WITHIN GROUP (ORDER BY ms) AS ms FROM duration GROUP BY kind,variant,stratum;
 SELECT kind,stratum,variant,samples,round(median::numeric,4) AS median_ms,round(ms::numeric,4) AS p95_ms FROM p95 ORDER BY kind,stratum,variant;
+WITH paired AS (
+ SELECT a.kind,a.stratum,b.ms-a.ms AS delta_ms FROM duration a JOIN duration b USING(kind,stratum,pair_id)
+ WHERE a.variant='old' AND b.variant='new'
+)
+SELECT kind,stratum,round(percentile_cont(.5) WITHIN GROUP(ORDER BY delta_ms)::numeric,4) AS paired_median_ms,
+ round(percentile_cont(.1) WITHIN GROUP(ORDER BY delta_ms)::numeric,4) AS pair_p10_ms,
+ round(percentile_cont(.9) WITHIN GROUP(ORDER BY delta_ms)::numeric,4) AS pair_p90_ms,
+ count(*) FILTER (WHERE delta_ms>0) AS slower_pairs,count(*) AS pairs
+FROM paired GROUP BY kind,stratum ORDER BY kind,stratum;
 EXPLAIN (ANALYZE,BUFFERS) EXECUTE old_csv(1,'%peer-50%');
 EXPLAIN (ANALYZE,BUFFERS) EXECUTE new_csv(1,'%peer-50%');
 EXPLAIN (ANALYZE,BUFFERS) EXECUTE old_sorted(1);
