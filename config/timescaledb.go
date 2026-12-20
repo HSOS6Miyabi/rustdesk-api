@@ -34,6 +34,16 @@ func (c Config) TimescaleDSN() (string, error) {
 		User:    url.UserPassword(pg.User, pg.Password),
 	}
 	query := dsn.Query()
+	if strings.HasPrefix(host, "/") {
+		// pgx accepts Unix socket directories as query parameters, not URL
+		// hostnames. A comma would turn one local path into multiple hosts.
+		if strings.ContainsAny(host, ",\x00") {
+			return "", errors.New("TimescaleDB Unix socket 路径不合法")
+		}
+		dsn.Host = ""
+		query.Set("host", host)
+		query.Set("port", port)
+	}
 	if pg.Sslmode != "" {
 		query.Set("sslmode", pg.Sslmode)
 	}
