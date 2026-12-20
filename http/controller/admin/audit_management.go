@@ -157,7 +157,11 @@ func (a *AuditManagement) Export(c *gin.Context){
 	kind:=c.Query("kind")
 	modelType,columns,err:=exportColumns(kind)
 	if err!=nil{response.Fail(c,101,err.Error());return}
-	query:=service.DB.Model(modelType).Select(strings.Join(columns,",")).Order("id DESC").Limit(10000)
+	projection:=strings.Join(columns,",")
+	if kind=="login_log" && service.DB.Dialector.Name()=="postgres" {
+		projection="id,user_id,client,device_id,COALESCE(ip_display_override,host(ip)) AS ip,type,platform,created_at"
+	}
+	query:=service.DB.Model(modelType).Select(projection).Order("id DESC").Limit(10000)
 	if from:=c.Query("from_id");from!="" {
 		id,err:=strconv.ParseUint(from,10,64)
 		if err!=nil{response.Fail(c,101,"无效的起始记录编号");return}
@@ -203,7 +207,10 @@ func (a *AuditManagement) Export(c *gin.Context){
 		if kind!="audit_conn" || (action!="new"&&action!="close") {
 			response.Fail(c,101,"当前类别不支持此连接事件筛选");return
 		}
-		query=query.Where("action = ?",action)
+		if service.DB.Dialector.Name()=="postgres" {
+			code,_:=model.AuditActionCode(action)
+			query=query.Where("action = ?",code)
+		} else { query=query.Where("action = ?",action) }
 	}
 	// All filters are applied before the limited row query is executed.
 	rows,err:=query.Rows()

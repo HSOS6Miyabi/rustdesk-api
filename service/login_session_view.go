@@ -50,10 +50,12 @@ func ListLoginSessions(userID uint, all bool, currentToken string, page, size ui
 	currentExpression := "CASE WHEN tokens.token <> '' AND tokens.token = ? THEN 1 ELSE 0 END"
 	activeExpression := "CASE WHEN tokens.expired_at > ? THEN 1 ELSE 0 END"
 	order := query.Order("tokens.id DESC")
+	loginIP := "COALESCE(logs.ip, '')"
+	if DB.Dialector.Name() == "postgres" { loginIP = "COALESCE(logs.ip_display_override, host(logs.ip), '')" }
 	sortColumns := map[string]string{
 		"id": "tokens.id", "user_id": "tokens.user_id", "username": "COALESCE(accounts.username, '')",
 		"device_id": "tokens.device_id", "device_uuid": "tokens.device_uuid",
-		"login_ip": "COALESCE(logs.ip, '')", "client": "COALESCE(logs.client, '')", "platform": "COALESCE(logs.platform, '')",
+		"login_ip": loginIP, "client": "COALESCE(logs.client, '')", "platform": "COALESCE(logs.platform, '')",
 		"created_at": "tokens.created_at", "expired_at": "tokens.expired_at",
 	}
 	switch sortBy = strings.TrimSpace(sortBy); sortBy {
@@ -79,7 +81,7 @@ func ListLoginSessions(userID uint, all bool, currentToken string, page, size ui
 		OwnerIsAdmin bool
 	}
 	projection := "tokens.id, tokens.user_id, tokens.device_id, tokens.device_uuid, tokens.created_at, tokens.expired_at, " +
-		"COALESCE(accounts.username, '') AS username, COALESCE(logs.ip, '') AS login_ip, " +
+		"COALESCE(accounts.username, '') AS username, " + loginIP + " AS login_ip, " +
 		"COALESCE(logs.client, '') AS client, COALESCE(logs.platform, '') AS platform, " +
 		"COALESCE(accounts.is_admin, FALSE) AS owner_is_admin, " + currentExpression + " AS current_session"
 	if err := order.Select(projection, currentToken).Scopes(Paginate(page,size)).Find(&records).Error; err != nil {
