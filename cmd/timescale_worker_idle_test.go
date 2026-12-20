@@ -56,6 +56,20 @@ func TestRuntimeTimescaleSharedConsumersDoNotReadWhileIdle(t *testing.T) {
 	if err := db.Callback().Query().After("gorm:query").Register("notify_test:reads", func(tx *gorm.DB) { mark(tx, true) }); err != nil {
 		t.Fatal(err)
 	}
+	// GORM Scan and Rows use the row callback, not the Find/query path.
+	if err := db.Callback().Row().After("gorm:row").Register("notify_test:row_reads", func(tx *gorm.DB) { mark(tx, true) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Create().After("gorm:create").Register("notify_test:creates", func(tx *gorm.DB) { mark(tx, false) }); err != nil {
+		t.Fatal(err)
+	}
+	var probe struct{ Seen *int64 }
+	if err := db.Model(&model.PushPresence{}).Select("MIN(last_seen_at) AS seen").Scan(&probe).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := counters["push_presences"].read.Swap(0); got != 1 {
+		t.Fatalf("GORM row instrumentation must observe one actual Scan, got %d", got)
+	}
 	if err := db.Callback().Update().After("gorm:update").Register("notify_test:updates", func(tx *gorm.DB) { mark(tx, false) }); err != nil {
 		t.Fatal(err)
 	}
