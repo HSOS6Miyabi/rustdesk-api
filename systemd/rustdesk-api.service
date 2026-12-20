@@ -4,6 +4,7 @@ Description=Rustdesk api Server
 [Service]
 Type=simple
 LimitNOFILE=1000000
+EnvironmentFile=-/etc/rustdesk-api/timescale.env
 ExecStart=/usr/bin/rustdesk-api
 WorkingDirectory=/var/lib/rustdesk-api/
 User=

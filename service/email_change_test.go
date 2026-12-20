@@ -23,22 +23,20 @@ func TestOwnEmailChangeVerifiesBeforeSavingAndPreservesSecondFactor(t *testing.T
 	resetHash:=passwordResetHash(strings.Repeat("r",43))
 	if err:=DB.Create(&model.PasswordResetToken{UserId:user.Id,TokenHash:resetHash,AccountState:accountCredentialState(user,resetHash),RequestedAt:now,ExpiresAt:now+600}).Error;err!=nil{t.Fatal(err)}
 	received:=setUpEmailSMTP(t)
-	if _,err:=BeginOwnEmailChange(user.Id,"new@example.test","wrong");!errors.Is(err,ErrCurrentPasswordIncorrect){t.Fatalf("incorrect password accepted: %v",err)}
+	if err:=SendAddressVerification(user.Id,"new@example.test","wrong");!errors.Is(err,ErrCurrentPasswordIncorrect){t.Fatalf("incorrect password accepted: %v",err)}
 	occupied:=&model.User{Username:"occupied-email",Email:"occupied@example.test"}
 	if err:=DB.Create(occupied).Error;err!=nil{t.Fatal(err)}
-	if _,err:=BeginOwnEmailChange(user.Id,"OCCUPIED@example.test","current-password");err==nil{t.Fatal("duplicate email accepted")}
-	secret,err:=BeginOwnEmailChange(user.Id,"NEW@example.test","current-password")
-	if err!=nil{t.Fatal(err)}
-	code:=oneTimeEmailCode(t,received)
+	if err:=SendAddressVerification(user.Id,"OCCUPIED@example.test","current-password");err==nil{t.Fatal("duplicate email accepted")}
+	if err:=SendAddressVerification(user.Id,"NEW@example.test","current-password");err!=nil{t.Fatal(err)}
+	secret:=oneAddressLink(t,received)
 	us:=&UserService{}
 	if got:=us.InfoById(user.Id);got.Email!=user.Email{t.Fatal("email changed before verification")}
-	if _,err:=ConfirmOwnEmailChange(occupied.Id,secret,code);err==nil{t.Fatal("another account consumed challenge")}
-	wrong:="000000";if wrong==code{wrong="111111"}
-	if _,err:=ConfirmOwnEmailChange(user.Id,secret,wrong);err==nil{t.Fatal("incorrect verification code accepted")}
+	if _,_,err:=ConfirmAddressVerification(occupied.Id,secret);err==nil{t.Fatal("another account consumed challenge")}
+	if _,_,err:=ConfirmAddressVerification(user.Id,secret+"x");err==nil{t.Fatal("tampered link accepted")}
 	if got:=us.InfoById(user.Id);got.Email!=user.Email{t.Fatal("incorrect code changed email")}
-	email,err:=ConfirmOwnEmailChange(user.Id,secret,code)
+	email,_,err:=ConfirmAddressVerification(user.Id,secret)
 	if err!=nil||email!="new@example.test"{t.Fatalf("verified email: %q %v",email,err)}
-	if _,err:=ConfirmOwnEmailChange(user.Id,secret,code);err==nil{t.Fatal("verification code reused")}
+	if _,_,err:=ConfirmAddressVerification(user.Id,secret);err==nil{t.Fatal("verification code reused")}
 	current:=us.InfoById(user.Id)
 	if current.Email!=email||current.Username!=user.Username||current.Password!=hash||current.GroupId!=user.GroupId{t.Fatalf("profile changed incorrectly: %+v",current)}
 	status,err:=GetEmailVerificationStatus(user.Id)
@@ -53,10 +51,9 @@ func TestEmailChangeForPasswordlessAccountDoesNotEnableEmailLogin(t *testing.T) 
 	defer cleanup()
 	if err:=DB.Model(user).Update("email","").Error;err!=nil{t.Fatal(err)}
 	received:=setUpEmailSMTP(t)
-	secret,err:=BeginOwnEmailChange(user.Id,"first@example.test","")
-	if err!=nil{t.Fatal(err)}
-	code:=oneTimeEmailCode(t,received)
-	if _,err:=ConfirmOwnEmailChange(user.Id,secret,code);err!=nil{t.Fatal(err)}
+	if err:=SendAddressVerification(user.Id,"first@example.test","");err!=nil{t.Fatal(err)}
+	secret:=oneAddressLink(t,received)
+	if _,_,err:=ConfirmAddressVerification(user.Id,secret);err!=nil{t.Fatal(err)}
 	status,err:=GetEmailVerificationStatus(user.Id)
 	if err!=nil||!status.Verified||status.Enabled||status.Email!="first@example.test"{t.Fatalf("unexpected email status: %+v %v",status,err)}
 }

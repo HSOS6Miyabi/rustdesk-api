@@ -59,8 +59,8 @@ function serve(req, res) {
     if(route==="/passkey/revoke")return answer(res,{});
 
     if(route==="/mfa/email/status")return answer(res,{enabled:false,email:"owner@example.test",mail_configured:true});
-    if(route==="/mfa/email/setup")return answer(res,{secret:"mail-enrollment-challenge",expires_in_seconds:600});
-    if(route==="/mfa/email/enable"||route==="/mfa/email/disable")return answer(res,{});
+    if(route==="/mfa/email/setup")return answer(res,{sent:true,expires_in_seconds:86400});
+    if(route==="/mfa/email/disable")return answer(res,{});
 
     if(route==="/mfa/setup")return answer(res,{
       secret:"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",uri:"otpauth://totp/RustDesk%20OSS%20API?secret=ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",expires_at:1910000000
@@ -878,17 +878,34 @@ test("web login accepts authenticator challenge before opening the console",asyn
   }finally{await context.close();}
 });
 
-test("personal settings can opt in to email login verification",async()=>{
-  const {context,page}=await pageForViewport(1440,900,false);
+test("personal settings opt in to email login verification through the signed link",async()=>{
+  let enabled=false, confirmations=0;
+  const token="fixture."+Buffer.from(JSON.stringify({purpose:"enroll-address",destination:"owner@example.test"})).toString("base64url")+".signature";
+  const {context,page}=await pageForViewport(1440,900,false,async p=>{
+    await p.route("**/api/admin/mfa/email/status",route=>route.fulfill({json:{code:0,data:{enabled,email:"owner@example.test",mail_configured:true}}}));
+    await p.route("**/api/admin/mfa/email/address/confirm",route=>{
+      assert.deepEqual(route.request().postDataJSON(),{token});
+      confirmations++;
+      enabled=true;
+      return route.fulfill({json:{code:0,data:{email:"owner@example.test"}}});
+    });
+  });
   try{
     await page.locator('nav.side-scroll button[data-view="profile"]').click();
     await page.waitForFunction(()=>document.querySelector("h1")?.textContent==="个人设置");
     await page.getByText("邮箱登录验证",{exact:true}).waitFor();
     await page.locator('button[data-action="email-verification-setup"]').click();
-    await page.locator('#email-verification-code').waitFor({state:"visible"});
-    await page.locator('#email-verification-code').fill("123456");
-    await page.locator('button[form="email-verification-form"]').click();
-    await page.getByText("邮箱登录验证已启用").waitFor();
+    await page.getByText("确认链接已发送，请检查邮箱。",{exact:true}).waitFor();
+    assert.equal(confirmations,0);
+    await page.evaluate(x=>{location.hash="#/email-address?token="+x;},token);
+    const btn=page.locator('button[data-action="email-address-confirm"]');
+    await btn.waitFor({state:"visible"});
+    assert.equal(new URL(page.url()).hash,"#/overview");
+    assert.equal(confirmations,0);
+    await btn.click();
+    await page.getByText("邮箱已确认",{exact:true}).waitFor();
+    assert.equal(confirmations,1);
+    assert.equal(enabled,true);
   }finally{await context.close();}
 });
 
@@ -3911,19 +3928,23 @@ test("public registration submits username and optional real name",async()=>{
   }finally{await context.close();}
 });
 
-test("ordinary user verifies a new email on a narrow screen",async()=>{
+test("ordinary user verifies a signed new email on a narrow screen",async()=>{
   let account={id:3,username:"owner",nickname:"Owner",email:"old@example.test",has_local_password:true,route_names:[],token:"user-token"};
-  const {context,page}=await pageForViewport(375,812,false,async page=>{
-    await page.route("**/api/admin/user/current",route=>route.fulfill({json:{code:0,data:account}}));
-    await page.route("**/api/admin/mfa/email/status",route=>route.fulfill({json:{code:0,data:{email:account.email,enabled:true,verified:true,mail_configured:true}}}));
-    await page.route("**/api/admin/mfa/email/change/begin",route=>{
+  let confirmations=0;
+  const payload=Buffer.from(JSON.stringify({purpose:"change-address",destination:"new@example.test"})).toString("base64url");
+  const token="fixture."+payload+".signature",invalid="fixture."+payload+".invalid";
+  const {context,page}=await pageForViewport(375,812,false,async p=>{
+    await p.route("**/api/admin/user/current",route=>route.fulfill({json:{code:0,data:account}}));
+    await p.route("**/api/admin/mfa/email/status",route=>route.fulfill({json:{code:0,data:{email:account.email,enabled:true,verified:true,mail_configured:true}}}));
+    await p.route("**/api/admin/mfa/email/change/begin",route=>{
       assert.deepEqual(route.request().postDataJSON(),{email:"new@example.test",current_password:"example-password"});
-      return route.fulfill({json:{code:0,data:{secret:"change-secret",expires_in_seconds:600}}});
+      return route.fulfill({json:{code:0,data:{sent:true,expires_in_seconds:86400}}});
     });
-    await page.route("**/api/admin/mfa/email/change/confirm",route=>{
-      const body=route.request().postDataJSON();
-      assert.equal(body.secret,"change-secret");
-      if(body.code!=="123456")return route.fulfill({json:{code:101,message:"验证码不正确"}});
+    await p.route("**/api/admin/mfa/email/address/confirm",route=>{
+      confirmations++;
+      const value=route.request().postDataJSON().token;
+      if(value===invalid)return route.fulfill({json:{code:101,message:"确认链接无效"}});
+      assert.equal(value,token);
       account={...account,email:"new@example.test"};
       return route.fulfill({json:{code:0,data:{email:account.email}}});
     });
@@ -3934,16 +3955,24 @@ test("ordinary user verifies a new email on a narrow screen",async()=>{
     await page.locator("#email-change-address").fill("new@example.test");
     await page.locator("#email-change-password").fill("example-password");
     await page.locator('button[form="email-change-form"]').click();
-    const code=page.locator("#email-change-code");
-    await code.waitFor({state:"visible"});
+    await page.getByText("确认链接已发送，请检查邮箱。",{exact:true}).waitFor();
     assert.equal(account.email,"old@example.test");
-    await code.fill("000000");
-    await page.locator('button[form="email-change-confirm-form"]').click();
-    await page.getByText("验证码不正确",{exact:true}).first().waitFor();
+    assert.equal(confirmations,0);
+    await page.evaluate(x=>{location.hash="#/email-address?token="+x;},invalid);
+    const modal=page.locator("#modal-overlay");
+    const btn=modal.locator('[data-action="email-address-confirm"]');
+    await btn.waitFor({state:"visible"});
+    assert.equal(new URL(page.url()).hash,"#/overview");
+    assert.equal(confirmations,0);
+    await btn.click();
+    await page.getByText("确认链接无效",{exact:true}).first().waitFor();
     assert.equal(account.email,"old@example.test");
-    await code.fill("123456");
-    await page.locator('button[form="email-change-confirm-form"]').click();
-    await page.locator("#email-change-confirm-form").waitFor({state:"detached"});
+    await modal.getByRole("button",{name:"取消",exact:true}).click();
+    await page.evaluate(x=>{location.hash="#/email-address?token="+x;},token);
+    await btn.click();
+    await page.getByText("邮箱已确认",{exact:true}).waitFor();
+    assert.equal(confirmations,2);
+    await page.evaluate(()=>{location.hash="#/profile";});
     await page.locator(".profile-summary-meta").getByText("new@example.test",{exact:true}).waitFor();
     assert.equal(account.email,"new@example.test");
     assert.equal(await page.evaluate(()=>sessionStorage.getItem("rustdesk.console.token")),"user-token");

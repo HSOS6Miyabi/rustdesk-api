@@ -46,14 +46,9 @@
 | `gin.resources-path` | 静态资源目录。控制台网页和静态文件所在的目录。 | `resources` | `RUSTDESK_API_GIN_RESOURCES_PATH` | 本机启动文件 |
 | `gin.trust-proxy` | 可信代理。填写直接连接 API 的代理 IP 地址或 CIDR 网段，多个值以逗号分隔。空值表示不信任转发标头。HTTPS 代理部署须配置此项，以便安全识别客户端 IP 和 HTTPS 会话。 | （空字符串） | `RUSTDESK_API_GIN_TRUST_PROXY` | 本机启动文件 |
 | **数据库** | | | | |
-| `gorm.type` | 数据库类型。选择 sqlite、mysql 或 postgresql。 | `sqlite` | `RUSTDESK_API_GORM_TYPE` | 本机启动文件 |
+| `gorm.type` | 数据库类型。仅接受 `postgresql`，且目标必须启用 TimescaleDB。 | `postgresql` | `RUSTDESK_API_GORM_TYPE` | 本机启动文件 |
 | `gorm.max-idle-conns` | 空闲数据库连接数。连接池允许保留的空闲连接数。 | `10` | `RUSTDESK_API_GORM_MAX_IDLE_CONNS` | 本机启动文件 |
-| `gorm.max-open-conns` | 数据库连接数上限。连接池的最大连接数，SQLite 实际最多四个。 | `100` | `RUSTDESK_API_GORM_MAX_OPEN_CONNS` | 本机启动文件 |
-| `mysql.addr` | MySQL 地址。MySQL 服务器地址和端口。 | （空字符串） | `RUSTDESK_API_MYSQL_ADDR` | 本机启动文件 |
-| `mysql.username` | MySQL 用户名。连接 MySQL 时使用的账户。 | （空字符串） | `RUSTDESK_API_MYSQL_USERNAME` | 本机启动文件 |
-| `mysql.password` | MySQL 密码。连接 MySQL 时使用的密码。 | 空（敏感值） | `RUSTDESK_API_MYSQL_PASSWORD` | 本机启动文件 |
-| `mysql.dbname` | MySQL 数据库名称。保存 RustDesk 管理数据的 MySQL 数据库。 | （空字符串） | `RUSTDESK_API_MYSQL_DBNAME` | 本机启动文件 |
-| `mysql.tls` | MySQL TLS 模式。设置 MySQL 连接的证书验证方式。 | `false` | `RUSTDESK_API_MYSQL_TLS` | 本机启动文件 |
+| `gorm.max-open-conns` | 数据库连接数上限。连接池的最大连接数。 | `100` | `RUSTDESK_API_GORM_MAX_OPEN_CONNS` | 本机启动文件 |
 | `postgresql.host` | PostgreSQL 地址。PostgreSQL 服务器主机名。 | `127.0.0.1` | `RUSTDESK_API_POSTGRESQL_HOST` | 本机启动文件 |
 | `postgresql.port` | PostgreSQL 端口。PostgreSQL 服务监听端口。 | `5432` | `RUSTDESK_API_POSTGRESQL_PORT` | 本机启动文件 |
 | `postgresql.user` | PostgreSQL 用户名。连接 PostgreSQL 时使用的账户。 | （空字符串） | `RUSTDESK_API_POSTGRESQL_USER` | 本机启动文件 |
@@ -133,11 +128,11 @@
 - `RUSTDESK_API_SHARED_EVENT_WORKERS` 只适用于多个 API 实例共享数据库的部署方式。单实例使用事件唤醒，无需启用共享认领。
 - `RUSTDESK_API_MAIL_ENCRYPTION_KEY` 和 `RUSTDESK_API_PUSH_ENCRYPTION_KEY` 影响历史密文的读取。更换之前应制定密钥迁移和恢复步骤。
 - 数据库密码、JWT 密钥、LDAP 密码和 API 内部密钥不通过设置查询接口返回原文。
-- PostgreSQL、MySQL 的数据库连接设置与缓存种类属于启动设置。修改它们前应检查目标服务的连接参数，备份旧数据库和持久化配置。
+- TimescaleDB 的数据库连接设置与缓存种类属于启动设置。修改它们前应检查目标服务的连接参数，备份旧数据库和持久化配置。
 
 ## 普通服务器与 Docker
 
-普通服务器应将 `data/` 目录作为需要备份的数据目录。Docker 至少挂载 `/app/data`，保证 `/app/data/settings-bootstrap.json` 与 SQLite 数据库在容器重建后仍然存在。所有实例都要保留自己使用的启动文件；共享数据库中的应用设置则由多个实例共同读取。
+普通服务器应将 `data/` 目录作为需要备份的数据目录。Docker 至少挂载 `/app/data`，保证 `/app/data/settings-bootstrap.json` 与应用文件在容器重建后仍然存在。所有实例都要保留自己使用的启动文件；共享数据库中的应用设置则由多个实例共同读取。
 
 有关管理页面操作、权限和重启流程，参见 [设置中心使用说明](SETTINGS_CENTER.md)。部署前请阅读 [数据库备份与恢复说明](DATABASE_BACKUP_RESTORE.md) 和 [部署说明](DEPLOYMENT.md)。
 

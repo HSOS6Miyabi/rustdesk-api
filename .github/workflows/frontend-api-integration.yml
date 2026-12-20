@@ -94,6 +94,7 @@ jobs:
           RUSTDESK_API_POSTGRESQL_USER: "rustdesk"
           RUSTDESK_API_POSTGRESQL_PASSWORD: "test-only-password"
           RUSTDESK_API_POSTGRESQL_DBNAME: "rustdesk_ci_http_contract"
+          RUSTDESK_API_POSTGRESQL_SSLMODE: disable # isolated loopback CI fixture only
         if: ${{ !cancelled() }}
         shell: bash
         run: |

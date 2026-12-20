@@ -28,20 +28,13 @@ gorm:
   type: "postgresql" # requires the TimescaleDB extension in the target database
   max-idle-conns: 10
   max-open-conns: 100
-mysql:
-  username: ""
-  password: ""
-  addr: ""
-  dbname: ""
-  tls: "false" # true / false / skip-verify / custom
-
 postgresql:
-  host: "127.0.0.1"
+  host: "db.example.com"
   port: "5432"
   user: ""
   password: ""
   dbname: "rustdesk_api"
-  sslmode: "disable" # disable, require, verify-ca, verify-full
+  sslmode: "verify-full" # Use a trusted CA for TCP; override only for an explicitly trusted local socket
   time-zone: "Asia/Shanghai" # Time zone for PostgreSQL connection
 
 rustdesk:

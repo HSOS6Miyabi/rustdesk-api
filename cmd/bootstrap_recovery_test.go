@@ -31,7 +31,7 @@ func bootstrapFixture(t *testing.T) *gorm.DB {
 		global.DB, global.Config, global.Logger, global.Localizer = before, cfg, log, localize
 		conn.Close()
 	})
-	global.DB, global.Config, global.Logger = db, config.Config{Gorm: config.Gorm{Type: config.TypeSqlite}}, logrus.New()
+	global.DB, global.Config, global.Logger = db, config.Config{Gorm: config.Gorm{Type: "sqlite"}}, logrus.New()
 	global.Logger.SetOutput(io.Discard)
 	global.Config.Gin.ResourcesPath = "../resources"
 	global.Config.Lang = "en"

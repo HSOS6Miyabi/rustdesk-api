@@ -23,25 +23,8 @@ func (h *EmailVerification) Status(c *gin.Context) {
 func (h *EmailVerification) Setup(c *gin.Context) {
 	userID:=currentTOTPUser(c)
 	if userID==0{response.Error(c,"请先登录");return}
-	secret,err:=service.BeginEmailVerification(userID)
-	if err!=nil{response.Error(c,err.Error());return}
-	response.Success(c,gin.H{"secret":secret,"expires_in_seconds":600})
-}
-
-func (h *EmailVerification) Enable(c *gin.Context) {
-	var form struct {
-		Secret string `json:"secret" binding:"required"`
-		Code string `json:"code" binding:"required"`
-	}
-	if err:=c.ShouldBindJSON(&form);err!=nil{
-		response.Error(c,"请填写邮箱验证码");return
-	}
-	userID:=currentTOTPUser(c)
-	if userID==0{response.Error(c,"请先登录");return}
-	if err:=service.ConfirmEmailVerification(userID,form.Secret,form.Code);err!=nil{
-		response.Error(c,err.Error());return
-	}
-	response.Success(c,nil)
+	if err:=service.SendAddressVerification(userID,"","");err!=nil{response.Error(c,err.Error());return}
+	response.Success(c,gin.H{"sent":true,"expires_in_seconds":86400})
 }
 
 func (h *EmailVerification) Disable(c *gin.Context) {
@@ -68,24 +51,21 @@ func (h *EmailVerification) ChangeBegin(c *gin.Context) {
 		banned,captcha:=limiter.CheckSecurityStatus(key)
 		if banned||captcha{response.Error(c,"验证失败次数过多，请稍后重试");return}
 	}
-	secret,err:=service.BeginOwnEmailChange(userID,form.Email,form.CurrentPassword)
+	err:=service.SendAddressVerification(userID,form.Email,form.CurrentPassword)
 	if err!=nil{
 		if errors.Is(err,service.ErrCurrentPasswordIncorrect) && limiter!=nil{limiter.RecordFailedAttempt(key)}
 		response.Error(c,err.Error());return
 	}
 	if limiter!=nil{limiter.RemoveAttempts(key)}
-	response.Success(c,gin.H{"secret":secret,"expires_in_seconds":600})
+	response.Success(c,gin.H{"sent":true,"expires_in_seconds":86400})
 }
 
-func (h *EmailVerification) ChangeConfirm(c *gin.Context) {
-	var form struct {
-		Secret string `json:"secret" binding:"required"`
-		Code string `json:"code" binding:"required"`
-	}
-	if err:=c.ShouldBindJSON(&form);err!=nil{response.Error(c,"请填写邮箱验证码");return}
+func (h *EmailVerification) ConfirmAddress(c *gin.Context) {
+	var form struct { Token string `json:"token" binding:"required,max=4096"` }
+	if err:=c.ShouldBindJSON(&form);err!=nil{response.Error(c,"邮箱确认链接无效");return}
 	userID:=currentTOTPUser(c)
 	if userID==0{response.Error(c,"请先登录");return}
-	email,err:=service.ConfirmOwnEmailChange(userID,form.Secret,form.Code)
+	email,purpose,err:=service.ConfirmAddressVerification(userID,form.Token)
 	if err!=nil{response.Error(c,err.Error());return}
-	response.Success(c,gin.H{"email":email})
+	response.Success(c,gin.H{"email":email,"purpose":purpose})
 }

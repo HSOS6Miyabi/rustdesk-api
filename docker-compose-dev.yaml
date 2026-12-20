@@ -25,7 +25,7 @@ services:
     ports:
       - 21114:21114
     volumes:
-      - ./data/rustdesk/api:/app/data #将数据库挂载出来方便备份
+      - ./data/rustdesk/api:/app/data # Persist application configuration and files; the database is external
       - ./conf:/app/conf # config
       # - ./resources:/app/resources # 静态资源
     restart: unless-stopped

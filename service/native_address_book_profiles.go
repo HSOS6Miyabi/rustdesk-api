@@ -33,10 +33,7 @@ func ReadOwnedProfilePage(ctx context.Context, userID, offset, limit uint) ([]mo
 		}
 		// The client orders GUIDs as strings, so 10 must sort before 2.
 		order := "CAST(id AS TEXT)"
-		switch tx.Dialector.Name() {
-		case "mysql":
-			order = "CAST(id AS CHAR)"
-		case "postgres":
+		if tx.Dialector.Name() == "postgres" {
 			order = "CAST(id AS TEXT) COLLATE \"C\""
 		}
 		return owned.Select("id", "name").Order(order).Offset(int(offset)).Limit(int(limit)).Find(&rows).Error

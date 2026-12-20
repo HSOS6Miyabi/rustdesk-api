@@ -7,7 +7,7 @@ import (
 )
 
 func TestTimescaleDSNRejectsUnsupportedRuntimeDialects(t *testing.T) {
-	for _, dialect := range []string{"", TypeSqlite, TypeMysql, "anything-else"} {
+	for _, dialect := range []string{"", "sqlite", "mysql", "anything-else"} {
 		c := Config{Gorm: Gorm{Type: dialect}}
 		if dsn, err := c.TimescaleDSN(); dsn != "" || !errors.Is(err, ErrTimescaleRequired) {
 			t.Fatalf("dialect %q was not rejected", dialect)

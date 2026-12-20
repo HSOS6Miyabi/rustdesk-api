@@ -28,7 +28,7 @@ import (
 	gLogger "gorm.io/gorm/logger"
 )
 
-const DatabaseVersion = 295
+const DatabaseVersion = 296
 
 // @title 管理系统API
 // @version 1.0
@@ -466,19 +466,12 @@ func bootstrapDatabase(db *gorm.DB, version uint) error {
 		}
 		return service.CleanGroupAnchors(tx)
 	}
-	switch db.Dialector.Name() {
-	case "sqlite", "postgres":
-		// Roll back the schema with the first checkpoint and seed records.
-		return db.Transaction(initialize)
-	default:
-		// MySQL implicitly commits DDL. Never guess how to resume a partial
-		// installation without reliable version metadata.
-		return initialize(db)
-	}
+	// PostgreSQL rolls schema and initial rows back with the first checkpoint.
+	return db.Transaction(initialize)
 }
 
 // Run historical data changes on the same connection and transaction as
-// the version checkpoint. DDL runs separately because MySQL can commit it.
+// the version checkpoint.
 func migrateLegacyOAuth(tx *gorm.DB, previous uint) error {
 	if previous < 245 {
 		for _, statement := range []string{

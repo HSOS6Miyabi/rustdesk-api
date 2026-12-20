@@ -30,7 +30,7 @@ func TestDatabaseSettingPreflightRejectsInvalidPostgresPort(t *testing.T){
 }
 
 func TestDatabaseSettingPreflightRejectsLegacyDriver(t *testing.T) {
-	for _, dialect := range []string{"", config.TypeMysql, config.TypeSqlite} {
+	for _, dialect := range []string{"", "mysql", "sqlite"} {
 		cfg := config.Config{Gorm: config.Gorm{Type: dialect}}
 		if err := verifyDatabaseTarget(cfg); err != config.ErrTimescaleRequired {
 			t.Fatalf("legacy driver %q was not explicitly rejected: %v", dialect, err)

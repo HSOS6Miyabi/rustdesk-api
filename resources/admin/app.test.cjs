@@ -2922,24 +2922,32 @@ test("registration shows required username and optional real name when enabled",
   assert.doesNotMatch(app.root.innerHTML,/id="registration-nickname"[^>]*required/);
 });
 
-test("ordinary user changes email only after verifying the new address",async()=>{
+test("ordinary user changes email only after explicitly confirming the signed address link",async()=>{
+  const confirm="/mfa/email/address/confirm";
+  const token="header."+Buffer.from(JSON.stringify({purpose:"change-address",destination:"new@example.test"})).toString("base64url")+".signature";
   const app=createConsole(false,{}, {},{fixtures:{
     "/user/current":{id:12,username:"member",email:"old@example.test",has_local_password:true,route_names:[]},
     "/mfa/email/status":{enabled:true,verified:true,email:"old@example.test",mail_configured:true},
-    "/mfa/email/change/begin":{secret:"email-change-challenge",expires_in_seconds:600},
-    "/mfa/email/change/confirm":{email:"new@example.test"}
+    "/mfa/email/change/begin":{sent:true,expires_in_seconds:86400},
+    [confirm]:{email:"new@example.test"}
   }});
   await app.settle();await app.open("profile");await app.action("email-change");
   assert.match(app.root.innerHTML,/新邮箱/);
   assert.match(app.root.innerHTML,/id="email-change-password"[^>]*required/);
   await app.events.submit({target:{getAttribute:()=>"email-change-form",elements:{email:{value:"new@example.test"},current_password:{value:"example-password"}}},preventDefault(){}});
   assert.equal(app.hooks.state.user.email,"old@example.test");
-  assert.match(app.root.innerHTML,/验证新邮箱/);
-  assert.ok(app.calls.some(x=>x.endpoint==="/mfa/email/change/begin"&&x.body.email==="new@example.test"));
+  assert.ok(app.calls.some(x=>x.endpoint==="/mfa/email/change/begin"&&x.body.email==="new@example.test"&&x.body.current_password==="example-password"));
+  assert.equal(app.calls.filter(x=>x.endpoint===confirm).length,0);
+  app.location.hash="#/email-address?token="+token;
+  await app.windowEvents.hashchange();await app.settle();
+  assert.equal(app.replaced.at(-1),"#/overview");
+  assert.match(app.root.innerHTML,/data-action="email-address-confirm"/);
+  assert.equal(app.calls.filter(x=>x.endpoint===confirm).length,0);
   app.fixtures["/user/current"]={...app.fixtures["/user/current"],email:"new@example.test"};
   app.fixtures["/mfa/email/status"]={enabled:true,verified:true,email:"new@example.test",mail_configured:true};
-  await app.events.submit({target:{getAttribute:()=>"email-change-confirm-form",elements:{code:{value:"123456"}}},preventDefault(){}});
-  assert.ok(app.calls.some(x=>x.endpoint==="/mfa/email/change/confirm"&&x.body.code==="123456"));
+  await app.action("email-address-confirm");
+  assert.equal(app.calls.filter(x=>x.endpoint===confirm).length,1);
+  assert.ok(app.calls.some(x=>x.endpoint===confirm&&x.body.token===token));
   assert.equal(app.hooks.state.user.email,"new@example.test");
   assert.equal(app.hooks.state.emailVerification.enabled,true);
 });

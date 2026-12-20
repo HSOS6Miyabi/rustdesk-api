@@ -31,7 +31,7 @@
 
 ## 普通服务器重启
 
-使用前先备份 `data/rustdeskapi.db`、`data/settings-bootstrap.json`、`conf/config.yaml` 及使用的加密密钥。在使用 systemd 管理 API 的情况下，通过实际服务名称执行：
+服务只使用启用 TimescaleDB 的数据库。确认持久化配置 `data/settings-bootstrap.json`、`conf/config.yaml` 及有效密钥已就绪；它们不是数据库。在使用 systemd 管理 API 的情况下，通过实际服务名称执行：
 
 ```bash
 sudo systemctl restart rustdesk-api
@@ -42,7 +42,7 @@ sudo systemctl status rustdesk-api
 
 ## Docker 重启
 
-仓库中的 Docker Compose 示例将 `./data/rustdesk/api` 挂载到容器的 `/app/data`。配置文件 `settings-bootstrap.json` 与 SQLite 数据库都保存在这里。
+仓库中的 Docker Compose 示例将 `./data/rustdesk/api` 挂载到容器的 `/app/data`。这里保存 `settings-bootstrap.json` 等应用文件；账户、设备和其他持久记录在外部 TimescaleDB。
 
 ```bash
 docker compose up -d

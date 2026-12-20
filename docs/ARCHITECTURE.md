@@ -4,7 +4,7 @@
 
 - `rustdesk-api`：Gin HTTP API、账户、设备记录、群组、地址簿、集中策略及后台管理。
 - `rustdesk-server`：`hbbs` 注册与连接协商；`hbbr` 中继。
-- 数据库：API 支持 SQLite、MySQL、PostgreSQL；Server 保存现有设备注册信息。
+- 数据库：API 与 hbbs 各自使用启用 TimescaleDB 的 PostgreSQL；hbbr 不访问数据库。SQLite 和 MySQL 仅可离线导入。
 
 ## 官方客户端设备命令
 

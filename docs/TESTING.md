@@ -256,13 +256,12 @@ node --test resources/admin/app.test.cjs resources/admin/browser.e2e.cjs
 
 邮件通知测试使用模拟 SMTP，检查收件人、事件过滤、重复通知、重试和记录保存。策略测试检查访问模式、键盘鼠标、剪贴板、文件传输与连接确认设置的发送和撤销。导出测试检查设备归属、日期、来源和 CSV 内容。
 
-## SQLite、MySQL 和 PostgreSQL 数据升级
+## TimescaleDB 启动、升级与历史数据导入
 
-```bash
-go test ./service -run '^TestDatabaseMigrationAcrossDrivers$' -count=1 -v
-```
+CI 的 `verify-database-upgrades.yml` 核对发布入口没有链接 SQLite/MySQL 驱动，确认普通 PostgreSQL 在任何 DDL 之前被拒绝，然后用真实 TimescaleDB 复现已有账户、设备、授权关系、会话和迁移版本的回放。主发布流程还测试真实 API 启动、配置持久化以及本机 Unix socket。
 
-本地仅配置 SQLite 时会运行 SQLite 测试。在 CI 的 `.github/workflows/verify-database-upgrades.yml` 中，会同时启动 MySQL 8.4 和 PostgreSQL 16 临时数据库，并设置 `RUSTDESK_TEST_MYSQL_DSN`、`RUSTDESK_TEST_POSTGRES_DSN`，验证旧结构迁移到版本 282、现有数据保存及重复迁移行为。对应运行：[数据库检查 #42620320922](https://github.com/HSOS6Miyabi/rustdesk-api/actions/runs/42620320922)。
+旧 SQLite 文件与 MySQL/MariaDB SQL 导出只作为离线转换源。单独的 `verify-postgres-converter.yml` 使用合成源，检查转换到启用 TimescaleDB 的数据库后的记录、外键、二进制和自增位置。仓库的轻量单元测试可使用 SQLite fixture；这不是运行支持或发布包。
+
 
 ## Server 普通进程与 Docker 双架构部署
 
@@ -287,7 +286,7 @@ python3 -m py_compile scripts/test_official_linux_real_api.py
 sudo -E python3 scripts/test_official_linux_real_api.py /path/to/apimain
 ```
 
-此检查在独立的临时 API 数据库中创建短期测试会话，验证 `--deploy`、重复部署、紧接着执行 `--assign`、设备所有者与身份信息、`/api/sysinfo` 以及 SQLite 保存结果。
+此检查在独立的临时 API 数据库中创建短期测试会话，验证 `--deploy`、重复部署、紧接着执行 `--assign`、设备所有者与身份信息、`/api/sysinfo` 以及数据库保存结果。
 
 已完成的测试：[GitHub Actions #42646358750](https://github.com/HSOS6Miyabi/rustdesk-api/actions/runs/42646358750)。Server 的双架构联合检查见 [Server #42647450607](https://github.com/HSOS6Miyabi/rustdesk-server/actions/runs/42647450607)。
 
@@ -350,7 +349,7 @@ go build -o /tmp/rustdesk-api ./cmd/apimain.go
 bash scripts/test_settings_startup.sh /tmp/rustdesk-api
 ```
 
-其中真实 API 进程测试会检查 SQLite 初次创建、环境变量与数据库覆盖的优先级、关闭覆盖后的恢复，以及 SIGTERM 正常退出。
+其中真实 API 进程测试会检查 TimescaleDB 首次创建、环境变量与数据库覆盖的优先级、关闭覆盖后的恢复，以及 SIGTERM 正常退出。
 
 已通过 Chromium 检查设置中心的桌面、平板与手机操作；Go 测试覆盖管理员权限、数据库覆盖版本冲突、敏感值保护、通知失败重试及多实例任务认领。正式发行流程为 [#42978795619](https://github.com/HSOS6Miyabi/rustdesk-api/actions/runs/42978795619)，数据库升级与恢复检查为 [#42975509940](https://github.com/HSOS6Miyabi/rustdesk-api/actions/runs/42975509940)。实际 SMTP 服务商收发、两台设备远程控制和生产数据恢复仍需在部署环境执行。
 
@@ -433,7 +432,7 @@ go build -o /tmp/rustdesk-api-contract ./cmd/apimain.go
 python3 scripts/test_frontend_api_contract.py /tmp/rustdesk-api-contract
 ```
 
-测试脚本根据管理控制台、WebClient v2 和原版 WebClient 实际使用的 HTTP 方法与路径检查后端路由。随后在临时目录中创建 SQLite 数据库、启动独立 API 服务，以管理员和普通用户身份发送 HTTP 请求。测试检查返回格式、个人资料及设备信息的修改结果、跨账户访问限制、无效输入和退出登录。测试完成时会关闭测试服务，临时数据库不会写入正式安装目录。
+测试脚本根据管理控制台、WebClient v2 和原版 WebClient 实际使用的 HTTP 方法与路径检查后端路由。随后启动隔离 TimescaleDB 和独立 API 测试服务，以管理员和普通用户身份发送 HTTP 请求。测试检查返回格式、个人资料及设备信息的修改结果、跨账户访问限制、无效输入和退出登录。测试完成时会关闭测试服务，临时数据库不会写入正式安装目录。
 
 如需单独检查已注册路由，可运行 `python3 scripts/test_frontend_api_contract.py --static`。GitHub Actions 的 `Frontend-driven API integration audit` 会同时执行前后端现有测试和上述 HTTP 集成测试。
 

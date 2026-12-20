@@ -1,11 +1,13 @@
 package service
 
 import (
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lejianwen/rustdesk-api/v2/lib/jwt"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 
 	"github.com/lejianwen/rustdesk-api/v2/internal/mailtest"
@@ -44,12 +46,28 @@ func oneTimeEmailCode(t *testing.T,received <-chan string)string{
 
 func setUpEmailSMTP(t *testing.T)(<-chan string){
 	t.Helper()
+	oldJWT := Jwt
+	Jwt = &jwt.Jwt{Key: []byte("synthetic-key-at-least-32-bytes-long")}
+	t.Cleanup(func(){ Jwt = oldJWT })
 	port,received:=startMockSMTP(t)
 	if _,err:=SaveMailSettings(MailSettingsInput{
 		Enabled:true,Host:"127.0.0.1",Port:port,Security:"none",
-		SenderEmail:"team@example.test",
+		SenderEmail:"team@example.test",BaseURL:"https://rustdesk.example.test",
 	});err!=nil{t.Fatal(err)}
 	return received
+}
+
+func oneAddressLink(t *testing.T,received <-chan string) string {
+	t.Helper()
+	var body string
+	select { case body=<-received: case <-time.After(5*time.Second): t.Fatal("address link was not delivered") }
+	captured:=mailtest.Read(t,body)
+	match:=regexp.MustCompile(`https://[^\s]+/_admin/#/email-address\?token=[A-Za-z0-9._-]+`).FindString(captured.Plain)
+	u,err:=url.Parse(match)
+	if err!=nil||u==nil||u.Hostname()==""||captured.Subject!="RustDesk 邮箱确认"||!strings.Contains(captured.HTML,"24 小时") { t.Fatal("missing address link or expiry") }
+	v,err:=url.ParseQuery(strings.TrimPrefix(u.Fragment,"/email-address?"))
+	if err!=nil||v.Get("token")==""{t.Fatal("missing address link token")}
+	return v.Get("token")
 }
 
 func TestEmailLoginEnrollmentAndVerification(t *testing.T){
@@ -59,16 +77,13 @@ func TestEmailLoginEnrollmentAndVerification(t *testing.T){
 	if err!=nil||initial.Enabled{t.Fatalf("email login must be opt-in: %+v %v",initial,err)}
 	if enabled,err:=EmailLoginEnabled(user.Id,user.Email);err!=nil||enabled{t.Fatal("email verification unexpectedly enabled")}
 	received:=setUpEmailSMTP(t)
-	enrollment,err:=BeginEmailVerification(user.Id)
-	if err!=nil{t.Fatal(err)}
-	code:=oneTimeEmailCode(t,received)
-	if err:=ConfirmEmailVerification(user.Id,enrollment,"wrong!");err==nil{
-		t.Fatal("invalid email code accepted")
-	}
-	if err:=ConfirmEmailVerification(user.Id,enrollment,code);err!=nil{t.Fatal(err)}
-	if err:=ConfirmEmailVerification(user.Id,enrollment,code);err==nil{
-		t.Fatal("enrollment code was reused")
-	}
+	if err:=SendAddressVerification(user.Id,"","");err!=nil{t.Fatal(err)}
+	enrollment:=oneAddressLink(t,received)
+	var count int64
+	if err:=DB.Model(&model.EmailCodeChallenge{}).Count(&count).Error;err!=nil||count!=0 { t.Fatal("address link created a challenge row") }
+	if _,_,err:=ConfirmAddressVerification(user.Id,enrollment+"x");err==nil{t.Fatal("tampered address link accepted")}
+	if _,_,err:=ConfirmAddressVerification(user.Id,enrollment);err!=nil{t.Fatal(err)}
+	if _,_,err:=ConfirmAddressVerification(user.Id,enrollment);err==nil{t.Fatal("enrollment link was reused")}
 	status,err:=GetEmailVerificationStatus(user.Id)
 	if err!=nil||!status.Enabled||status.Email!=user.Email||!status.MailConfigured{
 		t.Fatalf("confirmed email verification status incorrect: %+v %v",status,err)
@@ -98,15 +113,17 @@ func TestEmailLoginRespectsAccountEmailChangesAndRateLimits(t *testing.T) {
 	user,cleanup:=prepareEmailVerification(t)
 	defer cleanup()
 	received:=setUpEmailSMTP(t)
-	secret,err:=BeginEmailVerification(user.Id)
-	if err!=nil{t.Fatal(err)}
-	code:=oneTimeEmailCode(t,received)
+	if err:=SendAddressVerification(user.Id,"","");err!=nil{t.Fatal(err)}
+	secret:=oneAddressLink(t,received)
 	if err:=DB.Model(user).Update("email","changed@example.test").Error;err!=nil{t.Fatal(err)}
-	if err:=ConfirmEmailVerification(user.Id,secret,code);err==nil{
-		t.Fatal("previous email address could enable current account")
-	}
+	if _,_,err:=ConfirmAddressVerification(user.Id,secret);err==nil{t.Fatal("previous address link accepted")}
 	if err:=DB.Model(user).Update("email","member@example.test").Error;err!=nil{t.Fatal(err)}
-	if err:=ConfirmEmailVerification(user.Id,secret,code);err!=nil{t.Fatal(err)}
+	if err:=DisableEmailVerification(user.Id);err!=nil{t.Fatal(err)}
+	if _,_,err:=ConfirmAddressVerification(user.Id,secret);err==nil{t.Fatal("disabled enrollment link remained valid")}
+	received=setUpEmailSMTP(t)
+	if err:=SendAddressVerification(user.Id,"","");err!=nil{t.Fatal(err)}
+	fresh:=oneAddressLink(t,received)
+	if _,_,err:=ConfirmAddressVerification(user.Id,fresh);err!=nil{t.Fatal(err)}
 	user.Email="member@example.test"
 	if enabled,err:=EmailLoginEnabled(user.Id,"changed@example.test");err!=nil||enabled{
 		t.Fatal("old verification still applies to changed email")

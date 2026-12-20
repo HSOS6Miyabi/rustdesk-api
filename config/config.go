@@ -40,7 +40,6 @@ type Config struct {
 	App        App
 	Admin      Admin
 	Gorm       Gorm
-	Mysql      Mysql
 	Postgresql Postgresql
 	Gin        Gin
 	Logger     Logger
