@@ -1,0 +1,34 @@
+name: Audit compact typed storage in disposable TimescaleDB
+on:
+  pull_request:
+    paths:
+      - .github/workflows/verify-structured-audit-storage.yml
+      - scripts/verify_structured_audit_storage.sql
+permissions:
+  contents: read
+jobs:
+  isolated-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      fixture:
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
+        env:
+          POSTGRES_USER: rustdesk
+          POSTGRES_PASSWORD: synthetic-fixture-only
+          POSTGRES_DB: rd_shape_fixture
+          TIMESCALEDB_TELEMETRY: "off"
+        options: >-
+          --health-cmd "pg_isready -U rustdesk -d rd_shape_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prove layout, label parity and restricted views without changing application schema
+        shell: bash
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.fixture.id }}
+        run: |
+          [[ "$FIXTURE_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          docker exec -i "$FIXTURE_CONTAINER" psql -Xw -v ON_ERROR_STOP=1 -U rustdesk -d rd_shape_fixture < scripts/verify_structured_audit_storage.sql
