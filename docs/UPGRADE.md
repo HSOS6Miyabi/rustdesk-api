@@ -348,3 +348,7 @@ Docker 部署使用 `ghcr.io/hsos6miyabi/rustdesk-api:v3.0.0-api.107`，并将 `
 ### 可选：邮箱查找索引（PostgreSQL / TimescaleDB）
 
 完成数据库迁移后，可用应用数据库所有者执行 `psql -X -v ON_ERROR_STOP=1 -f scripts/post_294_normalized_email_index.sql`。请先连接 RustDesk API 使用的数据库，并保持自动提交；不要在事务中或多个实例并行执行。脚本只添加非唯一表达式索引，不修改邮箱、账户关联或权限，也不改动启动流程。如果并发建索引被中断，脚本会报无效索引；请由数据库管理员核实后清理无效索引，再重新执行。
+
+## 草稿验证：数据库版本 295
+
+仅进行安装包校验值二进制迁移试验；成功前不得用于部署，最终迁移编号需随其他变更重新确认。详见 [校验值存储与升级](CLIENT_BUILD_DIGEST_STORAGE.md)。
