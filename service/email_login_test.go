@@ -47,7 +47,7 @@ func oneTimeEmailCode(t *testing.T,received <-chan string)string{
 func setUpEmailSMTP(t *testing.T)(<-chan string){
 	t.Helper()
 	oldJWT := Jwt
-	Jwt = &jwt.Jwt{Key: "synthetic-key-at-least-32-bytes-long"}
+	Jwt = &jwt.Jwt{Key: []byte("synthetic-key-at-least-32-bytes-long")}
 	t.Cleanup(func(){ Jwt = oldJWT })
 	port,received:=startMockSMTP(t)
 	if _,err:=SaveMailSettings(MailSettingsInput{
