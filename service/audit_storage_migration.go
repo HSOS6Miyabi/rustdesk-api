@@ -53,9 +53,9 @@ func EnsureTypedAuditConstraints(db *gorm.DB) error {
 	for _, s := range []string{
 		"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='audit_conns'::regclass AND conname='rd_audit_action_code') THEN ALTER TABLE audit_conns ADD CONSTRAINT rd_audit_action_code CHECK (action IN (0,1,2)); END IF; END $$",
 		"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='login_logs'::regclass AND conname='rd_login_ip_host') THEN ALTER TABLE login_logs ADD CONSTRAINT rd_login_ip_host CHECK (ip IS NULL OR masklen(ip)=CASE family(ip) WHEN 4 THEN 32 ELSE 128 END); END IF; END $$",
-		"CREATE OR REPLACE VIEW audit_conn_action_readable WITH (security_invoker=true) AS SELECT id,action AS action_code,CASE action WHEN 0 THEN '' WHEN 1 THEN 'new' WHEN 2 THEN 'close' END AS action FROM audit_conns",
+		"CREATE OR REPLACE VIEW audit_conn_action_readable WITH (security_invoker=true) AS SELECT id,action AS action_code,CASE action WHEN 0 THEN '' WHEN 1 THEN 'new' WHEN 2 THEN 'close' END AS action FROM audit_conns UNION ALL SELECT NULL::bigint,NULL::smallint,NULL::text WHERE false",
 		"REVOKE ALL ON audit_conn_action_readable FROM PUBLIC",
-		"CREATE OR REPLACE VIEW login_ip_readable WITH (security_invoker=true) AS SELECT id,ip AS host_address,COALESCE(ip_display_override,host(ip)) AS ip FROM login_logs",
+		"CREATE OR REPLACE VIEW login_ip_readable WITH (security_invoker=true) AS SELECT id,ip AS host_address,COALESCE(ip_display_override,host(ip)) AS ip FROM login_logs UNION ALL SELECT NULL::bigint,NULL::inet,NULL::text WHERE false",
 		"REVOKE ALL ON login_ip_readable FROM PUBLIC",
 	} {
 		if err := db.Exec(s).Error; err != nil { return err }

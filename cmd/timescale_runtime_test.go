@@ -174,6 +174,9 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 	var label string
 	must(db.Raw("SELECT action FROM audit_conn_action_readable WHERE id=481").Scan(&label))
 	if label != "close" { t.Fatal("incorrect read-only action label") }
+	var writableViews int64
+	must(db.Raw("SELECT count(*) FROM information_schema.views WHERE table_schema=current_schema() AND table_name IN ('audit_conn_action_readable','login_ip_readable') AND is_updatable<>'NO'").Scan(&writableViews))
+	if writableViews != 0 { t.Fatal("reporter projection is updatable") }
 	if err:=db.Exec("UPDATE audit_conns SET action=9 WHERE id=481").Error;err==nil { t.Fatal("unknown action accepted") }
 	if err:=db.Exec("UPDATE login_logs SET ip='192.0.2.0/24' WHERE id=501").Error;err==nil { t.Fatal("network stored in host field") }
 	newUser := model.User{Username: "fixture-next-id"}

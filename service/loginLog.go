@@ -48,8 +48,7 @@ func (us *LoginLogService) BatchDelete(ids []uint) error {
 }
 
 func (us *LoginLogService) SoftDelete(l *model.LoginLog) error {
-	l.IsDeleted = model.IsDeletedYes
-	return us.Update(l)
+	return DB.Model(l).UpdateColumn("is_deleted", model.IsDeletedYes).Error
 }
 
 func (us *LoginLogService) BatchSoftDelete(uid uint, ids []uint) error {

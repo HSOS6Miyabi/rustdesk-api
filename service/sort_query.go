@@ -23,6 +23,7 @@ func ApplyColumnSort(tx *gorm.DB, key, direction string) *gorm.DB {
  }
  field:=stmt.Schema.LookUpField(key)
  if field==nil || field.DBName=="" || !field.Readable {return tx}
+ if stmt.Schema.Table=="login_logs" && field.DBName=="ip_display_override" {return tx}
  if tx.Dialector.Name()=="postgres" {
   switch {
   case stmt.Schema.Table=="audit_conns" && field.DBName=="action":
