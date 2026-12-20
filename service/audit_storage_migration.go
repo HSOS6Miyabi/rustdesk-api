@@ -29,7 +29,7 @@ func MigrateTypedAuditColumns(db *gorm.DB) error {
 			var stop bool
 			if err := db.Raw("SELECT (SELECT count(*) FROM (SELECT 1 FROM audit_conns LIMIT 100001) t)>100000 OR EXISTS(SELECT 1 FROM audit_conns WHERE action IS NULL OR action NOT IN ('','new','close'))").Scan(&stop).Error; err != nil { return err }
 			if stop { return fmt.Errorf("connection audit requires a DBA migration: more than 100000 rows or unknown historical actions") }
-			if err := db.Exec("ALTER TABLE audit_conns ALTER COLUMN action DROP DEFAULT, ALTER COLUMN action TYPE smallint USING (CASE action WHEN '' THEN 0 WHEN 'new' THEN 1 WHEN 'close' THEN 2 END)").Error; err != nil { return err }
+			if err := db.Exec("ALTER TABLE audit_conns ALTER COLUMN action DROP DEFAULT, ALTER COLUMN action TYPE smallint USING (CASE action WHEN '' THEN 0 WHEN 'new' THEN 1 WHEN 'close' THEN 2 END), ALTER COLUMN action SET DEFAULT 0").Error; err != nil { return err }
 		case "login_logs":
 			if c.DataType == "inet" { continue }
 			if c.DataType != "text" && c.DataType != "character varying" { return fmt.Errorf("unexpected login IP column type") }

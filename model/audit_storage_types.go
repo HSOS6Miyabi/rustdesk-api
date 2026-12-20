@@ -37,6 +37,7 @@ func (AuditAction) GormDBDataType(db *gorm.DB, _ *schema.Field) string {
 }
 
 func (a AuditAction) GormValue(_ context.Context, db *gorm.DB) clause.Expr {
+	if a == "0" { a = "" }
 	if db.Dialector.Name() != "postgres" {
 		return clause.Expr{SQL: "?", Vars: []interface{}{string(a)}}
 	}

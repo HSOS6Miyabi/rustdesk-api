@@ -124,7 +124,7 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 	must(db.Create(&model.Version{Version: DatabaseVersion - 1}))
 	must(db.Exec("ALTER TABLE users DROP COLUMN ldap_identity, DROP COLUMN legacy_login_name"))
 	// Exact legacy text preimages; exercise the native application migrator.
-	must(db.Exec("ALTER TABLE audit_conns ALTER COLUMN action TYPE text USING action::text"))
+	must(db.Exec("ALTER TABLE audit_conns ALTER COLUMN action DROP DEFAULT, ALTER COLUMN action TYPE text USING action::text"))
 	must(db.Exec("UPDATE audit_conns SET action='close' WHERE id=481"))
 	must(db.Exec("ALTER TABLE login_logs ALTER COLUMN ip TYPE text USING host(ip)"))
 	must(db.Exec("INSERT INTO login_logs(id,user_id,ip) VALUES (501,503,'192.0.2.10'),(502,503,'2001:0DB8::1'),(503,503,''),(504,503,'legacy-label'),(505,503,NULL)"))
