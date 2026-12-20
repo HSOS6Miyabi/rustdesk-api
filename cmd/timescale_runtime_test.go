@@ -132,6 +132,12 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 	must(db.Raw("SELECT action FROM audit_conns WHERE id=481").Scan(&legacyAction))
 	if legacyAction != "unrecognized legacy action" { t.Fatal("migration failure altered the historical value") }
 	must(db.Exec("UPDATE audit_conns SET action='close' WHERE id=481"))
+	must(db.Exec(`ALTER TABLE audit_conns ALTER COLUMN action TYPE text COLLATE "C" USING action::text`))
+	if err:=migrateRuntimeDatabase(db);err==nil || !strings.Contains(err.Error(),"unsupported lexical collation"){t.Fatal("explicit action collation was not refused")}
+	must(db.Raw("SELECT action FROM audit_conns WHERE id=481").Scan(&legacyAction))
+	if legacyAction!="close"{t.Fatal("collation rejection changed action")}
+	must(db.Exec(`ALTER TABLE audit_conns ALTER COLUMN action TYPE text COLLATE "default" USING action::text`))
+	must(db.Exec("INSERT INTO audit_conns(id,peer_id,action) VALUES (482,'fixture-device','new'),(483,'fixture-device',''),(484,'fixture-device','new')"))
 	must(db.Exec("INSERT INTO login_logs(id,user_id,ip) VALUES (501,503,'192.0.2.10'),(502,503,'2001:0DB8::1'),(503,503,''),(504,503,'legacy-label'),(505,503,NULL)"))
 
 	must(db.Exec("SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence('users','id'), 600)"))
@@ -163,9 +169,15 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 		}
 	}
 	var cats []model.AuditConn
-	must(db.Model(&model.AuditConn{}).Where("action = ?", int16(2)).Scopes(service.SortScope("action", "desc")).Find(&cats))
+	must(db.Model(&model.AuditConn{}).Where("action = ?", int16(1)).Scopes(service.SortScope("action", "desc")).Find(&cats))
 	if len(cats) != 1 || cats[0].Id != 481 || cats[0].Action != model.AuditActionClose {
 		t.Fatal("numeric action lookup or original wire label changed")
+	}
+	for direction,want:=range map[string][]uint{"asc":{483,481,482,484},"desc":{482,484,481,483}}{
+		var ids []uint
+		must(db.Model(&model.AuditConn{}).Scopes(service.SortScope("action",direction)).Pluck("id",&ids))
+		if len(ids)!=len(want){t.Fatal("missing actions")}
+		for i:=range want{if ids[i]!=want[i]{t.Fatal("native action sort changed lexical order or stable tie-break")}}
 	}
 	var logs []model.LoginLog
 	must(db.Model(&model.LoginLog{}).Scopes(service.SortScope("ip", "asc")).Find(&logs))

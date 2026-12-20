@@ -9,7 +9,7 @@ INSERT INTO old_hot SELECT i,CASE WHEN i%5=0 THEN 1 ELSE i%91+2 END,i%157+2,'pee
  '192.0.2.'||(1+i%253),timestamp '2026-10-01'+i*interval '1 second','fixture note',CASE i%11 WHEN 0 THEN '' WHEN 1 THEN 'close' ELSE 'new' END
  FROM generate_series(1,150000) i;
 INSERT INTO new_hot SELECT id,from_user_id,to_user_id,peer_id,conn_id,ip,created_at,note,
- CASE action WHEN '' THEN 0 WHEN 'new' THEN 1 WHEN 'close' THEN 2 END FROM old_hot;
+ CASE action WHEN '' THEN 0 WHEN 'close' THEN 1 WHEN 'new' THEN 2 END FROM old_hot;
 CREATE INDEX ON old_hot (from_user_id);
 CREATE INDEX ON new_hot (from_user_id);
 CREATE INDEX ON old_hot (to_user_id);
@@ -18,22 +18,22 @@ CREATE INDEX ON old_hot (peer_id,conn_id);
 CREATE INDEX ON new_hot (peer_id,conn_id);
 VACUUM ANALYZE old_hot,new_hot;
 CREATE VIEW decoded WITH (security_invoker=true) AS SELECT id,from_user_id,to_user_id,peer_id,conn_id,ip,created_at,note,
- CASE action WHEN 0 THEN '' WHEN 1 THEN 'new' WHEN 2 THEN 'close' END AS action FROM new_hot;
+ CASE action WHEN 0 THEN '' WHEN 1 THEN 'close' WHEN 2 THEN 'new' END AS action FROM new_hot;
 DO $$ BEGIN
  IF EXISTS ((SELECT * FROM old_hot EXCEPT SELECT * FROM decoded) UNION ALL (SELECT * FROM decoded EXCEPT SELECT * FROM old_hot)) THEN RAISE EXCEPTION 'action-only row labels differ'; END IF;
  IF (SELECT array(SELECT id FROM old_hot WHERE from_user_id=1 ORDER BY action,id LIMIT 50))
-  IS DISTINCT FROM (SELECT array(SELECT id FROM new_hot WHERE from_user_id=1 ORDER BY CASE action WHEN 0 THEN '' WHEN 1 THEN 'new' WHEN 2 THEN 'close' END,id LIMIT 50))
+  IS DISTINCT FROM (SELECT array(SELECT id FROM new_hot WHERE from_user_id=1 ORDER BY action,id LIMIT 50))
  THEN RAISE EXCEPTION 'action lexical order differs'; END IF;
 END $$;
 SELECT 'action_only_old_bytes',pg_total_relation_size('old_hot') UNION ALL SELECT 'action_only_new_bytes',pg_total_relation_size('new_hot');
 PREPARE old_latest(bigint) AS SELECT id,action,ip FROM old_hot WHERE from_user_id=$1 OR to_user_id=$1 ORDER BY id DESC LIMIT 50;
 PREPARE new_latest(bigint) AS SELECT id,action,ip FROM new_hot WHERE from_user_id=$1 OR to_user_id=$1 ORDER BY id DESC LIMIT 50;
 PREPARE old_csv(bigint,text) AS SELECT id,peer_id,note FROM old_hot WHERE from_user_id=$1 AND peer_id LIKE $2 AND action='close' ORDER BY id DESC LIMIT 10000;
-PREPARE new_csv(bigint,text) AS SELECT id,peer_id,note FROM new_hot WHERE from_user_id=$1 AND peer_id LIKE $2 AND action=2 ORDER BY id DESC LIMIT 10000;
+PREPARE new_csv(bigint,text) AS SELECT id,peer_id,note FROM new_hot WHERE from_user_id=$1 AND peer_id LIKE $2 AND action=1 ORDER BY id DESC LIMIT 10000;
 PREPARE old_sorted(bigint) AS SELECT id,action FROM old_hot WHERE from_user_id=$1 ORDER BY action,id LIMIT 50;
-PREPARE new_sorted(bigint) AS SELECT id,action FROM new_hot WHERE from_user_id=$1 ORDER BY CASE action WHEN 0 THEN '' WHEN 1 THEN 'new' WHEN 2 THEN 'close' END,id LIMIT 50;
+PREPARE new_sorted(bigint) AS SELECT id,action FROM new_hot WHERE from_user_id=$1 ORDER BY action,id LIMIT 50;
 PREPARE old_insert(bigint) AS INSERT INTO old_hot VALUES($1,1,2,'peer-50',50,'192.0.2.1',now(),'fixture note','new');
-PREPARE new_insert(bigint) AS INSERT INTO new_hot VALUES($1,1,2,'peer-50',50,'192.0.2.1',now(),'fixture note',1);
+PREPARE new_insert(bigint) AS INSERT INTO new_hot VALUES($1,1,2,'peer-50',50,'192.0.2.1',now(),'fixture note',2);
 CREATE TEMP TABLE duration(kind text,variant text,ms double precision);
 DO $$
 DECLARE i integer; k text; v text; args text; t timestamptz;

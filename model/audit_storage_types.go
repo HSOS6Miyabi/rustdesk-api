@@ -17,9 +17,9 @@ func AuditActionCode(s string) (int16, bool) {
 	switch s {
 	case "":
 		return 0, true
-	case AuditActionNew:
-		return 1, true
 	case AuditActionClose:
+		return 1, true
+	case AuditActionNew:
 		return 2, true
 	}
 	return 0, false
@@ -69,9 +69,9 @@ func (a *AuditAction) Scan(data interface{}) error {
 	case "0":
 		raw = ""
 	case "1":
-		raw = AuditActionNew
-	case "2":
 		raw = AuditActionClose
+	case "2":
+		raw = AuditActionNew
 	}
 	if _, ok := AuditActionCode(raw); !ok {
 		return fmt.Errorf("invalid stored audit action")
@@ -79,5 +79,3 @@ func (a *AuditAction) Scan(data interface{}) error {
 	*a = AuditAction(raw)
 	return nil
 }
-
-const AuditActionLabelSQL = "CASE audit_conns.action WHEN 0 THEN '' WHEN 1 THEN 'new' WHEN 2 THEN 'close' END"

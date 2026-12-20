@@ -3,8 +3,6 @@ package service
 import (
  "strings"
 
- "github.com/lejianwen/rustdesk-api/v2/model"
-
  "gorm.io/gorm"
  "gorm.io/gorm/clause"
 )
@@ -23,12 +21,6 @@ func ApplyColumnSort(tx *gorm.DB, key, direction string) *gorm.DB {
  }
  field:=stmt.Schema.LookUpField(key)
  if field==nil || field.DBName=="" || !field.Readable {return tx}
- if tx.Dialector.Name()=="postgres" {
-  switch {
-  case stmt.Schema.Table=="audit_conns" && field.DBName=="action":
-   return ApplyComputedSort(tx,model.AuditActionLabelSQL,nil,direction,"audit_conns.id")
-  }
- }
  desc:=direction=="desc"
  sortColumns:=[]clause.OrderByColumn{{
   Column:clause.Column{Table:clause.CurrentTable,Name:field.DBName},
