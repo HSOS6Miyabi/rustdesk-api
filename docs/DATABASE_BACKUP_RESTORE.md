@@ -1,20 +1,20 @@
 # RustDesk API 数据库备份与恢复
 
-适用范围：RustDesk API 数据库迁移版本 **292、293**，使用 SQLite、MySQL 或 PostgreSQL。文中示例可以用于准备独立测试环境，生产环境恢复应在维护时间进行，并先核对自己的数据库地址、账户及备份路径。
+当前 RustDesk API 数据库迁移版本为 **294**。API 运行数据库仅支持已启用 TimescaleDB 的 PostgreSQL，配置键仍为 `gorm.type: postgresql`。版本 292、293 的旧 SQLite、MySQL 和普通 PostgreSQL 备份可以作为离线迁移来源，不能直接用于启动新版 API。恢复前先确认各实例的 PostgreSQL 主版本、TimescaleDB 版本、数据库名和备份路径。
 
 需要同时保存 API 数据、RustDesk Server 身份密钥，以及客户端安装文件；只保存数据库可能导致安装文件记录与实际文件不一致。
 
 ## 操作前检查
 
 1. 记录当前正在运行的 API 与 Server 版本。API 与 Server 应使用相互兼容的正式版本，并分别核对已发布的镜像或可执行文件。
-2. 查看配置文件中的 `gorm.type`，确认实际数据库为 `sqlite`、`mysql` 或 `postgresql`。
+2. 查看实际生效的 `gorm.type` 和数据库连接设置。新版必须是 `postgresql` 且目标库的 `pg_extension` 存在 `timescaledb`；若仍在旧实例上，先确认来源类型。
 3. 准备只有管理员能读取的备份目录，确认可用空间大于数据库及安装文件的大小。
 4. 将 `conf` 配置文件及实际设置的环境变量保存在安全位置。邮件服务启用时尤其需要保存 `RUSTDESK_API_MAIL_ENCRYPTION_KEY`；密码、数据库连接信息和内部通信密钥不得上传 GitHub。
 5. 按数据库类型备份；随后在单独的数据库或独立主机上恢复，检查记录后再进行正式升级。
 
 数据库版本 293 在升级时检查数据库表、字段与索引，缺少的内容由程序自动补齐。短期认证请求与当前账户凭据关联；升级前已签发的恢复链接和未完成的双重认证请求需要重新发起。数据库版本 291 新增的 Passkey 凭证、账户句柄和短期认证请求表仍随用户数据一起备份。请同时备份日志归档文件及邮件、推送所需的加密密钥；在恢复后的独立环境中检查登录、管理员操作和日志保存期限。
 
-## SQLite
+## 旧版 SQLite：仅作为离线迁移来源
 
 SQLite 默认数据库为 API 工作目录下的 `data/rustdeskapi.db`，Docker 部署通常对应容器内 `/app/data/rustdeskapi.db`。
 
@@ -40,9 +40,9 @@ sha256sum "$HOME/rustdesk-backup/rustdeskapi.db"
 
 以上路径是假设当前位于 API 工作目录的示例。若数据库挂载在其他位置，请使用实际宿主机路径。备份时若存在 `-wal` 或 `-shm` 文件，应确认服务已经完全退出，避免在未同步的数据上创建副本。
 
-恢复演练时将备份文件复制到独立测试目录，再让测试版 API 使用该目录，检查管理员账户、设备数量、历史审计和版本迁移。执行前不要覆盖原有正式数据库。
+恢复演练时将备份文件复制到独立测试目录，用 [离线转换说明](DATABASE_MIGRATION_TO_POSTGRES.md) 导入已启用 TimescaleDB 的空库，再用新版 API 核对管理员账户、设备数量、历史审计和版本迁移。不要覆盖原有数据库。
 
-## MySQL 8.4
+## 旧版 MySQL 8.4：仅作为离线迁移来源
 
 先确认数据库名、服务器地址和具有备份权限的数据库账户。下面以数据库名 `rustdesk_api` 为例。执行时使用数据库客户端的安全密码提示。
 
@@ -63,26 +63,36 @@ mysql --host=127.0.0.1 --user=rustdesk rustdesk_api_restore \
   < "$HOME/rustdesk-backup/mysql-rustdesk.sql"
 ```
 
-备份账号需要读取目标表的权限；恢复账号需要创建表、索引及写入数据的权限。上述命令中的数据库名和账户应按实际情况修改。用于恢复测试的新数据库必须与正式数据库分开。
+备份账号需要读取目标表的权限；恢复账号需要创建表、索引及写入数据的权限。上述命令中的数据库名和账户应按实际情况修改。用于恢复测试的新数据库必须与正式数据库分开。这里恢复的是旧来源；接入新版 API 前须按 [离线转换说明](DATABASE_MIGRATION_TO_POSTGRES.md) 导入 TimescaleDB。
 
-## PostgreSQL 16
+## TimescaleDB：版本 294 的逻辑备份与恢复
 
-使用 `pg_dump` 保存数据库，再在独立测试环境用 `pg_restore` 导入：
+源端使用 `pg_dump` 的自定义归档格式。演练目标应是独立空库，先在目标服务器安装与其 PostgreSQL 主版本匹配的 TimescaleDB，并使目标扩展版本与源端一致。使用同主版本或兼容的 PostgreSQL 客户端工具；完成恢复验证后，再按供应商支持的路径单独升级。示例用两个预先配置的 PostgreSQL 服务名，分别指定源和测试目标的主机、TLS 与操作账号；不要把密码放进命令行或仓库。
 
 ```bash
+set -e
+umask 077
 mkdir -p "$HOME/rustdesk-backup"
-pg_dump --host=127.0.0.1 --port=5432 --username=rustdesk \
-  --no-owner --no-acl --format=custom \
-  --file="$HOME/rustdesk-backup/postgres-rustdesk.dump" rustdesk_api
-test -s "$HOME/rustdesk-backup/postgres-rustdesk.dump"
+dump="$HOME/rustdesk-backup/rustdesk-api.dump"
+PGSERVICE=rustdesk_backup_source pg_dump --format=custom \
+  --file="$dump" --dbname=rustdesk_api
+test -s "$dump"
+pg_restore --list "$dump" > "$dump.list"
 
-createdb --host=127.0.0.1 --port=5432 --username=rustdesk rustdesk_api_restore
-pg_restore --host=127.0.0.1 --port=5432 --username=rustdesk \
-  --no-owner --no-acl --exit-on-error \
-  --dbname=rustdesk_api_restore "$HOME/rustdesk-backup/postgres-rustdesk.dump"
+export PGSERVICE=rustdesk_restore_fixture
+createdb --template=template0 rustdesk_api_restore
+psql -X -v ON_ERROR_STOP=1 --dbname=rustdesk_api_restore \
+  -c 'CREATE EXTENSION IF NOT EXISTS timescaledb' \
+  -c 'SELECT timescaledb_pre_restore()'
+pg_restore --no-owner --no-acl --exit-on-error \
+  --dbname=rustdesk_api_restore "$dump"
+psql -X -v ON_ERROR_STOP=1 --dbname=rustdesk_api_restore \
+  -c 'SELECT timescaledb_post_restore()' \
+  -c "SELECT extversion FROM pg_extension WHERE extname='timescaledb'" \
+  -c 'SELECT max(version) FROM versions'
 ```
 
-上述恢复命令要求目标数据库为空，并且当前用户具备相应权限。如果使用外部数据库服务商，应按服务商要求提供 TLS 连接设置。
+需要能建立数据库和扩展、运行恢复函数并还原对象的账号。不要并行运行 `pg_restore -j`。恢复失败时不要让 API 连接不完整的目标库；由数据库管理员处理测试库恢复状态与失败原因，重新在空库演练。示例不保留源对象所有者和授权；若恢复操作账号与 API 运行账号不同，须核对并按原有访问边界配置应用对象、序列及所有者所需权限，再以实际 API 角色验证版本 294 的启动与幂等迁移。未启用 TimescaleDB 的旧 PostgreSQL 备份仍应先恢复到已启用扩展的目标，并执行 [升级检查](UPGRADE.md)。参见 [TimescaleDB 官方逻辑备份与恢复](https://www.tigerdata.com/docs/deploy/self-hosted/backup-and-restore/logical-backup)。
 
 ## 还需保存的文件
 
@@ -108,7 +118,7 @@ pg_restore --host=127.0.0.1 --port=5432 --username=rustdesk \
 
 自动化恢复测试由 `service/database_restore_test.go`、`service/database_multi_driver_test.go`、`scripts/test_database_restore.sh` 和 `.github/workflows/verify-database-upgrades.yml` 组成。GitHub Actions 使用一次性数据库进行测试，不会访问实际部署环境。
 
-**正式升级前应另行完成真实备份恢复演练。** 完成后再安排新版本切换；正式发行版 `v3.0.0-api.107` 已包含此数据库结构，升级前仍需完成业务数据库备份恢复演练。
+**正式升级前应另行完成真实备份恢复演练。** 完成后再安排新版本切换；只有确认实际构建使用数据库版本 294 并通过上述检查后，再启用恢复后的服务。
 
 ## 设置中心的数据备份
 
