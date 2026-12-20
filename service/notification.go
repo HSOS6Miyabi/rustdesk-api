@@ -165,7 +165,7 @@ func RetryNotification(id uint) error {
 	if id == 0 { return errors.New("invalid notification ID") }
 	r := DB.Model(&model.NotificationDelivery{}).
 		Where("id = ? AND status = ?", id, "failed").
-		Updates(map[string]interface{}{"status": "pending", "next_attempt_at": time.Now().Unix(), "attempts": 0, "last_error": ""})
+		Updates(map[string]interface{}{"status": "pending", "next_attempt_at": time.Now().Unix(), "attempts": 0, "last_error": "", "last_error_code": nil})
 	if r.Error != nil { return r.Error }
 	if r.RowsAffected == 0 { return errors.New("delivery is not eligible for retry") }
 	wakeNotificationDelivery()
@@ -203,8 +203,10 @@ func processNotificationQueueContext(ctx context.Context, limit int) (int, error
 			values["status"] = "sent"
 			values["sent_at"] = time.Now().Unix()
 			values["last_error"] = ""
+			values["last_error_code"] = nil
 		} else {
-			values["last_error"] = utils.BoundedUTF8Text(sendErr.Error(), 500)
+			values["last_error"] = safeDeliveryError(sendErr)
+			values["last_error_code"] = deliveryReason(sendErr)
 			if row.Attempts+1 >= 3 { values["status"] = "failed" } else {
 				values["status"] = "retry"
 				values["next_attempt_at"] = time.Now().Unix() + int64(60*(row.Attempts+1))

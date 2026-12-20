@@ -120,6 +120,10 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 	must(db.Create(&model.Peer{RowId: 615, Id: "fixture-device", Uuid: "fixture-uuid", UserId: 503, GroupId: 31}))
 	must(db.Create(&model.GroupMembership{GroupId: 31, UserId: 503, GroupRole: model.GroupRoleAdmin}))
 	must(db.Create(&model.AuditConn{IdModel: model.IdModel{Id: 481}, PeerId: "fixture-device", FromUserId: 503, ConnId: 29}))
+	must(db.Create(&model.PushDelivery{IdModel:model.IdModel{Id:701},ChannelId:22,UserId:503,EventType:"fixture",EventKey:"push-fixture",Status:"failed",LastError:"opaque historical diagnostic"}))
+	must(db.Create(&model.NotificationDelivery{IdModel:model.IdModel{Id:702},EventType:"fixture",EventKey:"smtp-fixture",Recipient:"fixture@example.test",Status:"failed",LastError:"opaque historical SMTP reply"}))
+	must(db.Exec("ALTER TABLE push_deliveries DROP COLUMN last_error_code"))
+	must(db.Exec("ALTER TABLE notification_deliveries DROP COLUMN last_error_code"))
 	must(db.Create(&model.Version{Version: DatabaseVersion - 1}))
 	must(db.Exec("ALTER TABLE users DROP COLUMN ldap_identity, DROP COLUMN legacy_login_name"))
 	must(db.Exec("SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence('users','id'), 600)"))
@@ -150,6 +154,21 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 			t.Fatal("historical account, session, devices, audit, ACL or migration replay changed unexpectedly")
 		}
 	}
+	var previous model.PushDelivery
+	must(db.Take(&previous,701))
+	if previous.LastErrorCode!=nil||previous.LastError!="opaque historical diagnostic"{t.Fatal("historical reason was guessed or altered")}
+	must(db.Exec("UPDATE push_deliveries SET last_error_code=1 WHERE id=701"))
+	must(db.Exec("UPDATE notification_deliveries SET last_error_code=7 WHERE id=702"))
+	for _,c:=range []struct{view,want string;id int}{
+		{"push_deliveries_reason_readable","dns",701},{"notification_deliveries_reason_readable","smtp_status",702},
+	}{
+		var label string
+		must(db.Raw("SELECT reason FROM "+c.view+" WHERE id=?",c.id).Scan(&label))
+		if label!=c.want{t.Fatal("incorrect reason from invoker view")}
+		if err:=db.Exec("UPDATE "+c.view+" SET last_error_code=9 WHERE id=?",c.id).Error;err==nil{t.Fatal("reason view is writeable")}
+	}
+	if err:=db.Exec("UPDATE push_deliveries SET last_error_code=999 WHERE id=701").Error;err==nil{t.Fatal("unknown reason stored")}
+	must(db.Exec("UPDATE push_deliveries SET last_error_code=NULL WHERE id=701"))
 	newUser := model.User{Username: "fixture-next-id"}
 	must(db.Create(&newUser))
 	if newUser.Id != 601 {
