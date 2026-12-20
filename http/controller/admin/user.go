@@ -444,7 +444,7 @@ func (ct *User) Register(c *gin.Context) {
 		UserId: u.Id,
 		Client: model.LoginLogClientWebAdmin,
 		Uuid:   "",
-		Ip:     c.ClientIP(),
+		Ip:     model.LoginHostIP(c.ClientIP()),
 		Type:   model.LoginLogTypeAccount,
 	})
 	if ut == nil {

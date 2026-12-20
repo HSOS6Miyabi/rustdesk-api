@@ -62,7 +62,7 @@ func (ct *Login) Login(c *gin.Context) {
 		}
 		session:=service.AllService.UserService.Login(u,&model.LoginLog{
 			UserId:u.Id,Client:model.LoginLogClientWebAdmin,
-			Ip:clientIp,Type:model.LoginLogTypeAccount,Platform:f.Platform,
+			Ip:model.LoginHostIP(clientIp),Type:model.LoginLogTypeAccount,Platform:f.Platform,
 		})
 		if session == nil { response.Fail(c, 101, response.TranslateMsg(c, "LoginFailed")); return }
 		loginLimiter.RemoveAttempts(clientIp)
@@ -146,7 +146,7 @@ func (ct *Login) Login(c *gin.Context) {
 		UserId:   u.Id,
 		Client:   model.LoginLogClientWebAdmin,
 		Uuid:     "", //must be empty
-		Ip:       clientIp,
+		Ip:       model.LoginHostIP(clientIp),
 		Type:     model.LoginLogTypeAccount,
 		Platform: f.Platform,
 	})

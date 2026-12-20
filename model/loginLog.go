@@ -6,7 +6,7 @@ type LoginLog struct {
 	Client      string `json:"client"` //webadmin,webclient,app,
 	DeviceId    string `json:"device_id"`
 	Uuid        string `json:"uuid"`
-	Ip          string `json:"ip" gorm:"type:inet;serializer:login_ip_host"`
+	Ip          LoginHostIP `json:"ip" gorm:"serializer:login_ip_host"`
 	IPDisplayOverride *string `json:"-" gorm:"column:ip_display_override"`
 	Type        string `json:"type"`     //account,oauth
 	Platform    string `json:"platform"` //windows,linux,mac,android,ios

@@ -143,7 +143,7 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context, browser ...bool) (*model.User, 
 		Client:   v.DeviceType,
 		DeviceId: v.Id,
 		Uuid:     v.Uuid,
-		Ip:       c.ClientIP(),
+		Ip:       model.LoginHostIP(c.ClientIP()),
 		Type:     model.LoginLogTypeOauth,
 		Platform: v.DeviceOs,
 	})
@@ -356,7 +356,7 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 				UserId:   u.Id,
 				Client:   "webadmin",
 				Uuid:     "", //must be empty
-				Ip:       c.ClientIP(),
+				Ip:       model.LoginHostIP(c.ClientIP()),
 				Type:     model.LoginLogTypeOauth,
 				Platform: oauthService.DeviceOs,
 			})*/

@@ -61,7 +61,7 @@ func (l *Login) Login(c *gin.Context) {
 		if ref!=""{f.DeviceInfo.Type=model.LoginLogClientWeb}
 		session:=service.AllService.UserService.Login(user,&model.LoginLog{
 			UserId:user.Id,Client:f.DeviceInfo.Type,DeviceId:f.Id,
-			Uuid:f.Uuid,Ip:clientIp,Type:model.LoginLogTypeAccount,Platform:f.DeviceInfo.Os,
+			Uuid:f.Uuid,Ip:model.LoginHostIP(clientIp),Type:model.LoginLogTypeAccount,Platform:f.DeviceInfo.Os,
 		})
 		if session == nil { response.Error(c, response.TranslateMsg(c, "LoginFailed")); return }
 		loginLimiter.RemoveAttempts(clientIp)
@@ -132,7 +132,7 @@ func (l *Login) Login(c *gin.Context) {
 		Client:   f.DeviceInfo.Type,
 		DeviceId: f.Id,
 		Uuid:     f.Uuid,
-		Ip:       c.ClientIP(),
+		Ip:       model.LoginHostIP(c.ClientIP()),
 		Type:     model.LoginLogTypeAccount,
 		Platform: f.DeviceInfo.Os,
 	})

@@ -124,7 +124,7 @@ func (h *Passkey) LoginFinish(c *gin.Context){
     }
     session:=service.AllService.UserService.Login(user,&model.LoginLog{
         UserId:user.Id,Client:model.LoginLogClientWebAdmin,
-        Ip:c.ClientIP(),Type:"passkey",Platform:"web",
+        Ip:model.LoginHostIP(c.ClientIP()),Type:"passkey",Platform:"web",
     })
     if session == nil { response.Fail(c, 101, response.TranslateMsg(c, "LoginFailed")); return }
     responseLoginSuccess(c,user,session.Token)

@@ -84,6 +84,15 @@ func (a *AuditAction) Scan(data interface{}) error {
 
 const AuditActionLabelSQL = "CASE audit_conns.action WHEN 0 THEN '' WHEN 1 THEN 'new' WHEN 2 THEN 'close' END"
 
+// Other drivers are used only by the existing offline import/rehearsal fixtures.
+type LoginHostIP string
+
+func (LoginHostIP) GormDataType() string { return "string" }
+func (LoginHostIP) GormDBDataType(db *gorm.DB, _ *schema.Field) string {
+	if db.Dialector.Name() == "postgres" { return "inet" }
+	return "text"
+}
+
 type loginIPSerializer struct{}
 
 func init() { schema.RegisterSerializer("login_ip_host", loginIPSerializer{}) }
@@ -111,7 +120,8 @@ func (loginIPSerializer) Scan(ctx context.Context, field *schema.Field, dst refl
 }
 
 func (loginIPSerializer) Value(_ context.Context, _ *schema.Field, _ reflect.Value, value interface{}) (interface{}, error) {
-	s, _ := value.(string)
+	var s string
+	switch v := value.(type) { case LoginHostIP: s = string(v); case string: s=v }
 	a, err := netip.ParseAddr(s)
 	if err != nil || a.Zone() != "" {
 		return nil, nil
@@ -120,8 +130,8 @@ func (loginIPSerializer) Value(_ context.Context, _ *schema.Field, _ reflect.Val
 }
 
 func (l *LoginLog) BeforeCreate(_ *gorm.DB) error {
-	if a, err := netip.ParseAddr(l.Ip); err != nil || a.Zone() != "" || a.String() != l.Ip {
-		raw := l.Ip
+	if a, err := netip.ParseAddr(string(l.Ip)); err != nil || a.Zone() != "" || a.String() != string(l.Ip) {
+		raw := string(l.Ip)
 		l.IPDisplayOverride = &raw
 	}
 	return nil
@@ -129,7 +139,7 @@ func (l *LoginLog) BeforeCreate(_ *gorm.DB) error {
 
 func (l *LoginLog) AfterFind(_ *gorm.DB) error {
 	if l.IPDisplayOverride != nil {
-		l.Ip = *l.IPDisplayOverride
+		l.Ip = LoginHostIP(*l.IPDisplayOverride)
 	}
 	return nil
 }
