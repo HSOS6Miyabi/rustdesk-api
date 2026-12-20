@@ -126,7 +126,7 @@ test("Passkey enrollment, authenticated login, replay denial and revocation",asy
   try{
     await page.goto("http://localhost:"+port+"/_admin/#/profile",{waitUntil:"networkidle"});
     await page.getByRole("heading",{name:"个人设置"}).waitFor();
-    await page.getByRole("heading",{name:"通行密钥"}).waitFor();
+    await page.getByRole("heading",{name:"通行密钥",exact:true}).waitFor();
     const dimensions=await page.evaluate(()=>{
       const container=document.querySelector(".content").getBoundingClientRect();
       const profile=document.querySelector(".profile-summary").getBoundingClientRect();
