@@ -1,5 +1,12 @@
 # RustDesk OSS API 与 Server 完整实施台账
 
+### 最新正式部署与未上线数据库变更
+
+- API v3.0.0-api.158 已发布并启用邮箱地址签名确认；数据库由 294 迁移到 295，三项账户地址状态字段齐全。登录第二因素验证码、密码重置及撤权保持原流程。不使用逐链接数据库记录，验收未发真实邮件。
+- API v3.0.0-api.159 已原地上线，运行只支持启用 TimescaleDB 的 PostgreSQL；版本检查仍为 295，迁移台账记录数不变。保留原连接配置、TLS 策略与挂载。管理页和 WebClient 检查成功，匿名邮箱确认被拒绝。现场信令及中继继续 v1.1.17-api.26，没有重启。
+- 保留旧 SQLite 数据、密钥和离线导入能力作为历史数据迁移来源，不把旧 SQL 引擎作为在线兼容包。合并镜像后续须用官方不可变 API 摘要重新验收双架构。
+- 地址/动作字段的原布局仍在正式版中。摘要 BYTEA 与投递失败数字码的各自原生测试通过，仍是独立候选；以实际已上线版本为基准连续安排迁移，不抢占或跳号。详见 [字段取舍与性能](STRUCTURED_STORAGE_AUDIT.md)。
+
 ## RustDesk 发布与存储约束（2026-12-21）
 
 - 已验证发布：API [3.0.0-api.157](https://github.com/HSOS6Miyabi/rustdesk-api/releases/tag/v3.0.0-api.157) 与 Server [1.1.17-api.26](https://github.com/HSOS6Miyabi/rustdesk-server/releases/tag/v1.1.17-api.26)，两架构镜像和运行集成通过；组合镜像固定配套 API 摘要。实际部署继续用 API、HBBS、HBBR 三个分离服务，不绕到组合镜像或换主机。
