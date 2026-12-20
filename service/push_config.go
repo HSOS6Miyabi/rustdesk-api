@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -319,12 +320,17 @@ func DeletePushChannel(userID, channelID uint) error {
 }
 
 func ListPushDeliveries(userID uint, page, size uint,sort ...string) ([]model.PushDelivery, int64, error) {
+ return ListPushDeliveriesInRange(userID,page,size,logrange.Range{},sort...)
+}
+
+func ListPushDeliveriesInRange(userID uint, page, size uint, bounds logrange.Range,sort ...string) ([]model.PushDelivery, int64, error) {
 	if userID == 0 { return nil, 0, errors.New("请先登录") }
 	if page == 0 { page = 1 }
 	if size == 0 { size = 20 }
 	if size > 100 { size = 100 }
 	query := DB.Model(&model.PushDelivery{}).Where("user_id = ?", userID)
 	var total int64
+	query = ApplyLogDateRange(query, bounds)
 	if err := query.Count(&total).Error; err != nil { return nil, 0, err }
 	var rows []model.PushDelivery
 	err := query.Order("id DESC").Scopes(Paginate(page, size),SortScope(sort...)).Find(&rows).Error

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
     "errors"
     "time"
     "gorm.io/gorm"
@@ -86,16 +87,20 @@ func ReadOutboxStatus(table interface{}) (OutboxStatus, error) {
 }
 
 func FailedOutboxEntries(category string, limit int) (interface{}, error) {
+    return FailedOutboxEntriesInRange(category,limit,logrange.Range{})
+}
+
+func FailedOutboxEntriesInRange(category string, limit int, bounds logrange.Range) (interface{}, error) {
     if limit <= 0 || limit > 100 { limit = 50 }
     switch category {
     case "push":
         var rows []model.PushEventOutbox
-        err := DB.Select("id, status, attempts, last_error, created_at").
+        err := ApplyLogDateRange(DB.Model(&rows),bounds).Select("id, status, attempts, last_error, created_at").
             Where("status = ?", "failed").Order("id DESC").Limit(limit).Find(&rows).Error
         return rows, err
     case "notification":
         var rows []model.NotificationEventOutbox
-        err := DB.Select("id, status, attempts, last_error, created_at").
+        err := ApplyLogDateRange(DB.Model(&rows),bounds).Select("id, status, attempts, last_error, created_at").
             Where("status = ?", "failed").Order("id DESC").Limit(limit).Find(&rows).Error
         return rows, err
     }

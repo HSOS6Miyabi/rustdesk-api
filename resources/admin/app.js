@@ -582,7 +582,7 @@
     page:"overview",bookTab:"entries",pageNo:1,
     pageSize:[20,50,100].includes(Number(localStorage.getItem("rustdesk.console.page-size")))?
       Number(localStorage.getItem("rustdesk.console.page-size")):100,rows:[],total:0,loading:false,error:"",
-    sort:{},navScroll:0,navCollapsed:storedPreferences("rustdesk.console.nav-collapsed"),
+    sort:{},logRanges:{},navScroll:0,navCollapsed:storedPreferences("rustdesk.console.nav-collapsed"),
     query:"",sourceType:"all",sourceId:"0",contacts:{outgoing:[],incoming:[]},
     groups:[],sharedSourcesError:"",sharedSourcesLoading:false,referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverPendingCommand:"",serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeySort:"recent",passkeyDefaultName:"通行密钥",passkeyDraft:null,passkeyRename:null,passkeyRenameDraft:null,passkeyBusy:false,passkeysError:"",
     options:{ops:[],need_captcha:false},captcha:null,config:{},
@@ -808,6 +808,30 @@
   function available(k){
     const page=pages[k];
     return !!page&&(!page.admin||state.isAdmin||canPageAction(k,"view"));
+  }
+  const dateFilteredLogs=new Set(["connections","transfers","alarms","operations","loginlogs","myconnections","mytransfers","myalarms","myloginlogs","disconnectHistory","myDisconnectHistory","notifications","push","settings","settingsOutbox","clientBuilder"]);
+  function dateBoundsForLog(key){
+    if(!dateFilteredLogs.has(key))return {};
+    if(Object.hasOwn(state.logRanges,key))return state.logRanges[key];
+    if(key==="clientBuilder")return {};
+    const now=Date.now();
+    const day=timestamp=>new Date(timestamp).toISOString().slice(0,10);
+    return {from_date:day(now-29*86400000),to_date:day(now)};
+  }
+  function logDateKeyInPage(key){return key===state.page||(state.page==="settings"&&key==="settingsOutbox");}
+  function logDatePageReset(key){if(key==="clientBuilder")state.clientTaskPageNo=1;else state.pageNo=1;}
+  function addLogDates(query,key){
+    for(const [field,value] of Object.entries(dateBoundsForLog(key)))if(value)query.set(field,value);
+    return query;
+  }
+  function logDateForm(key){
+    if(!dateFilteredLogs.has(key))return "";
+    const range=dateBoundsForLog(key);
+    return '<form data-log-date-form="true" class="table-toolbar log-date-toolbar" data-log-key="'+esc(key)+'" aria-label="日志日期范围">'+
+      '<label class="field"><span>开始日期</span><input name="from_date" type="date" value="'+esc(range.from_date||"")+'"></label>'+
+      '<label class="field"><span>结束日期（含当日）</span><input name="to_date" type="date" value="'+esc(range.to_date||"")+'"></label>'+
+      '<button class="btn btn-primary" type="submit">应用日期</button><button class="btn" type="button" data-action="log-date-clear" data-key="'+esc(key)+'">全部日期</button>'+
+      '</form>';
   }
   function activeKey(){return state.page==="addressbooks"&&state.bookTab==="collections"?"collections":state.page;}
   function endpoint(k) {
@@ -1442,7 +1466,7 @@
       }else if(k==="push"){
         const [destinations,catalog,history,keys]=await Promise.all([
           request("/push/channels"), request("/push/events"),
-          request("/push/history?"+new URLSearchParams({page:state.pageNo,page_size:state.pageSize}).toString()),
+          request("/push/history?"+addLogDates(new URLSearchParams({page:state.pageNo,page_size:state.pageSize}),k).toString()),
           request("/push/stream-keys")
         ]);
         next.pushStreamKeys=keys.list||[];
@@ -1464,7 +1488,7 @@
       }else if(k==="clientBuilder"){
         const [profiles,tasks,versions,serverConfig]=await Promise.all([
           request("/client_builder/profiles?"+new URLSearchParams({page:state.clientProfilePageNo,page_size:state.pageSize})),
-          request("/client_builder/tasks?"+new URLSearchParams({page:state.clientTaskPageNo,page_size:state.pageSize})),
+          request("/client_builder/tasks?"+addLogDates(new URLSearchParams({page:state.clientTaskPageNo,page_size:state.pageSize}),k)),
           request("/client_builder/versions").catch(()=>({list:[]})),
           request("/config/server").catch(()=>({}))
         ]);
@@ -1480,8 +1504,8 @@
       }else if(k==="notifications"){
         const [config,history]=await Promise.all([
           request("/notification/settings"),
-          request("/notification/list?"+new URLSearchParams({page:state.pageNo,page_size:state.pageSize,
-            ...(state.sort[k]?.key?{sort_by:state.sort[k].key,sort_dir:state.sort[k].dir===-1?"desc":"asc"}:{})}).toString())
+          request("/notification/list?"+addLogDates(new URLSearchParams({page:state.pageNo,page_size:state.pageSize,
+            ...(state.sort[k]?.key?{sort_by:state.sort[k].key,sort_dir:state.sort[k].dir===-1?"desc":"asc"}:{})}),k).toString())
         ]);
         next.notifications=config;
         next.rows=history.list||[];next.total=history.total||0;
@@ -1490,7 +1514,7 @@
       }else if(k==="settings"){
         const [settings,overview,history,failed]=await Promise.all([
           request("/settings/effective"),request("/settings/overview"),
-          request("/settings/history?limit=15"),request("/settings/outbox?category="+state.settingsFailedCategory)
+          request("/settings/history?"+addLogDates(new URLSearchParams({limit:15}),k).toString()),request("/settings/outbox?"+addLogDates(new URLSearchParams({category:state.settingsFailedCategory}),"settingsOutbox"))
         ]);
         next.settings=settings;next.settingsOverview=overview;
         next.settingsHistory=history.list||[];next.settingsFailed=failed.list||[];
@@ -1500,7 +1524,7 @@
         const q=new URLSearchParams({page:state.pageNo,page_size:state.pageSize});
         if(p.search&&state.query)q.set(p.search,state.query);
         const order=state.sort[activeKey()];if(order?.key){q.set("sort_by",order.key);q.set("sort_dir",order.dir===-1?"desc":"asc");}
-        const result=await request(endpoint(activeKey())+"/list?"+q.toString());
+        const result=await request(endpoint(activeKey())+"/list?"+addLogDates(q,k).toString());
         next.rows=result.list||[];next.total=result.total||0;
       }
     }catch(e){next.error=e.message;next.rows=[];next.total=0;}
@@ -2028,7 +2052,7 @@
     const sharingBatchActions=state.page==="myRules"?
       '<button type="button" class="btn" data-action="rules-batch-share">批量共享地址簿</button>'+
       '<button type="button" class="btn" data-action="rules-batch-revoke">批量撤销共享</button>':"";
-    return pageHeading(isBook?"地址簿":p.name,description,add+exportBtn+csvActions+trashBatchActions+deploymentBatchActions+sharingBatchActions)+tabs+'<section class="panel">'+search+table(p,rows)+pagination()+'</section>';
+    return pageHeading(isBook?"地址簿":p.name,description,add+exportBtn+csvActions+trashBatchActions+deploymentBatchActions+sharingBatchActions)+tabs+'<section class="panel">'+search+logDateForm(state.page)+table(p,rows)+pagination()+'</section>';
   }
   function contacts(){
     const v=state.contacts||{outgoing:[],incoming:[]};
@@ -2460,7 +2484,7 @@
       '<div class="head-actions"><button type="button" class="btn btn-primary" data-action="client-build-local" disabled>使用上方配置生成</button><button type="button" class="btn" data-action="client-clear-file" hidden>清除本地文件</button></div></div></section>'+
       '<section class="panel" style="margin-top:16px"><div class="panel-header"><h2 class="panel-title">已保存的配置</h2></div>'+
       '<div class="tips">'+profileList+'</div>'+pagination({scope:"profiles",current:state.clientProfilePageNo,total:state.clientProfilesTotal})+'</section>'+
-      '<section class="panel" style="margin-top:16px"><div class="panel-header"><h2 class="panel-title">历史构建任务及安装包</h2></div>'+
+      '<section class="panel" style="margin-top:16px"><div class="panel-header"><h2 class="panel-title">历史构建任务及安装包</h2></div>'+logDateForm("clientBuilder")+
       '<div class="tips">'+history+'</div>'+pagination({scope:"tasks",current:state.clientTaskPageNo,total:state.clientTasksTotal})+'</section>'+
       '<p class="subtitle" style="margin-top:12px">安装文件来自 RustDesk 官方发行版。对官方公布 SHA-256 的版本核对摘要；未公布摘要的旧版本会在下载时计算并保存 SHA-256。Linux 和 macOS 压缩包内包含原始安装文件与配置脚本，请在目标系统检查安装和连接。</p>';
   }
@@ -2490,7 +2514,7 @@
     return pageHeading("邮件事件通知","选择需要接收邮件的事件，检查已发送邮件和失败原因。")+
       config+'<section class="panel" style="margin-top:16px">'+
       '<div class="panel-header"><h2 class="panel-title">发送记录</h2><button class="btn btn-sm" data-action="refresh">刷新</button></div>'+
-      table(p,state.rows)+pagination()+'</section>';
+      logDateForm("notifications")+table(p,state.rows)+pagination()+'</section>';
   }
   function mailPage(){
     const m=state.mail||{};
@@ -2619,7 +2643,7 @@
       '<div style="margin-top:16px">'+config+'</div>'+streamPanel+
       '<section class="panel" style="margin-top:16px"><div class="panel-header"><div><h2 class="panel-title">发送记录</h2>'+
       '<p class="panel-sub">共 '+esc(state.pushTotal)+' 条发送记录。失败后可以重试。</p></div></div>'+
-      '<div class="tips">'+history+'</div>'+pagination()+'</section>';
+      logDateForm("push")+'<div class="tips">'+history+'</div>'+pagination()+'</section>';
   }
 
   function profile(){
@@ -2857,11 +2881,11 @@
       '" data-action="settings-outbox-category" data-category="push">个人推送的失败事件</button>'+
       '<button type="button" class="btn btn-sm '+(state.settingsFailedCategory==="notification"?"btn-primary":"")+
       '" data-action="settings-outbox-category" data-category="notification">管理员邮件的失败事件</button></div>'+
-      (failure?'<div class="settings-failed-list">'+failure+'</div>':'<p class="settings-section-intro">此类别暂无处理失败的事件。</p>')+
+      logDateForm("settingsOutbox")+(failure?'<div class="settings-failed-list">'+failure+'</div>':'<p class="settings-section-intro">此类别暂无处理失败的事件。</p>')+
       '</div></section>'
     return pageHeading("设置中心","按类别管理各项配置，查看当前运行值、来源与修改记录。")+tabs+subTabs+
       (selected.key==="overview"?overview+
-        (history?'<section class="panel settings-section settings-history"><div class="panel-header"><h2 class="panel-title">最近设置修改记录</h2></div><div class="settings-section-body">'+history+'</div></section>':""):
+        '<section class="panel settings-section settings-history"><div class="panel-header"><h2 class="panel-title">设置修改记录</h2></div>'+logDateForm("settings")+'<div class="settings-section-body">'+(history||'<p>此日期范围内没有设置修改记录。</p>')+'</div></section>':
       catalog);
   }
   function renderPage(){
@@ -3399,9 +3423,10 @@
         '<button class="btn btn-primary" data-action="copy-api-token">复制令牌</button><button class="btn" data-action="close-modal">关闭</button>');
     }
     if(m.kind==="audit-export"){
+      const activeRange=dateBoundsForLog(state.page);
       const field=(id,label,type="text")=>'<div class="field"><label for="audit-filter-'+id+'">'+label+'</label>'+
         (["peer_id","from_peer"].includes(id)?pickerField(id,"",false,{},"audit-filter-"+id):
-          '<input id="audit-filter-'+id+'" type="'+type+'">')+'</div>';
+          '<input id="audit-filter-'+id+'" type="'+type+'" value="'+esc(activeRange[id]||"")+'">')+'</div>';
       const body='<div class="form-grid">'+
         field("from_date","开始日期","date")+field("to_date","结束日期","date")+
         (["audit_conn","audit_file","audit_alarm"].includes(m.kindName)?
@@ -4700,6 +4725,10 @@
       }finally{clearTimeout(timer);}
       return;
     }
+    if(a==="log-date-clear"&&dateFilteredLogs.has(state.page)){
+      const key=el.dataset.key||state.page;if(!logDateKeyInPage(key))return;
+      state.logRanges[key]={};logDatePageReset(key);await load();return;
+    }
     if(a==="audit-export"){
       state.modal={kind:"audit-export",kindName:el.dataset.id};render();return;
     }
@@ -4843,6 +4872,14 @@
   document.addEventListener("submit",async event=>{
     const f=event.target;
     const formID=f.getAttribute("id");
+    if(formID==="log-date-form"||f.dataset?.logDateForm==="true"){
+      event.preventDefault();
+      const key=f.dataset?.logKey||state.page;
+      if(!dateFilteredLogs.has(key)||!logDateKeyInPage(key))return;
+      const from_date=f.elements.from_date.value,to_date=f.elements.to_date.value;
+      if(from_date&&to_date&&from_date>to_date){toast("开始日期不能晚于结束日期",true);return;}
+      state.logRanges[key]={from_date,to_date};logDatePageReset(key);await load();return;
+    }
     if(!["passkey-rename-form","login-form","register-account-form","account-profile-form","edit-form","contact-form","command-form","password-form","notification-form","client-profile-form","push-channel-form","push-stream-key-form","device-transfer-form","reset-password-form","retention-form","mail-settings-form","mail-test-form","forgot-password-form","public-password-reset-form","accept-invitation-form","mfa-login-form","mfa-activate-form","mfa-confirm-form","email-change-form"].includes(formID))return;
     event.preventDefault();
     const submission=accountEpoch+":"+formID;if(pendingForms.has(submission))return;pendingForms.add(submission);

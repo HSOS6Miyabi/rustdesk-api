@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
 	"errors"
 	"fmt"
 	"strings"
@@ -282,6 +283,10 @@ func personalAuditDirectionExpression(table string) string {
 }
 
 func (as *AuditService) OwnConnections(userId uint, page, pageSize uint,sort ...string) (*model.AuditConnList, error) {
+ return as.OwnConnectionsInRange(userId,page,pageSize,logrange.Range{},sort...)
+}
+
+func (as *AuditService) OwnConnectionsInRange(userId uint, page, pageSize uint, bounds logrange.Range,sort ...string) (*model.AuditConnList, error) {
 	res := &model.AuditConnList{}
 	if userId == 0 { return res, errors.New("user not found") }
 	if page == 0 { page = 1 }
@@ -289,6 +294,7 @@ func (as *AuditService) OwnConnections(userId uint, page, pageSize uint,sort ...
 	if pageSize > 100 { pageSize = 100 }
 	res.Page, res.PageSize = int64(page), int64(pageSize)
 	tx := auditPersonalScope(DB.Model(&model.AuditConn{}), userId)
+	tx = ApplyLogDateRange(tx, bounds)
 	if err := tx.Count(&res.Total).Error; err != nil { return nil, err }
 	ordered:=tx.Order("id DESC")
 	if len(sort)>=2 && sort[0]=="direction" {
@@ -300,6 +306,10 @@ func (as *AuditService) OwnConnections(userId uint, page, pageSize uint,sort ...
 }
 
 func (as *AuditService) OwnFiles(userId uint, page, pageSize uint,sort ...string) (*model.AuditFileList, error) {
+ return as.OwnFilesInRange(userId,page,pageSize,logrange.Range{},sort...)
+}
+
+func (as *AuditService) OwnFilesInRange(userId uint, page, pageSize uint, bounds logrange.Range,sort ...string) (*model.AuditFileList, error) {
 	res := &model.AuditFileList{}
 	if userId == 0 { return res, errors.New("user not found") }
 	if page == 0 { page = 1 }
@@ -307,6 +317,7 @@ func (as *AuditService) OwnFiles(userId uint, page, pageSize uint,sort ...string
 	if pageSize > 100 { pageSize = 100 }
 	res.Page, res.PageSize = int64(page), int64(pageSize)
 	tx := auditPersonalScope(DB.Model(&model.AuditFile{}), userId)
+	tx = ApplyLogDateRange(tx, bounds)
 	if err := tx.Count(&res.Total).Error; err != nil { return nil, err }
 	ordered:=tx.Order("id DESC")
 	if len(sort)>=2 && sort[0]=="direction" {

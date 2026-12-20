@@ -500,7 +500,7 @@ test.before(async()=>{
   server=http.createServer(serve);
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   baseUrl="http://127.0.0.1:"+server.address().port;
-  browser=await chromium.launch({headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
+  browser=await chromium.launch({headless:true,...(process.env.RUSTDESK_TEST_CHROMIUM?{executablePath:process.env.RUSTDESK_TEST_CHROMIUM}:{}),args:["--no-sandbox","--disable-dev-shm-usage"]});
 });
 
 test.after(async()=>{
@@ -3977,4 +3977,39 @@ test("ordinary user verifies a signed new email on a narrow screen",async()=>{
     assert.equal(account.email,"new@example.test");
     assert.equal(await page.evaluate(()=>sessionStorage.getItem("rustdesk.console.token")),"user-token");
   }finally{await context.close();}
+});
+
+test("log dates combine with current filters and stay usable on desktop and phone",async()=>{
+  for(const [width,height] of [[1440,900],[390,844],[320,740]]){
+    const {context,page}=await pageForViewport(width,height,true);
+    try{
+      if(width<800)await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav.side-scroll button[data-view="connections"]').click();
+      await page.waitForFunction(()=>document.querySelector("h1")?.textContent==="全部连接记录");
+      const form=page.locator('[data-log-date-form]');
+      const from=form.locator('[name="from_date"]'),to=form.locator('[name="to_date"]');
+      assert.match(await from.inputValue(),/^\d{4}-\d{2}-\d{2}$/);
+      await from.fill("2024-03-01");
+      await to.fill("2024-03-19");
+      const update=page.waitForResponse(response=>{
+        const url=new URL(response.url());
+        return url.pathname==="/api/admin/audit_conn/list"&&url.searchParams.get("from_date")==="2024-03-01"&&url.searchParams.get("to_date")==="2024-03-19";
+      });
+      await form.getByRole("button",{name:"应用日期"}).click();
+      await update;
+      const layout=await (await page.waitForFunction(()=>{
+        const el=document.querySelector('[data-log-date-form]');
+        if(!el||el.getBoundingClientRect().width===0||document.querySelector('.loading-table'))return false;
+        const controls=[...el.querySelectorAll("button,input")].map(x=>({width:x.getBoundingClientRect().width,right:x.getBoundingClientRect().right,height:x.getBoundingClientRect().height}));
+        if(controls.some(x=>x.width===0))return false;
+        return {viewport:window.innerWidth,screen:document.documentElement.scrollWidth,right:el.getBoundingClientRect().right,controls};
+      })).jsonValue();
+      assert.ok(layout.screen<=layout.viewport+2,JSON.stringify(layout));
+      assert.ok(layout.controls.every(x=>x.width>24&&x.height>=32&&x.right<=layout.right+2),JSON.stringify(layout));
+      await captureManagementScreenshot(page,"log-dates-"+width+".png");
+      await page.locator('[data-action="audit-export"]').click();
+      assert.equal(await page.locator("#audit-filter-from_date").inputValue(),"2024-03-01");
+      assert.equal(await page.locator("#audit-filter-to_date").inputValue(),"2024-03-19");
+    }finally{await context.close();}
+  }
 });
