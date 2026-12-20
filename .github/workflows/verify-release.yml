@@ -227,7 +227,7 @@ jobs:
         run: |
           go test -mod=readonly ./internal/workerwake -run '^TestNativeNotificationsCommitRollbackAndReconnect$' -count=1 -v
           go test -mod=readonly ./cmd -run '^TestRuntimeTimescaleWorkerWakeDeliveryIsTransactional$' -count=1 -v
-          go test -mod=readonly ./cmd -run '^TestRuntimeTimescaleSharedInstallerDoesNotReadWhileIdle$' -count=1 -v
+          go test -mod=readonly ./cmd -run '^TestRuntimeTimescaleSharedConsumersDoNotReadWhileIdle$' -count=1 -v
       - name: Check native TimescaleDB startup over an isolated Unix socket
         shell: bash
         run: |
