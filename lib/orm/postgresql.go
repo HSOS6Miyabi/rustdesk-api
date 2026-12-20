@@ -1,12 +1,24 @@
 package orm
 
 import (
-	"fmt"
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-	"time"
 )
+
+const TimescaleStartupTimeout = 5 * time.Second
+
+const timescaleExtensionQuery = "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'timescaledb')"
+
+var ErrTimescaleExtensionMissing = errors.New("TimescaleDB is not enabled in the target database; have its operator provision the extension before starting RustDesk API")
+
+var errTimescaleConnection = errors.New("could not verify the TimescaleDB connection; check the database address, database name, TLS, and privileges")
 
 type PostgresqlConfig struct {
 	Dsn          string
@@ -14,32 +26,47 @@ type PostgresqlConfig struct {
 	MaxOpenConns int
 }
 
-func NewPostgresql(conf *PostgresqlConfig, logwriter logger.Writer) *gorm.DB {
-	db, err := gorm.Open(postgres.Open(conf.Dsn), &gorm.Config{
-		DisableForeignKeyConstraintWhenMigrating: true,
-		Logger: logger.New(
-			logwriter, // io writer
-			logger.Config{
-				SlowThreshold: time.Second, // Slow SQL threshold
-				LogLevel:      logger.Warn, // Log level
-				//IgnoreRecordNotFoundError: true,        // Ignore ErrRecordNotFound error for logger
-				ParameterizedQueries: true, // Don't include params in the SQL log
-				Colorful:             true,
-			},
-		),
-	})
+// VerifyTimescaleDB is read-only and checks this database, not a server-side
+// list of extensions that merely happen to be available for installation.
+// Do not surface driver errors: they can contain connection parameters.
+func VerifyTimescaleDB(ctx context.Context, db *sql.DB) error {
+	var installed bool
+	if err := db.QueryRowContext(ctx, timescaleExtensionQuery).Scan(&installed); err != nil {
+		return errTimescaleConnection
+	}
+	if !installed {
+		return ErrTimescaleExtensionMissing
+	}
+	return nil
+}
+
+func OpenTimescaleDB(conf *PostgresqlConfig, logwriter logger.Writer) (*gorm.DB, error) {
+	sqlDB, err := sql.Open("pgx", conf.Dsn)
 	if err != nil {
-		fmt.Println(err)
+		return nil, errTimescaleConnection
 	}
-	sqlDB, err2 := db.DB()
-	if err2 != nil {
-		fmt.Println(err2)
-	}
-	// SetMaxIdleConns 设置空闲连接池中连接的最大数量
+	sqlDB.SetMaxOpenConns(conf.MaxOpenConns)
 	sqlDB.SetMaxIdleConns(conf.MaxIdleConns)
 
-	// SetMaxOpenConns 设置打开数据库连接的最大数量。
-	sqlDB.SetMaxOpenConns(conf.MaxOpenConns)
-
-	return db
+	ctx, cancel := context.WithTimeout(context.Background(), TimescaleStartupTimeout)
+	defer cancel()
+	if err := VerifyTimescaleDB(ctx, sqlDB); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{
+		DisableAutomaticPing:                    true, // The bounded extension query already connected.
+		DisableForeignKeyConstraintWhenMigrating: true,
+		Logger: logger.New(logwriter, logger.Config{
+			SlowThreshold:        time.Second,
+			LogLevel:             logger.Warn,
+			ParameterizedQueries: true,
+			Colorful:             true,
+		}),
+	})
+	if err != nil {
+		_ = sqlDB.Close()
+		return nil, errTimescaleConnection
+	}
+	return db, nil
 }

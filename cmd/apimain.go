@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	gLogger "gorm.io/gorm/logger"
 )
 
 const DatabaseVersion = 294
@@ -143,46 +144,15 @@ func InitGlobal() error {
 
 	global.InitI18n()
 
-	//gorm
-	if global.Config.Gorm.Type == config.TypeMysql {
-
-		dsn := fmt.Sprintf("%s:%s@(%s)/%s?charset=utf8mb4&parseTime=True&loc=Local&tls=%s",
-			global.Config.Mysql.Username,
-			global.Config.Mysql.Password,
-			global.Config.Mysql.Addr,
-			global.Config.Mysql.Dbname,
-			global.Config.Mysql.Tls,
-		)
-
-		global.DB = orm.NewMysql(&orm.MysqlConfig{
-			Dsn:          dsn,
-			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
-			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, global.Logger)
-	} else if global.Config.Gorm.Type == config.TypePostgresql {
-		dsn := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
-			global.Config.Postgresql.Host,
-			global.Config.Postgresql.Port,
-			global.Config.Postgresql.User,
-			global.Config.Postgresql.Password,
-			global.Config.Postgresql.Dbname,
-			global.Config.Postgresql.Sslmode,
-			global.Config.Postgresql.TimeZone,
-		)
-		global.DB = orm.NewPostgresql(&orm.PostgresqlConfig{
-			Dsn:          dsn,
-			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
-			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, global.Logger)
-	} else {
-		//sqlite
-		global.DB = orm.NewSqlite(&orm.SqliteConfig{
-			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
-			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, global.Logger)
+	// Reject legacy drivers and ordinary PostgreSQL before migrations or workers.
+	var err error
+	global.DB, err = openRuntimeDatabase(global.Config, global.Logger)
+	if err != nil {
+		return err
 	}
-
-	if err := DatabaseAutoUpdate(); err != nil { return fmt.Errorf("database startup migration: %w", err) }
+	if err := migrateRuntimeDatabase(global.DB); err != nil {
+		return fmt.Errorf("database startup migration: %w", err)
+	}
 	service.DB = global.DB
 	if err := service.LoadConfiguredSettings(&global.Config); err != nil { return fmt.Errorf("load application settings: %w", err) }
 	if err := service.ConfigureFileStorage(global.Config.Storage); err != nil { return err }
@@ -230,6 +200,32 @@ func InitGlobal() error {
 		service.StartFileCacheMaintenance(fileCache)
 	}
 	return nil
+}
+
+func openRuntimeDatabase(cfg config.Config, logwriter gLogger.Writer) (*gorm.DB, error) {
+	dsn, err := cfg.TimescaleDSN()
+	if err != nil {
+		return nil, err
+	}
+	return orm.OpenTimescaleDB(&orm.PostgresqlConfig{
+		Dsn:          dsn,
+		MaxIdleConns: cfg.Gorm.MaxIdleConns,
+		MaxOpenConns: cfg.Gorm.MaxOpenConns,
+	}, logwriter)
+}
+
+func migrateRuntimeDatabase(db *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		// Only this database/app is locked. Concurrent new-version starters
+		// either see a complete prior migration or fail without partial writes.
+		if err := tx.Exec("SET LOCAL lock_timeout = '15s'").Error; err != nil {
+			return fmt.Errorf("set migration lock timeout: %w", err)
+		}
+		if err := tx.Exec("SELECT pg_catalog.pg_advisory_xact_lock(1919510372, 1)").Error; err != nil {
+			return fmt.Errorf("lock RustDesk API schema migration: %w", err)
+		}
+		return databaseAutoUpdate(tx)
+	})
 }
 
 const defaultMemoryCacheBytes = 32 * 1024 * 1024
@@ -402,44 +398,11 @@ func databaseSchemaNeedsMigration(db *gorm.DB) (bool, error) {
 }
 
 func DatabaseAutoUpdate() error {
+	return databaseAutoUpdate(global.DB)
+}
+
+func databaseAutoUpdate(db *gorm.DB) error {
 	version := DatabaseVersion
-
-	db := global.DB
-
-	if global.Config.Gorm.Type == config.TypeMysql {
-		//检查存不存在数据库，不存在则创建
-		dbName := db.Migrator().CurrentDatabase()
-		if dbName == "" {
-			dbName = global.Config.Mysql.Dbname
-			// 移除 DSN 中的数据库名称，以便初始连接时不指定数据库
-			dsnWithoutDB := fmt.Sprintf("%s:%s@(%s)/%s?charset=utf8mb4&parseTime=True&loc=Local",
-				global.Config.Mysql.Username,
-				global.Config.Mysql.Password,
-				global.Config.Mysql.Addr,
-				"",
-			)
-
-			//新链接
-			dbWithoutDB := orm.NewMysql(&orm.MysqlConfig{
-				Dsn: dsnWithoutDB,
-			}, global.Logger)
-			// 获取底层的 *sql.DB 对象，并确保在程序退出时关闭连接
-			sqlDBWithoutDB, err := dbWithoutDB.DB()
-			if err != nil {
-				return fmt.Errorf("open MySQL administration connection: %w", err)
-			}
-			defer func() {
-				if err := sqlDBWithoutDB.Close(); err != nil {
-					global.Logger.Errorf("关闭连接失败: %v", err)
-				}
-			}()
-
-			err = dbWithoutDB.Exec("CREATE DATABASE IF NOT EXISTS " + dbName + " DEFAULT CHARSET utf8mb4").Error
-			if err != nil {
-				return fmt.Errorf("create MySQL database: %w", err)
-			}
-		}
-	}
 
 	if !db.Migrator().HasTable(&model.Version{}) {
 		return bootstrapDatabase(db, uint(version))
@@ -463,7 +426,7 @@ func DatabaseAutoUpdate() error {
 		}
 	}
 	if needsMigration {
-		if err := Migrate(uint(version)); err != nil {
+		if err := migrateDatabase(db, uint(version), false); err != nil {
 			return err
 		}
 	}

@@ -123,7 +123,7 @@ test("password and second-factor login both resume client consent",async t=>{
 test("Passkey login resumes the pending client request",async t=>{
   const {page,errors}=await openConsent(t,{signedIn:false});
   await page.evaluate(()=>{window.RustDeskPasskeys={supported:()=>true,get:async()=>({id:"example-credential"})};});
-  await page.getByRole("button",{name:/使用 Passkey 登录/}).click();
+  await page.getByRole("button",{name:"使用通行密钥登录",exact:true}).click();
   await page.getByRole("button",{name:"确认授权",exact:true}).waitFor();
   assert.equal(new URL(page.url()).hash,"#/oauth/"+code);assert.deepEqual(errors,[]);
 });

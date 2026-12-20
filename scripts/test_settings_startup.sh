@@ -3,6 +3,17 @@ set -euo pipefail
 
 binary="${1:?Pass the compiled apimain executable}"
 repo_dir="$(pwd)"
+test "${RUSTDESK_API_GORM_TYPE:-}" = postgresql
+test "${RUSTDESK_API_POSTGRESQL_HOST:-}" = 127.0.0.1
+test "${RUSTDESK_API_POSTGRESQL_DBNAME:-}" = rustdesk_ci_settings
+test -n "${RUSTDESK_API_POSTGRESQL_USER:-}" && test -n "${RUSTDESK_API_POSTGRESQL_PASSWORD:-}"
+pg_sql() {
+    PGPASSWORD="$RUSTDESK_API_POSTGRESQL_PASSWORD" psql -X -w -v ON_ERROR_STOP=1 \
+        -h "$RUSTDESK_API_POSTGRESQL_HOST" -p "${RUSTDESK_API_POSTGRESQL_PORT:-5432}" \
+        -U "$RUSTDESK_API_POSTGRESQL_USER" -d "$RUSTDESK_API_POSTGRESQL_DBNAME" "$@"
+}
+test "$(pg_sql -Atc "SELECT count(*) FROM pg_extension WHERE extname='timescaledb'")" = 1
+test "$(pg_sql -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'")" = 0
 test_dir="$(mktemp -d)"
 server_pid=""
 cleanup() {
@@ -76,24 +87,16 @@ start
 expect_title "Environment title"
 stop
 
-python3 - "$test_dir/data/rustdeskapi.db" "$repo_dir/cmd/apimain.go" <<'PY'
-import sqlite3,sys,datetime,re
-from pathlib import Path
-match=re.search(r"(?m)^const DatabaseVersion\s*=\s*(\d+)\s*$",Path(sys.argv[2]).read_text(encoding="utf-8"))
-assert match, "Cannot read the expected database schema version"
-expected=int(match.group(1))
-with sqlite3.connect(sys.argv[1]) as connection:
-    version=connection.execute("SELECT MAX(version) FROM versions").fetchone()[0]
-    assert version==expected, f"Unexpected database schema version {version}, expected {expected}"
-    connection.execute(
-        "INSERT INTO user_tokens (user_id,token,expired_at) VALUES (?,?,?)",
-        (1,"restart-persistent-session",int(datetime.datetime.now().timestamp())+86400)
-    )
-    connection.execute(
-        "INSERT INTO system_setting_overrides (key,enabled,value,updated_at) VALUES (?,?,?,?)",
-        ("admin.title",1,"Stored webpage title",datetime.datetime.now().isoformat())
-    )
-PY
+expected="$(sed -nE 's/^const DatabaseVersion[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*$/\1/p' "$repo_dir/cmd/apimain.go")"
+test -n "$expected"
+test "$(pg_sql -Atc 'SELECT MAX(version) FROM versions')" = "$expected"
+pg_sql <<'SQL'
+INSERT INTO user_tokens (user_id, token, expired_at)
+VALUES ((SELECT id FROM users WHERE username='admin'), 'restart-persistent-session',
+        EXTRACT(EPOCH FROM now() + INTERVAL '1 day')::bigint);
+INSERT INTO system_setting_overrides (key, enabled, value, updated_at)
+VALUES ('admin.title', true, 'Stored webpage title', now());
+SQL
 
 jwt_key="first-legacy-key"
 start
@@ -107,11 +110,7 @@ assert response["code"] == 0 and response["data"]["username"]=="admin",response
 PY
 stop
 
-python3 - "$test_dir/data/rustdeskapi.db" <<'PY'
-import sqlite3,sys
-with sqlite3.connect(sys.argv[1]) as connection:
-    connection.execute("UPDATE system_setting_overrides SET enabled=0 WHERE key='admin.title'")
-PY
+pg_sql -c "UPDATE system_setting_overrides SET enabled=false WHERE key='admin.title'"
 jwt_key="changed-legacy-key"
 start
 expect_title "Environment title"

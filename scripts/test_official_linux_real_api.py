@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import secrets
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -61,19 +60,39 @@ def api_request(url, path, payload):
         return response.read().decode("utf-8")
 
 
-def issue_isolated_token(dbfile):
+def fixture_query(sql, **params):
+    fixture = os.environ
+    if (fixture.get("RUSTDESK_API_GORM_TYPE") != "postgresql"
+            or fixture.get("RUSTDESK_API_POSTGRESQL_HOST") != "127.0.0.1"
+            or fixture.get("RUSTDESK_API_POSTGRESQL_DBNAME") != "rustdesk_ci_native_client"):
+        raise RuntimeError("The native API test requires its isolated TimescaleDB fixture")
+    psql_env = {key: value for key, value in fixture.items() if not key.startswith("PG")}
+    psql_env["PGPASSWORD"] = fixture["RUSTDESK_API_POSTGRESQL_PASSWORD"]
+    args = [
+        "psql", "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1",
+        "-h", "127.0.0.1", "-p", fixture["RUSTDESK_API_POSTGRESQL_PORT"],
+        "-U", fixture["RUSTDESK_API_POSTGRESQL_USER"], "-d", "rustdesk_ci_native_client",
+    ]
+    for name, value in params.items():
+        args.extend(["-v", f"{name}={value}"])
+    result = subprocess.run(args, input=sql, capture_output=True, text=True,
+                            env=psql_env, timeout=15, check=False)
+    if result.returncode != 0:
+        raise AssertionError("PostgreSQL fixture query failed")
+    output = result.stdout.strip()
+    return tuple(json.loads(output)) if output else None
+
+
+def issue_isolated_token():
     token = secrets.token_urlsafe(32)
-    with sqlite3.connect(dbfile, timeout=12) as db:
-        db.execute("PRAGMA busy_timeout = 10000")
-        admin = db.execute(
-            "SELECT id FROM users WHERE username = 'admin'"
-        ).fetchone()
-        if admin is None:
-            raise AssertionError("API did not create the isolated administrator account")
-        db.execute(
-            "INSERT INTO user_tokens (user_id, token, expired_at) VALUES (?, ?, ?)",
-            (admin[0], token, int(time.time()) + 1800),
-        )
+    admin = fixture_query(
+        """INSERT INTO user_tokens (user_id, token, expired_at)
+        SELECT id, :'token', EXTRACT(EPOCH FROM now() + INTERVAL '30 minutes')::bigint
+        FROM users WHERE username='admin' RETURNING json_build_array(user_id);""",
+        token=token,
+    )
+    if admin is None:
+        raise AssertionError("API did not create the isolated administrator account")
     return admin[0], token
 
 
@@ -85,6 +104,11 @@ def main():
     binary = Path(sys.argv[1]).resolve()
     if not binary.is_file():
         raise FileNotFoundError(binary)
+    if fixture_query("""SELECT json_build_array(
+        (SELECT count(*) FROM pg_extension WHERE extname='timescaledb'),
+        (SELECT count(*) FROM information_schema.tables
+         WHERE table_schema='public' AND table_type='BASE TABLE'));""") != (1, 0):
+        raise AssertionError("Native smoke test requires a fresh TimescaleDB fixture")
     source = Path(__file__).resolve().parents[1]
     port = available_port()
     url = f"http://127.0.0.1:{port}"
@@ -119,7 +143,7 @@ def main():
             )
             try:
                 wait_for_api(url, process)
-                admin_id, token = issue_isolated_token(root / "data/rustdeskapi.db")
+                admin_id, token = issue_isolated_token()
                 client_cli("--option", "api-server", url)
                 if client_cli("--option", "api-server").strip() != url:
                     raise AssertionError("Official client did not retain the local API address")
@@ -129,21 +153,19 @@ def main():
                 result = client_cli("--deploy", "--token", token)
                 if "Device deployed." not in result:
                     raise AssertionError("Official deployment did not return success")
-                with sqlite3.connect(root / "data/rustdeskapi.db", timeout=10) as db:
-                    row = db.execute(
-                        "SELECT uuid, public_key, owner_user_id, status "
-                        "FROM device_deployments WHERE device_id = ?",
-                        (device_id,),
-                    ).fetchone()
+                row = fixture_query(
+                    "SELECT json_build_array(uuid, public_key, owner_user_id, status) "
+                    "FROM device_deployments WHERE device_id = :'device_id';",
+                    device_id=device_id,
+                )
                 if row is None or row[2:] != (admin_id, "approved"):
                     raise AssertionError("Official deployment did not create the expected database row")
                 if len(base64.b64decode(row[0])) < 8 or len(base64.b64decode(row[1])) != 32:
                     raise AssertionError("Official client supplied an invalid identity")
-                with sqlite3.connect(root / "data/rustdeskapi.db", timeout=10) as db:
-                    created = db.execute(
-                        "SELECT uuid, user_id FROM peers WHERE id = ?",
-                        (device_id,),
-                    ).fetchone()
+                created = fixture_query(
+                    "SELECT json_build_array(uuid, user_id) FROM peers WHERE id = :'device_id';",
+                    device_id=device_id,
+                )
                 if created != (row[0], admin_id):
                     raise AssertionError("Deployment did not create the owned device inventory")
                 result = client_cli("--deploy", "--token", token)
@@ -155,16 +177,15 @@ def main():
                 )
                 if "Done!" not in result:
                     raise AssertionError("Official assignment before sysinfo did not succeed")
-                with sqlite3.connect(root / "data/rustdeskapi.db", timeout=10) as db:
-                    registered = db.execute(
-                        "SELECT uuid, hostname, user_id FROM peers WHERE id = ?",
-                        (device_id,),
-                    ).fetchone()
-                    deployment = db.execute(
-                        "SELECT uuid, public_key, owner_user_id, status "
-                        "FROM device_deployments WHERE device_id = ?",
-                        (device_id,),
-                    ).fetchone()
+                registered = fixture_query(
+                    "SELECT json_build_array(uuid, hostname, user_id) FROM peers WHERE id = :'device_id';",
+                    device_id=device_id,
+                )
+                deployment = fixture_query(
+                    "SELECT json_build_array(uuid, public_key, owner_user_id, status) "
+                    "FROM device_deployments WHERE device_id = :'device_id';",
+                    device_id=device_id,
+                )
                 if registered != (row[0], "CI Office", admin_id) or deployment != row:
                     raise AssertionError("Official assignment did not preserve device identity and owner")
 

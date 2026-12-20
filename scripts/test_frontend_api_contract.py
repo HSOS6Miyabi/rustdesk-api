@@ -4,6 +4,7 @@
 import base64
 import contextlib
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -197,6 +198,10 @@ def live_server(binary, directory, port):
 
 
 def install(directory):
+    check(os.environ.get("RUSTDESK_API_GORM_TYPE") == "postgresql"
+          and os.environ.get("RUSTDESK_API_POSTGRESQL_HOST") == "127.0.0.1"
+          and os.environ.get("RUSTDESK_API_POSTGRESQL_DBNAME") == "rustdesk_ci_http_contract",
+          "The API contract requires its isolated TimescaleDB fixture")
     shutil.copytree(ROOT / "conf", directory / "conf")
     (directory / "data").mkdir()
     (directory / "runtime").mkdir()
