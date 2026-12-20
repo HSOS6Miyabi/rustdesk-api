@@ -1,5 +1,7 @@
 # RustDesk API 数据库备份与恢复
 
+本分支数据库迁移版本为 **295**，不是当前正式部署版本。独立候选只转换远程连接记录的动作，保留空动作、new、close 的历史含义和对外标签。登录 IP 仍为文本；现有动作非法或转换超十万行时阻止切换。
+
 当前 RustDesk API 数据库迁移版本为 **294**。API 运行数据库仅支持已启用 TimescaleDB 的 PostgreSQL，配置键仍为 `gorm.type: postgresql`。版本 292、293 的旧 SQLite、MySQL 和普通 PostgreSQL 备份可以作为离线迁移来源，不能直接用于启动新版 API。恢复前先确认各实例的 PostgreSQL 主版本、TimescaleDB 版本、数据库名和备份路径。
 
 需要同时保存 API 数据、RustDesk Server 身份密钥，以及客户端安装文件；只保存数据库可能导致安装文件记录与实际文件不一致。
