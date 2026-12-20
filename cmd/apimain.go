@@ -28,7 +28,7 @@ import (
 	gLogger "gorm.io/gorm/logger"
 )
 
-const DatabaseVersion = 296
+const DatabaseVersion = 295
 
 // @title 管理系统API
 // @version 1.0
