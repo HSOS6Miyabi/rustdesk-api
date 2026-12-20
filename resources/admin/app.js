@@ -1217,7 +1217,7 @@
   function captureEmailAddressLink(hash){
     if(!hash.startsWith("#/email-address?"))return false;
     const token=new URLSearchParams(hash.slice(hash.indexOf("?")+1)).get("token")||"";
-    history.replaceState(history.state,"","#/overview");
+    window.history.replaceState(window.history.state,"","#/overview");
     if(token.length>4096||!/^[-_A-Za-z0-9]+[.][-_A-Za-z0-9]+[.][-_A-Za-z0-9]+$/.test(token))return true;
     pendingEmailAddressLink=token;
     return true;
