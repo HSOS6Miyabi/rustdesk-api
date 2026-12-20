@@ -2,7 +2,6 @@ package service
 
 import (
 	"io"
-	"encoding/hex"
 	"crypto/subtle"
 	"crypto/sha256"
 	"encoding/base64"
@@ -203,7 +202,7 @@ func RetryClientBuild(id uint)error{
 	result:=DB.Model(&model.ClientBuildTask{}).Where("id = ? AND status = ?",id,"failed").
 		Updates(map[string]interface{}{
 			"status":"pending","error":"","started_at":int64(0),"finished_at":int64(0),
-			"bytes":int64(0),"sha256":"",
+			"bytes":int64(0),"sha256":nil,
 		})
 	if result.Error!=nil{return result.Error}
 	if result.RowsAffected!=1{return errors.New("task is not eligible for retry")}
@@ -234,9 +233,7 @@ func OpenVerifiedClientBuild(taskID uint)(*os.File,string,int64,error){
 	if !info.Mode().IsRegular()||info.Size()!=task.Bytes||task.Bytes<=0 {
 		return nil,"",0,errors.New("client package is unavailable")
 	}
-	if len(task.Sha256)!=64{return nil,"",0,errors.New("client package integrity record is missing")}
-	expected,err:=hex.DecodeString(task.Sha256)
-	if err!=nil||len(expected)!=sha256.Size{return nil,"",0,errors.New("client package checksum is invalid")}
+	if len(task.Sha256)!=sha256.Size{return nil,"",0,errors.New("client package integrity record is missing or invalid")}
 	file,err:=os.Open(location)
 	if err!=nil{return nil,"",0,err}
 	fail:=func(err error)(*os.File,string,int64,error){
@@ -250,7 +247,7 @@ func OpenVerifiedClientBuild(taskID uint)(*os.File,string,int64,error){
 	}
 	checksum:=sha256.New()
 	if _,err:=io.Copy(checksum,file);err!=nil{return fail(err)}
-	if subtle.ConstantTimeCompare(checksum.Sum(nil),expected)!=1{
+	if subtle.ConstantTimeCompare(checksum.Sum(nil),task.Sha256)!=1{
 		return fail(errors.New("client package integrity check failed"))
 	}
 	if _,err:=file.Seek(0,io.SeekStart);err!=nil{return fail(err)}

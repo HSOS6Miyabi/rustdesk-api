@@ -28,7 +28,7 @@ import (
 	gLogger "gorm.io/gorm/logger"
 )
 
-const DatabaseVersion = 295
+const DatabaseVersion = 296
 
 // @title 管理系统API
 // @version 1.0
@@ -382,6 +382,12 @@ func databaseSchemaNeedsMigration(db *gorm.DB) (bool, error) {
 		existing := make(map[string]bool, len(columns))
 		for _, column := range columns {
 			existing[strings.ToLower(column.Name())] = true
+			if _, ok := entity.(*model.ClientBuildTask); ok && db.Dialector.Name() == "postgres" && strings.EqualFold(column.Name(), "sha256") && !strings.EqualFold(column.DatabaseTypeName(), "bytea") {
+				return true, nil
+			}
+		}
+		if _, ok := entity.(*model.ClientBuildTask); ok && db.Dialector.Name() == "postgres" && !db.Migrator().HasConstraint(entity, "client_build_digest_valid") {
+			return true, nil
 		}
 		for _, field := range statement.Schema.Fields {
 			if field.DBName != "" && !field.IgnoreMigration && !existing[strings.ToLower(field.DBName)] {
@@ -498,7 +504,17 @@ func Migrate(version uint) error {
 }
 
 func migrateDatabase(db *gorm.DB, version uint, bootstrap bool) error {
+	if db.Dialector.Name() == "postgres" {
+		return db.Transaction(func(tx *gorm.DB) error { return migrateDatabaseTables(tx, version, bootstrap) })
+	}
+	return migrateDatabaseTables(db, version, bootstrap)
+}
+
+func migrateDatabaseTables(db *gorm.DB, version uint, bootstrap bool) error {
 	global.Logger.Info("Migrating....", version)
+	if err := service.PrepareClientBuildDigest(db); err != nil {
+		return fmt.Errorf("migrate the client installer digest: %w", err)
+	}
 	err := db.AutoMigrate(databaseMigrationModels...)
 	if err != nil {
 		return fmt.Errorf("auto-migrate database tables: %w", err)

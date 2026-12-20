@@ -166,8 +166,10 @@ func TestOfficialLinuxAndMacInstallerPackagesPreserveOriginalFiles(t *testing.T)
 					t.Fatalf("setup reported success without saving options: %s",output)
 				}
 			}
+			storedDigest, err := model.ParseClientBuildDigest(digest)
+			if err != nil { t.Fatal(err) }
 			if err:=DB.Model(task).Updates(map[string]interface{}{
-				"status":"ready","sha256":digest,"bytes":size,
+				"status":"ready","sha256":storedDigest,"bytes":size,
 			}).Error;err!=nil{t.Fatal(err)}
 			if _,_,err:=ClientBuildFile(task.Id);err!=nil{t.Fatal(err)}
 			// Corruption of a packaged installer must also invalidate downloads.

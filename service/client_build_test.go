@@ -136,7 +136,7 @@ func TestClientBuildPackagesOfficialBytesWithoutModification(t *testing.T) {
 	if err!=nil{t.Fatal(err)}
 	if !bytes.Equal(stored,fixture){t.Fatal("building changed the official installer contents")}
 	if err:=DB.Model(task).Updates(map[string]interface{}{
-		"status":"ready","sha256":hash,"bytes":size,
+		"status":"ready","sha256":model.ClientBuildDigest(digest[:]),"bytes":size,
 	}).Error;err!=nil{t.Fatal(err)}
 	pathFromService,name,err:=ClientBuildFile(task.Id)
 	if err!=nil||name!=task.Filename||pathFromService!=path{

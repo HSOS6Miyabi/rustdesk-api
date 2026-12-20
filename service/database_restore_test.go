@@ -1,6 +1,8 @@
 package service
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"io"
 	"os"
 	"path/filepath"
@@ -36,9 +38,12 @@ func TestSQLiteOfflineBackupAndRestore(t *testing.T) {
 		Host: "desk.example.test", PublicKey: "test-only-public-key",
 	}
 	if err := db.Create(profile).Error; err != nil { t.Fatal(err) }
+	installer := []byte("synthetic backed-up installer")
+	digest := sha256.Sum256(installer)
 	task := &model.ClientBuildTask{
 		ProfileID: profile.Id, RequestedBy: 3, Status: "ready",
 		Filename: "rustdesk-linux-configured.zip",
+		Sha256: model.ClientBuildDigest(digest[:]), Bytes: int64(len(installer)),
 		ConfigSnapshot: `{"host":"desk.example.test"}`,
 		Platform: profile.Platform, Version: profile.Version,
 	}
@@ -73,7 +78,7 @@ func TestSQLiteOfflineBackupAndRestore(t *testing.T) {
 	}
 	var previousTask model.ClientBuildTask
 	if err := restored.First(&previousTask, task.Id).Error; err != nil { t.Fatal(err) }
-	if previousTask.ConfigSnapshot != task.ConfigSnapshot || previousTask.Status != "ready" {
+	if previousTask.ConfigSnapshot != task.ConfigSnapshot || previousTask.Status != "ready" || previousTask.Bytes != task.Bytes || !bytes.Equal(previousTask.Sha256, task.Sha256) {
 		t.Fatalf("build history was modified during recovery: %+v", previousTask)
 	}
 	if err := restored.AutoMigrate(&model.DevicePolicy{}, &model.AuditConn{},

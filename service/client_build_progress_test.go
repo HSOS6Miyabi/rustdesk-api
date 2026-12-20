@@ -81,12 +81,12 @@ func TestClientBuildFailedPublicationRecordsFailure(t *testing.T) {
 	t.Setenv("RUSTDESK_CLIENT_BUILD_DIR", t.TempDir())
 	task := model.ClientBuildTask{Status: "building", StartedAt: time.Now().Unix(), Filename: "installer.exe"}
 	if err := DB.Create(&task).Error; err != nil { t.Fatal(err) }
-	if published, err := finishClientBuildAttempt(task, t.TempDir(), "unused", 1, nil); err != nil || published {
+	if published, err := finishClientBuildAttempt(task, t.TempDir(), hex.EncodeToString(make([]byte, sha256.Size)), 1, nil); err != nil || published {
 		t.Fatalf("missing file published: %v %v", published, err)
 	}
 	var saved model.ClientBuildTask
 	if err := DB.First(&saved, task.Id).Error; err != nil { t.Fatal(err) }
-	if saved.Status != "failed" || saved.Error == "" || saved.Bytes != 0 || saved.Sha256 != "" {
+	if saved.Status != "failed" || saved.Error == "" || saved.Bytes != 0 || len(saved.Sha256) != 0 {
 		t.Fatalf("failed package publication left inconsistent state: %+v", saved)
 	}
 }

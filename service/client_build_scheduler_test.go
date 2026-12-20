@@ -26,7 +26,7 @@ func TestIdleClientBuildSchedulerHasNoDeadline(t *testing.T) {
 	if delay, waiting, err := nextClientBuildDelay(); err != nil || !waiting || delay < 9*time.Minute {
 		t.Fatalf("interrupted build deadline incorrect: %v %v %v", delay, waiting, err)
 	}
-	if err := DB.Model(task).Update("status","ready").Error; err != nil {t.Fatal(err)}
+	if err := DB.Model(task).Updates(map[string]interface{}{"status":"ready","sha256":model.ClientBuildDigest(make([]byte, 32))}).Error; err != nil {t.Fatal(err)}
 	if _, waiting, err := nextClientBuildDelay(); err != nil || waiting {
 		t.Fatalf("completed task still has a deadline: %v %v", waiting, err)
 	}
