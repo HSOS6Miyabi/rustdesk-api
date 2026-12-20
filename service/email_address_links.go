@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -37,8 +36,8 @@ type addressLinkClaims struct {
 }
 
 func addressLinkKey() ([]byte,error) {
-	secret:=[]byte(os.Getenv("RUSTDESK_API_EMAIL_ADDRESS_LINK_KEY"))
-	if len(secret)==0 && Jwt!=nil { secret=[]byte(Jwt.Key) }
+	var secret []byte
+	if Jwt != nil { secret=[]byte(Jwt.Key) }
 	if len(secret)<32 { return nil,errors.New("邮箱确认链接需要至少 32 字节的签名密钥") }
 	m := hmac.New(sha256.New,secret)
 	m.Write([]byte("rustdesk/email-address-signing/v1"))
