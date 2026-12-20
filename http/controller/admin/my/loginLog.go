@@ -1,6 +1,7 @@
 package my
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
 	"github.com/gin-gonic/gin"
 	"github.com/lejianwen/rustdesk-api/v2/global"
 	"github.com/lejianwen/rustdesk-api/v2/http/request/admin"
@@ -33,7 +34,10 @@ func (ct *LoginLog) List(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
+	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
 	res := service.AllService.LoginLogService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+		service.ApplyLogDateRange(tx, bounds)
 		tx.Where("user_id = ? and is_deleted = ?", u.Id, model.IsDeletedNo)
 		tx.Order("id desc")
 	},query.SortBy,query.SortDir)

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
     "errors"
     "net/http"
     "strconv"
@@ -67,7 +68,9 @@ func (s Settings) Reset(c *gin.Context) {
 func (s Settings) History(c *gin.Context) {
     if _,ok:=s.requireAdministrator(c);!ok{return}
     n,_:=strconv.Atoi(c.DefaultQuery("limit","100"))
-    rows,err:=service.ListSettingHistory(n)
+	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
+	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
+    rows,err:=service.ListSettingHistoryInRange(n,bounds)
     if err!=nil{c.JSON(http.StatusInternalServerError,gin.H{"error":"无法读取设置修改记录"});return}
     response.Success(c,gin.H{"list":rows})
 }
@@ -84,7 +87,9 @@ func (s Settings) Overview(c *gin.Context) {
 func (s Settings) FailedOutbox(c *gin.Context) {
     if _,ok:=s.requireAdministrator(c);!ok{return}
     category:=c.DefaultQuery("category","push")
-    entries,err:=service.FailedOutboxEntries(category,30)
+	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
+	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
+    entries,err:=service.FailedOutboxEntriesInRange(category,30,bounds)
     if err!=nil{response.Error(c,err.Error());return}
     response.Success(c,gin.H{"list":entries})
 }

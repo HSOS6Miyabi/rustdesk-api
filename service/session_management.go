@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -401,9 +402,14 @@ func ListActiveDeviceSessions(page,pageSize uint,sort ...string) ([]model.Device
 }
 
 func ListDisconnectRequests(page,pageSize uint,sort ...string) ([]model.DeviceDisconnectRequest,int64,error) {
+ return ListDisconnectRequestsInRange(page,pageSize,logrange.Range{},sort...)
+}
+
+func ListDisconnectRequestsInRange(page,pageSize uint, bounds logrange.Range,sort ...string) ([]model.DeviceDisconnectRequest,int64,error) {
 	var total int64
 	var rows []model.DeviceDisconnectRequest
 	query:=DB.Model(&model.DeviceDisconnectRequest{})
+	query = ApplyLogDateRange(query, bounds)
 	if err:=query.Count(&total).Error;err!=nil{return nil,0,err}
 	if err:=query.Order("id DESC").Scopes(Paginate(page,pageSize),SortScope(sort...)).
 		Find(&rows).Error;err!=nil{return nil,0,err}

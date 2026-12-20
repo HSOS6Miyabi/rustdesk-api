@@ -1,6 +1,7 @@
 package my
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
     "strconv"
 
     "github.com/gin-gonic/gin"
@@ -32,7 +33,9 @@ func (h *SessionViews) Active(c *gin.Context) {
 func (h *SessionViews) Disconnections(c *gin.Context) {
     user:=service.AllService.UserService.CurUser(c)
     page,size:=sessionPage(c)
-    rows,total,err:=service.ListOwnedDisconnectRequests(user.Id,page,size,c.Query("sort_by"),c.Query("sort_dir"))
+	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
+	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
+    rows,total,err:=service.ListOwnedDisconnectRequestsInRange(user.Id,page,size,bounds,c.Query("sort_by"),c.Query("sort_dir"))
     if err!=nil {response.Fail(c,101,err.Error());return}
     response.Success(c,gin.H{"list":rows,"total":total,"page":page,"page_size":size})
 }

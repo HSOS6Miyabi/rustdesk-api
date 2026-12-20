@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
     "errors"
     "fmt"
     "sort"
@@ -208,9 +209,13 @@ func ResetSettingChanges(actor uint, input SettingsRevisionInput) error {
     return SaveSettingChanges(actor,input)
 }
 func ListSettingHistory(limit int) ([]model.SystemSettingHistory,error) {
+ return ListSettingHistoryInRange(limit,logrange.Range{})
+}
+
+func ListSettingHistoryInRange(limit int, bounds logrange.Range) ([]model.SystemSettingHistory,error) {
     if limit<1||limit>200 {limit=100}
     var list []model.SystemSettingHistory
-    err:=DB.Order("id DESC").Limit(limit).Find(&list).Error
+    err:=applyLogDateColumn(DB.Model(&model.SystemSettingHistory{}),bounds,"changed_at").Order("id DESC").Limit(limit).Find(&list).Error
     return list,err
 }
 func SpecializedSettingsSummary() (map[string]interface{},error) {

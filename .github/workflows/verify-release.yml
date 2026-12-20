@@ -221,6 +221,30 @@ jobs:
         env:
           RUSTDESK_TEST_DIAG_TIMESCALE_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_gate_diagnostic?sslmode=disable'
         run: go test -mod=readonly ./http/middleware -run '^TestHTTPAuditRemainsDurableWhenDiagnosticStdoutIsStalled$' -count=1 -v
+      - name: Verify dated log HTTP and measured queries on isolated TimescaleDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid=""
+          cleanup() { if [[ -n "$cid" ]]; then docker rm -fv "$cid" >/dev/null; fi; }
+          trap cleanup EXIT
+          cid="$(docker run -d -p 127.0.0.1::5432 \
+            -e POSTGRES_USER=rustdesk -e POSTGRES_DB=rustdesk_gate_log_dates \
+            -e POSTGRES_PASSWORD=test-only-password -e TIMESCALEDB_TELEMETRY=off \
+            timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0 \
+            -c shared_preload_libraries=timescaledb,pg_stat_statements)"
+          port="$(docker port "$cid" 5432/tcp | awk -F: '/^127[.]0[.]0[.]1:/ {print $2}')"
+          [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]
+          for attempt in {1..45}; do
+            if pg_isready -h 127.0.0.1 -p "$port" -d rustdesk_gate_log_dates -U rustdesk >/dev/null; then break; fi
+            if [[ "$attempt" == 45 ]]; then exit 1; fi
+            sleep 1
+          done
+          docker exec -e PGPASSWORD=test-only-password "$cid" psql -Xw -v ON_ERROR_STOP=1 -U rustdesk -d rustdesk_gate_log_dates \
+            -c 'CREATE EXTENSION IF NOT EXISTS timescaledb' \
+            -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+          RUSTDESK_TEST_TIMESCALE_LOG_DATE_DSN="postgres://rustdesk:test-only-password@127.0.0.1:$port/rustdesk_gate_log_dates?sslmode=disable" \
+            go test -mod=readonly ./cmd -run '^TestRuntimeTimescaleLogDateRangeHTTPAndQueryCost$' -count=1 -v
       - name: Check native TimescaleDB startup over an isolated Unix socket
         shell: bash
         run: |

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
 	"net/http"
 	"github.com/gin-gonic/gin"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
@@ -56,7 +57,9 @@ func (h *PushChannels) Test(c *gin.Context) {
 func (h *PushChannels) History(c *gin.Context) {
 	page, size, err := auditPage(c)
 	if err != nil { response.Error(c, "无效的页码"); return }
-	rows, total, err := service.ListPushDeliveries(currentPushUser(c), page, size)
+	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
+	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
+	rows, total, err := service.ListPushDeliveriesInRange(currentPushUser(c), page, size,bounds)
 	if err != nil { response.Error(c, err.Error()); return }
 	response.Success(c, gin.H{"list": rows, "total": total, "page": page, "page_size": size})
 }

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -38,7 +39,9 @@ func (a *AuditManagement) Alarms(c *gin.Context) {
 	}
 	peer:=strings.TrimSpace(c.Query("peer_id"))
 	if len(peer)>128{response.Fail(c,101,"设备 ID 超出长度限制");return}
-	list,total,err:=service.AllService.AuditService.AllAlarms(page,size,peer,alarmType,c.Query("sort_by"),c.Query("sort_dir"))
+	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
+	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
+	list,total,err:=service.AllService.AuditService.AllAlarmsInRange(page,size,peer,alarmType,bounds,c.Query("sort_by"),c.Query("sort_dir"))
 	if err!=nil{response.Fail(c,101,err.Error());return}
 	response.Success(c,gin.H{"list":list,"total":total,"page":page,"page_size":size})
 }
@@ -47,7 +50,9 @@ func (a *AuditManagement) MyAlarms(c *gin.Context) {
 	page,size,err:=auditPage(c)
 	if err!=nil{response.Fail(c,101,"无效的页码");return}
 	user:=service.AllService.UserService.CurUser(c)
-	list,total,err:=service.AllService.AuditService.OwnAlarms(user.Id,page,size,c.Query("sort_by"),c.Query("sort_dir"))
+	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
+	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
+	list,total,err:=service.AllService.AuditService.OwnAlarmsInRange(user.Id,page,size,bounds,c.Query("sort_by"),c.Query("sort_dir"))
 	if err!=nil{response.Fail(c,101,err.Error());return}
 	response.Success(c,gin.H{"list":list,"total":total,"page":page,"page_size":size})
 }
@@ -62,7 +67,9 @@ func (a *AuditManagement) Operations(c *gin.Context){
 		userId=uint(id)
 	}
 	method:=strings.ToUpper(strings.TrimSpace(c.Query("method")))
-	list,total,err:=service.AllService.AuditService.AllOperations(page,size,userId,method,c.Query("sort_by"),c.Query("sort_dir"))
+	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
+	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
+	list,total,err:=service.AllService.AuditService.AllOperationsInRange(page,size,userId,method,bounds,c.Query("sort_by"),c.Query("sort_dir"))
 	if err!=nil{response.Fail(c,101,err.Error());return}
 	response.Success(c,gin.H{"list":list,"total":total,"page":page,"page_size":size})
 }
@@ -163,16 +170,9 @@ func (a *AuditManagement) Export(c *gin.Context){
 		if err!=nil{response.Fail(c,101,"无效的起始记录编号");return}
 		query=query.Where("id < ?",id)
 	}
-	if start:=strings.TrimSpace(c.Query("from_date")); start!="" {
-		date,e:=time.Parse("2006-01-02",start)
-		if e!=nil{response.Fail(c,101,"无效的开始日期");return}
-		query=query.Where("created_at >= ?",date)
-	}
-	if end:=strings.TrimSpace(c.Query("to_date")); end!="" {
-		date,e:=time.Parse("2006-01-02",end)
-		if e!=nil{response.Fail(c,101,"无效的结束日期");return}
-		query=query.Where("created_at < ?",date.AddDate(0,0,1))
-	}
+	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
+	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
+	query=service.ApplyLogDateRange(query,bounds)
 	if peer:=strings.TrimSpace(c.Query("peer_id"));peer!="" {
 		if len(peer)>128{response.Fail(c,101,"设备 ID 过长");return}
 		switch kind{
