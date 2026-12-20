@@ -14,7 +14,6 @@ import (
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -63,23 +62,13 @@ func emailCodeHash(secret,code string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// createEmailChallenge issues a code bound to the account and its purpose.
-func createEmailChallenge(userID uint,purpose string, authenticated *model.User, destination ...string) (string,error) {
-	if userID==0||(purpose!="enroll"&&purpose!="login"&&purpose!="change"){
-		return "",errors.New("invalid email verification request")
-	}
+// createEmailChallenge is only for login second factor, not address verification.
+func createEmailChallenge(userID uint,authenticated *model.User) (string,error) {
+	const purpose="login"
+	if userID==0{return "",errors.New("invalid email verification request")}
 	var user model.User
-	if err:=DB.Where("id = ? AND status = ?",userID,model.COMMON_STATUS_ENABLE).
-		First(&user).Error;err!=nil{return "",errors.New("active account was not found")}
+	if err:=DB.Where("id = ? AND status = ?",userID,model.COMMON_STATUS_ENABLE).First(&user).Error;err!=nil{return "",errors.New("active account was not found")}
 	email:=strings.TrimSpace(user.Email)
-	if purpose=="change" {
-		if len(destination)!=1 || !sameAccountCredentials(authenticated,&user) { return "",errors.New("account credentials have changed") }
-		email=normalizeProfileEmail(destination[0])
-		if email=="" { return "",errors.New("请输入有效的新邮箱") }
-		available,err:=profileEmailAvailable(DB,email,user.Id)
-		if err!=nil{return "",err}
-		if !available{return "",errors.New("该邮箱已被其他账户使用")}
-	}
 	address,err:=mail.ParseAddress(email)
 	if err!=nil||address.Address!=email||email==""{
 		return "",errors.New("account email is missing or invalid")
@@ -116,9 +105,7 @@ func createEmailChallenge(userID uint,purpose string, authenticated *model.User,
 		IssuedAt:now,ExpiresAt:now+emailCodeLifetimeSeconds,
 	}
 	if err:=DB.Create(record).Error;err!=nil{return "",err}
-	activity:="启用邮件登录验证"
-	if purpose=="login"{activity="登录 RustDesk"}
-	if purpose=="change"{activity="变更 RustDesk 账户邮箱"}
+	activity:="登录 RustDesk"
 	body:=fmt.Sprintf("你正在%s。\n\n本次邮箱验证码：%s\n\n验证码有效期为 10 分钟，请在当前验证页面输入。如果没有发起该操作，请忽略这封邮件。",activity,code)
 	if err:=sendSMTP(settings,email,"RustDesk 邮箱验证码",body,emailCodePresentation(purpose,code,emailCodeLifetimeSeconds/60));err!=nil{
 		_ = DB.Where("id = ?",record.Id).Delete(&model.EmailCodeChallenge{}).Error
@@ -127,15 +114,11 @@ func createEmailChallenge(userID uint,purpose string, authenticated *model.User,
 	return secret,nil
 }
 
-func BeginEmailVerification(userID uint)(string,error) {
-	return createEmailChallenge(userID,"enroll",nil)
-}
-
 func BeginEmailLogin(user *model.User)(string,error) {
 	if user == nil || user.Id == 0 {
 		return "",errors.New("account is unavailable")
 	}
-	return createEmailChallenge(user.Id,"login",user)
+	return createEmailChallenge(user.Id,user)
 }
 
 // consumeEmailChallenge enforces a single-use code with an attempt limit.
@@ -151,7 +134,7 @@ func consumeEmailChallenge(tx *gorm.DB,secret,code,purpose,username string) (*mo
 	var user model.User
 	if err:=tx.Where("id = ? AND status = ?",challenge.UserId,model.COMMON_STATUS_ENABLE).
 		First(&user).Error;err!=nil{return nil,errors.New("account is unavailable")}
-	if purpose!="change"&&user.Email!=challenge.Email||username!=""&&username!=user.Username {
+	if user.Email!=challenge.Email||username!=""&&username!=user.Username {
 		return nil,errors.New("account email or username has changed")
 	}
 	if challenge.AccountState != accountCredentialState(&user,challenge.TokenHash) {
@@ -173,23 +156,6 @@ func incrementEmailCodeAttempts(secret string) {
 	_ = DB.Model(&model.EmailCodeChallenge{}).
 		Where("token_hash = ? AND consumed_at = 0 AND expires_at > ?",passwordResetHash(secret),time.Now().Unix()).
 		Update("attempts",gorm.Expr("attempts + 1")).Error
-}
-
-func ConfirmEmailVerification(userID uint,secret,code string)error {
-	if userID==0{return errors.New("account ID is required")}
-	err:=DB.Transaction(func(tx *gorm.DB)error {
-		user,err:=consumeEmailChallenge(tx,secret,code,"enroll","")
-		if err!=nil{return err}
-		if user.Id!=userID{return errors.New("verification request belongs to a different account")}
-		return tx.Clauses(clause.OnConflict{
-			Columns:[]clause.Column{{Name:"user_id"}},
-			DoUpdates:clause.AssignmentColumns([]string{"verified_email","enabled","updated_at"}),
-		}).Create(&model.EmailLoginSetting{
-			UserId:userID,VerifiedEmail:user.Email,Enabled:true,
-		}).Error
-	})
-	if err!=nil{incrementEmailCodeAttempts(secret)}
-	return err
 }
 
 func CompleteEmailLogin(secret,username,code string) (*model.User,error) {
@@ -215,6 +181,6 @@ func CompleteEmailLogin(secret,username,code string) (*model.User,error) {
 func DisableEmailVerification(userID uint) error {
 	if userID==0{return errors.New("account ID is required")}
 	result:=DB.Model(&model.EmailLoginSetting{}).
-		Where("user_id = ?",userID).Update("enabled",false)
+		Where("user_id = ?",userID).Updates(map[string]interface{}{"enabled":false,"address_revision":gorm.Expr("address_revision + 1")})
 	return result.Error
 }

@@ -6,6 +6,9 @@ type EmailLoginSetting struct {
 	UserId uint `json:"user_id" gorm:"uniqueIndex;not null"`
 	VerifiedEmail string `json:"verified_email" gorm:"not null;size:253"`
 	Enabled bool `json:"enabled" gorm:"not null;default:false"`
+	AddressRevision int32 `json:"-" gorm:"not null;default:0"`
+	AddressSendWindow int64 `json:"-" gorm:"not null;default:0"`
+	AddressSendCount int16 `json:"-" gorm:"not null;default:0"`
 	TimeModel
 }
 

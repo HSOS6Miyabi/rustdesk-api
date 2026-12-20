@@ -962,6 +962,10 @@
     if(needsProfileCompletion()&&state.modal?.kind!=="account-profile")state.modal={kind:"account-profile",required:true};
   }
   function render(preserveDialog=false){
+    if(state.user&&!state.modal&&pendingEmailAddressLink){
+      state.modal={kind:"email-address-link",token:pendingEmailAddressLink};
+      pendingEmailAddressLink="";
+    }
     requireProfileModal();
     const contentKey=activeKey();
     const oldContent=root.querySelector(".main > .content");
@@ -1209,9 +1213,28 @@
       }
     }
   }
+  let pendingEmailAddressLink="";
+  function captureEmailAddressLink(hash){
+    if(!hash.startsWith("#/email-address?"))return false;
+    const token=new URLSearchParams(hash.slice(hash.indexOf("?")+1)).get("token")||"";
+    history.replaceState(history.state,"","#/overview");
+    if(token.length>4096||!/^[-_A-Za-z0-9]+[.][-_A-Za-z0-9]+[.][-_A-Za-z0-9]+$/.test(token))return true;
+    pendingEmailAddressLink=token;
+    return true;
+  }
+  function addressLinkPreview(token){
+    try{
+      const s=token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/");
+      const decoded=new TextDecoder().decode(Uint8Array.from(atob(s),x=>x.charCodeAt(0)));
+      const p=JSON.parse(decoded);
+      if(typeof p.destination==="string"&&p.destination.length<=253&&["enroll-address","change-address"].includes(p.purpose))return p;
+    }catch{}
+    return {};
+  }
   async function bootstrap(){
     captureAuthorization();
     const recoveryHash=location.hash||"";
+    captureEmailAddressLink(recoveryHash);
     if(recoveryHash.startsWith("#/login?")){
       const params=new URLSearchParams(recoveryHash.slice(recoveryHash.indexOf("?")+1));
       const target=webClientReturnFromParams(params);
@@ -3324,24 +3347,15 @@
         password+'</div></form><p class="subtitle">验证成功后才会更新邮箱。通过 LDAP 或 SSO 登录时，身份提供方的有效邮箱会自动同步。</p>';
       return modal(state.user?.email?"修改邮箱":"设置邮箱","请输入需要验证的新邮箱。",body,
         '<button type="button" class="btn" data-action="close-modal">取消</button>'+
-        '<button type="submit" class="btn btn-primary" form="email-change-form">发送验证码</button>');
+        '<button type="submit" class="btn btn-primary" form="email-change-form">发送确认链接</button>');
     }
-    if(m.kind==="email-change-confirm"){
-      const body='<p>验证码已发送至 '+esc(m.email)+'，有效期为 10 分钟。验证成功前，原邮箱保持不变。</p>'+
-        '<form id="email-change-confirm-form"><div class="field"><label for="email-change-code">6 位邮箱验证码</label>'+
-        '<input id="email-change-code" name="code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" required></div></form>';
-      return modal("验证新邮箱","完成验证后保存新的账户邮箱。",body,
-        '<button type="button" class="btn" data-action="email-change-back">返回</button>'+
-        '<button type="submit" class="btn btn-primary" form="email-change-confirm-form">确认并保存</button>');
-    }
-    if(m.kind==="email-verification"){
-      const body='<p>验证码已发送到当前账户邮箱，有效期为 10 分钟。</p>'+
-        '<form id="email-verification-form"><div class="field">'+
-        '<label for="email-verification-code">6 位邮箱验证码</label>'+
-        '<input id="email-verification-code" name="code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" required></div></form>';
-      return modal("启用邮箱登录验证","验证邮箱后，后续密码登录将发送一次性验证码。",body,
+    if(m.kind==="email-address-link"){
+      const preview=addressLinkPreview(m.token);
+      const title=preview.purpose==="change-address"?"确认修改邮箱":"确认启用邮箱登录验证";
+      const body='<p>仅在你发起过此操作，并确认目标邮箱为 <strong>'+esc(preview.destination||"未知")+'</strong> 时继续。</p>';
+      return modal(title,"必须使用发起此操作的账户。",body,
         '<button type="button" class="btn" data-action="close-modal">取消</button>'+
-        '<button type="submit" class="btn btn-primary" form="email-verification-form">启用邮箱验证</button>');
+        '<button type="button" class="btn btn-primary" data-action="email-address-confirm">确认邮箱</button>');
     }
     if(m.kind==="mfa-setup"){
       const body='<p>在身份验证器中添加账户，输入下面的密钥或导入配置链接，再填写当前 6 位验证码。</p>'+
@@ -4417,15 +4431,27 @@
     if(a==="email-change"&&state.user&&state.emailVerification?.mail_configured!==false){
       state.modal={kind:"email-change"};render();return;
     }
-    if(a==="email-change-back"&&state.modal?.kind==="email-change-confirm"){
-      state.modal={kind:"email-change",email:state.modal.email};render();return;
-    }
     if(a==="email-verification-setup"){
+      const epoch=accountEpoch;
       try{
-        const setup=await request("/mfa/email/setup","POST",{});
-        state.modal={kind:"email-verification",secret:setup.secret};
-        render();toast("邮箱验证码已发送");
-      }catch(err){toast(err.message,true);}
+        await request("/mfa/email/setup","POST",{});
+        if(epoch===accountEpoch)toast("确认链接已发送，请检查邮箱。");
+      }catch(err){if(epoch===accountEpoch)toast(err.message,true);}
+      return;
+    }
+    if(a==="email-address-confirm"){
+      const m=state.modal,epoch=accountEpoch;
+      if(!state.user||m?.kind!=="email-address-link"||el.disabled)return;
+      el.disabled=true;
+      try{
+        const result=await request("/mfa/email/address/confirm","POST",{token:m.token});
+        if(epoch!==accountEpoch||state.modal!==m)return;
+        state.user={...state.user,email:result.email};
+        state.emailVerification=await request("/mfa/email/status");
+        if(epoch!==accountEpoch||state.modal!==m)return;
+        state.modal=null;invalidateReferences();render();await load();
+        if(epoch===accountEpoch)toast("邮箱已确认");
+      }catch(err){if(epoch===accountEpoch&&state.modal===m){el.disabled=false;toast(err.message,true);}}
       return;
     }
     if(a==="email-verification-disable"){
@@ -4817,7 +4843,7 @@
   document.addEventListener("submit",async event=>{
     const f=event.target;
     const formID=f.getAttribute("id");
-    if(!["passkey-rename-form","login-form","register-account-form","account-profile-form","edit-form","contact-form","command-form","password-form","notification-form","client-profile-form","push-channel-form","push-stream-key-form","device-transfer-form","reset-password-form","retention-form","mail-settings-form","mail-test-form","forgot-password-form","public-password-reset-form","accept-invitation-form","mfa-login-form","mfa-activate-form","mfa-confirm-form","email-verification-form","email-change-form","email-change-confirm-form"].includes(formID))return;
+    if(!["passkey-rename-form","login-form","register-account-form","account-profile-form","edit-form","contact-form","command-form","password-form","notification-form","client-profile-form","push-channel-form","push-stream-key-form","device-transfer-form","reset-password-form","retention-form","mail-settings-form","mail-test-form","forgot-password-form","public-password-reset-form","accept-invitation-form","mfa-login-form","mfa-activate-form","mfa-confirm-form","email-change-form"].includes(formID))return;
     event.preventDefault();
     const submission=accountEpoch+":"+formID;if(pendingForms.has(submission))return;pendingForms.add(submission);
     const submitter=event.submitter;if(submitter)submitter.disabled=true;
@@ -4865,35 +4891,9 @@
       try{
         const result=await request("/mfa/email/change/begin","POST",{email,current_password:f.elements.current_password?.value||""});
         if(epoch!==accountEpoch||state.modal!==m)return;
-        if(!result?.secret)throw Error("邮箱验证请求不完整");
-        state.modal={kind:"email-change-confirm",email,secret:result.secret};render();toast("邮箱验证码已发送");
+        if(!result?.sent)throw Error("邮箱确认邮件未发送");
+        state.modal=null;render();toast("确认链接已发送，请检查邮箱。");
       }catch(err){if(epoch===accountEpoch&&state.modal===m)toast(err.message,true);}
-      return;
-    }
-    if(formID==="email-change-confirm-form"){
-      const m=state.modal,epoch=accountEpoch;
-      if(m?.kind!=="email-change-confirm"||!state.user)return;
-      try{
-        const result=await request("/mfa/email/change/confirm","POST",{secret:m.secret,code:f.elements.code.value.trim()});
-        if(epoch!==accountEpoch)return;
-        if(!result?.email)throw Error("服务器未返回已验证的邮箱");
-        state.user={...state.user,email:result.email};
-        state.emailVerification={...state.emailVerification,email:result.email,verified:true};
-        if(state.modal===m)state.modal=null;
-        invalidateReferences();render();await load();
-        if(epoch===accountEpoch)toast("邮箱已验证并更新");
-      }catch(err){if(epoch===accountEpoch&&state.modal===m)toast(err.message,true);}
-      return;
-    }
-    if(formID==="email-verification-form"){
-      if(state.modal?.kind!=="email-verification")return;
-      try{
-        await request("/mfa/email/enable","POST",{
-          secret:state.modal.secret,code:f.elements.code.value.trim()
-        });
-        state.emailVerification=await request("/mfa/email/status");
-        state.modal=null;render();toast("邮箱登录验证已启用");
-      }catch(err){toast(err.message,true);}
       return;
     }
     if(formID==="mfa-activate-form"){
@@ -5222,6 +5222,7 @@
   window.addEventListener("pageshow",receiveLoginFromOtherTab);
   window.addEventListener("hashchange",()=>{
     const hash=location.hash||"";
+    if(captureEmailAddressLink(hash)){render();return;}
     for(const [prefix,kind] of [["#/password-reset?","public-reset-password"],["#/invite?","accept-invitation"]]){
       if(!hash.startsWith(prefix))continue;
       const token=new URLSearchParams(hash.slice(hash.indexOf("?")+1)).get("token");
