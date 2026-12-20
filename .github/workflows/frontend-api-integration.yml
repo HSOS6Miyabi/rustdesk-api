@@ -29,6 +29,20 @@ permissions:
 jobs:
   frontend-api-contract:
     runs-on: ubuntu-22.04
+    services:
+      timescale:
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
+        env:
+          POSTGRES_USER: rustdesk
+          POSTGRES_PASSWORD: test-only-password
+          TIMESCALEDB_TELEMETRY: "off"
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U rustdesk -d postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +76,24 @@ jobs:
       - name: Run Go tests
         shell: bash
         run: go test ./... -count=1 -coverpkg=./... -covermode=atomic -coverprofile="$RUNNER_TEMP/unit-coverage.out" 2>&1 | tee "$RUNNER_TEMP/go-tests.log"
+      - name: Prepare the disposable TimescaleDB API fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+          export PGPASSWORD=test-only-password
+          pg=(psql -X -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U rustdesk)
+          "${pg[@]}" -d postgres -c 'CREATE DATABASE rustdesk_ci_http_contract TEMPLATE template0'
+          "${pg[@]}" -d rustdesk_ci_http_contract -c 'CREATE EXTENSION timescaledb'
       - name: Verify browser endpoints with real HTTP requests
+        env:
+          RUSTDESK_API_GORM_TYPE: "postgresql"
+          RUSTDESK_API_POSTGRESQL_HOST: "127.0.0.1"
+          RUSTDESK_API_POSTGRESQL_PORT: "5432"
+          RUSTDESK_API_POSTGRESQL_USER: "rustdesk"
+          RUSTDESK_API_POSTGRESQL_PASSWORD: "test-only-password"
+          RUSTDESK_API_POSTGRESQL_DBNAME: "rustdesk_ci_http_contract"
         if: ${{ !cancelled() }}
         shell: bash
         run: |

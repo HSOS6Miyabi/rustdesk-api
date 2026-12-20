@@ -57,7 +57,7 @@
 
 ## 运行环境
 
-建议使用 Go 1.23 或更新版本。数据库支持 SQLite、MySQL 和 PostgreSQL。默认使用 SQLite，不需要单独安装数据库服务。
+建议使用 Go 1.23 或更新版本。运行中的 API 仅支持目标数据库已启用 TimescaleDB 的 PostgreSQL。旧 SQLite、MySQL、MariaDB 只作为离线迁移来源。启动前请按 [TimescaleDB 升级说明](docs/UPGRADE.md) 准备目标并配置连接。
 
 在服务器上执行：
 
@@ -84,6 +84,7 @@ Docker 构建与运行：
 ```bash
 docker build -t rustdesk-api .
 docker run -d --name rustdesk-api -p 21114:21114 \
+  --env-file ./rustdesk-api.env \
   -v "$PWD/data:/app/data" \
   --stop-timeout 75 --restart unless-stopped rustdesk-api
 ```
@@ -123,7 +124,7 @@ RUSTDESK_API_IMAGE=kenvix/rustdesk-api:v3.0.0-api.129 docker compose up -d
 
 ## 更新现有安装
 
-升级之前备份 `data/rustdeskapi.db`，MySQL 或 PostgreSQL 用户请备份对应数据库。新版本启动时会检查数据库表、字段和索引，并补充缺少的内容。原有用户、SSO 设置、设备、地址簿和访问记录会保留。
+从旧存储升级时先完成 TimescaleDB 导入和核对，再启动新版本。不要把已有站点指向一个空库。新版本不会自动降级到旧驱动。
 
 ## 构建、测试及发布
 

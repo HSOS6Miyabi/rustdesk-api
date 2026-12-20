@@ -42,6 +42,13 @@ func SaveControlRole(role *model.ControlRole)error {
 func DeleteControlRole(id uint)error{
 	if id==0{return errors.New("control role ID is required")}
 	return DB.Transaction(func(tx *gorm.DB)error{
+		// Lock the referenced row before touching its assignments. Writers
+		// use the same order so no assignment can outlive concurrent deletion.
+		var role model.ControlRole
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").Where("id = ?", id).Take(&role).Error; err != nil {
+			return err
+		}
 		if err:=tx.Where("role_id = ?",id).
 			Delete(&model.ControlRoleAssignment{}).Error;err!=nil{return err}
 		result:=tx.Where("id = ?",id).Delete(&model.ControlRole{})
@@ -83,23 +90,34 @@ func SaveControlRoleAssignment(item *model.ControlRoleAssignment)error{
 		number,_:=strconv.ParseUint(item.TargetId,10,32)
 		item.TargetId=strconv.FormatUint(number,10)
 	}
-	var role model.ControlRole
-	if err:=DB.Where("id = ?",item.RoleId).First(&role).Error;err!=nil{
-		return errors.New("control role does not exist")
-	}
-	if item.Id==0{
-		return DB.Clauses(clause.OnConflict{
-			Columns:[]clause.Column{{Name:"target_type"},{Name:"target_id"}},
-			DoUpdates:clause.AssignmentColumns([]string{"role_id","updated_at"}),
-		}).Create(item).Error
-	}
-	result:=DB.Model(&model.ControlRoleAssignment{}).Where("id = ?",item.Id).
-		Updates(map[string]interface{}{
-			"target_type":item.TargetType,"target_id":item.TargetId,"role_id":item.RoleId,
-		})
-	if result.Error!=nil{return result.Error}
-	if result.RowsAffected==0{return gorm.ErrRecordNotFound}
-	return nil
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var role model.ControlRole
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").Where("id = ?", item.RoleId).Take(&role).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.New("control role does not exist")
+		}
+		if err != nil {
+			return err
+		}
+		if item.Id == 0 {
+			return tx.Clauses(clause.OnConflict{
+				Columns: []clause.Column{{Name: "target_type"}, {Name: "target_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"role_id", "updated_at"}),
+			}).Create(item).Error
+		}
+		result := tx.Model(&model.ControlRoleAssignment{}).Where("id = ?", item.Id).
+			Updates(map[string]interface{}{
+				"target_type": item.TargetType, "target_id": item.TargetId, "role_id": item.RoleId,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
 }
 
 func DeleteControlRoleAssignment(id uint)error{

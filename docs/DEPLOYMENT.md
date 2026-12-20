@@ -2,7 +2,7 @@
 
 ## 1. 运行 API
 
-API 默认监听 `21114`。在 `conf/config.yaml` 中修改 `gin.api-addr`，可以指定其他监听地址。SQLite 默认保存在 `data/rustdeskapi.db`，请将整个 `data` 目录持久保存。
+API 默认监听 `21114`。在 `conf/config.yaml` 中修改 `gin.api-addr`，可以指定其他监听地址。运行数据库须启用 TimescaleDB 扩展。仍须持久保存应用的 data 目录（启动配置及应用文件）；旧 SQLite 仅作为离线迁移来源。
 
 执行：
 

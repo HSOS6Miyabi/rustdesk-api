@@ -81,6 +81,9 @@ async function openProfile(page){
 
 test.before(async()=>{
   assert.ok(fs.existsSync(binary),"Missing Go API executable "+binary);
+  assert.equal(process.env.RUSTDESK_API_GORM_TYPE,"postgresql","Use the disposable TimescaleDB fixture");
+  assert.equal(process.env.RUSTDESK_API_POSTGRESQL_HOST,"127.0.0.1");
+  assert.equal(process.env.RUSTDESK_API_POSTGRESQL_DBNAME,"rustdesk_ci_passkey");
   tmp=fs.mkdtempSync(path.join(os.tmpdir(),"rustdesk-passkey-"));
   fs.cpSync(path.join(root,"conf"),path.join(tmp,"conf"),{recursive:true});
   fs.mkdirSync(path.join(tmp,"data"));
