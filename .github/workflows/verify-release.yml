@@ -254,6 +254,7 @@ jobs:
           RUSTDESK_API_POSTGRESQL_USER: rustdesk
           RUSTDESK_API_POSTGRESQL_PASSWORD: test-only-password
           RUSTDESK_API_POSTGRESQL_DBNAME: rustdesk_ci_settings
+          RUSTDESK_API_POSTGRESQL_SSLMODE: disable # isolated loopback CI fixture only
         run: bash scripts/test_settings_startup.sh /tmp/rustdesk-api
 
   browser-e2e:
@@ -335,6 +336,7 @@ jobs:
           RUSTDESK_API_POSTGRESQL_USER: rustdesk
           RUSTDESK_API_POSTGRESQL_PASSWORD: test-only-password
           RUSTDESK_API_POSTGRESQL_DBNAME: rustdesk_ci_passkey
+          RUSTDESK_API_POSTGRESQL_SSLMODE: disable # isolated loopback CI fixture only
         run: |
           go build -o /tmp/rustdesk-passkey-api ./cmd/apimain.go
           node --test resources/admin/passkey.integration.cjs

@@ -39,7 +39,7 @@ func TestStartupRepairsSchemaWithoutDuplicateVersions(t *testing.T) {
     if err := db.Create(&model.Version{Version: DatabaseVersion}).Error; err != nil { t.Fatal(err) }
 
     previousDB, previousConfig, previousLogger := global.DB, global.Config, global.Logger
-    global.DB, global.Config, global.Logger = db, config.Config{Gorm:config.Gorm{Type:config.TypeSqlite}}, logrus.New()
+    global.DB, global.Config, global.Logger = db, config.Config{Gorm:config.Gorm{Type:"sqlite"}}, logrus.New()
     defer func(){ global.DB, global.Config, global.Logger = previousDB, previousConfig, previousLogger }()
 
     needs, err := databaseSchemaNeedsMigration(db)

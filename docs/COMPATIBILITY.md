@@ -20,7 +20,7 @@ API 可与配套 Server 分开部署。Server 的 `v1.1.17-api.21` 组合镜像�
 
 ## 数据库兼容性
 
-项目支持 SQLite、MySQL 与 PostgreSQL。默认 SQLite 数据库位于 `data/rustdeskapi.db`。正式升级前应备份现有数据库，在独立环境恢复并测试。新增数据库字段不会自动出现在旧程序中；回退至旧版本前，应先核对迁移表和业务数据，必要时恢复升级前的数据库备份。
+API 在线运行只支持已启用 TimescaleDB 的 PostgreSQL。旧 SQLite、MySQL 仅可离线迁移，不能作为回退运行方式。新版本已提交迁移后，不得直接让旧版程序连接更高版本数据库。
 
 ## 功能启用条件
 

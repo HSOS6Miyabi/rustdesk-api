@@ -25,11 +25,12 @@ jobs:
     timeout-minutes: 12
     services:
       postgres:
-        image: postgres:16
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: converter_test
           POSTGRES_PASSWORD: test-only-password
           POSTGRES_DB: converter_mysql
+          TIMESCALEDB_TELEMETRY: "off"
         ports:
           - 5432:5432
         options: >-
@@ -49,6 +50,8 @@ jobs:
           python-version: '3.11'
       - name: Verify conversion behavior
         run: python3 -m unittest discover -s tests -p 'test_convert_to_postgres.py' -v
+      - name: Enable TimescaleDB in the offline-import target
+        run: psql --dbname=converter_mysql -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS timescaledb"
       - name: Create sample MySQL export
         shell: bash
         run: |
@@ -99,7 +102,8 @@ jobs:
           PY
       - name: Convert and import SQLite database into PostgreSQL
         run: |
-          createdb converter_sqlite
+          createdb -T template0 converter_sqlite
+          psql --dbname=converter_sqlite -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS timescaledb"
           python3 scripts/convert_to_postgres.py --source sqlite \
             --input "$RUNNER_TEMP/source-sqlite.db" \
             --output "$RUNNER_TEMP/from-sqlite.sql"

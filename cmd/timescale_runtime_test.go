@@ -77,7 +77,7 @@ func TestRuntimeTimescaleGateRejectsPlainBeforeAnyWrite(t *testing.T) {
 		t.Fatalf("plain PostgreSQL gate failed: %v", err)
 	}
 	requireDisposablePublicTables(t, cfg, 0)
-	for _, dialect := range []string{config.TypeMysql, config.TypeSqlite, ""} {
+	for _, dialect := range []string{"mysql", "sqlite", ""} {
 		cfg.Gorm.Type = dialect
 		if db, err := openRuntimeDatabase(cfg, logger); db != nil || !errors.Is(err, config.ErrTimescaleRequired) {
 			t.Fatalf("obsolete driver %q was not rejected: %v", dialect, err)

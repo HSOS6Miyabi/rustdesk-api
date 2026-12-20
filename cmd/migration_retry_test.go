@@ -26,7 +26,7 @@ func TestLegacyMigrationRetriesAfterFailure(t *testing.T) {
 	defer conn.Close()
 	conn.SetMaxOpenConns(1)
 	oldDB, oldConfig, oldLogger := global.DB, global.Config, global.Logger
-	global.DB, global.Config, global.Logger = db, config.Config{Gorm: config.Gorm{Type: config.TypeSqlite}}, logrus.New()
+	global.DB, global.Config, global.Logger = db, config.Config{Gorm: config.Gorm{Type: "sqlite"}}, logrus.New()
 	global.Logger.SetOutput(io.Discard)
 	defer func() { global.DB, global.Config, global.Logger = oldDB, oldConfig, oldLogger }()
 
