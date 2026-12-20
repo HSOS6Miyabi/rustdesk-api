@@ -72,6 +72,13 @@ async function pageFor(token="",width=1440){
   return {context,page};
 }
 
+async function openProfile(page){
+  const openNav=page.getByRole("button",{name:"打开导航",exact:true});
+  if(await openNav.isVisible())await openNav.click();
+  await page.getByRole("button",{name:"打开个人设置",exact:true}).click();
+  await page.getByRole("heading",{name:"通行密钥",exact:true}).waitFor();
+}
+
 test.before(async()=>{
   assert.ok(fs.existsSync(binary),"Missing Go API executable "+binary);
   tmp=fs.mkdtempSync(path.join(os.tmpdir(),"rustdesk-passkey-"));
@@ -109,7 +116,13 @@ test.after(async()=>{
 test("Passkey enrollment, authenticated login, replay denial and revocation",async()=>{
   const admin=await ok("/login","POST",{username:"admin",password,platform:"web"});
   assert.ok(admin.token);
-  const {context,page}=await pageFor(admin.token);
+  // Separate account keeps the next test independent while the last key stays bound.
+  const username="passkey_owner_r02", ownerPassword="Synthetic#PasskeyOwnerR02";
+  await ok("/user/create","POST",{username,password:ownerPassword,nickname:"通行密钥测试账户",
+    email:"passkey-owner@example.test",group_id:1,is_admin:false,status:1,remark:""},admin.token);
+  const owner=await ok("/login","POST",{username,password:ownerPassword,platform:"web"});
+  assert.ok(owner.token);
+  const {context,page}=await pageFor(owner.token);
   try{
     await page.goto("http://localhost:"+port+"/_admin/#/profile",{waitUntil:"networkidle"});
     await page.getByRole("heading",{name:"个人设置"}).waitFor();
@@ -132,7 +145,7 @@ test("Passkey enrollment, authenticated login, replay denial and revocation",asy
       const messages=await page.locator(".toast-wrap").allTextContents();
       throw Error("Passkey registration failed: "+JSON.stringify(messages)+"; "+err.message);
     }
-    const list=await ok("/passkey/list","GET",undefined,admin.token);
+    const list=await ok("/passkey/list","GET",undefined,owner.token);
     assert.equal(list.total,1);
     assert.equal(list.list[0].name,"测试设备");
     assert.doesNotMatch(JSON.stringify(list),/credential_json|public_key/i);
@@ -144,15 +157,23 @@ test("Passkey enrollment, authenticated login, replay denial and revocation",asy
     await page.locator('[data-action="passkey-login"]').click();
     await page.getByText("通行密钥登录成功").waitFor({timeout:16000});
     const session=await page.evaluate(()=>sessionStorage.getItem("rustdesk.console.token"));
-    assert.ok(session&&session!==admin.token);
-    assert.equal((await ok("/user/current","GET",undefined,session)).username,"admin");
+    assert.ok(session&&session!==owner.token);
+    assert.equal((await ok("/user/current","GET",undefined,session)).username,username);
 
-    page.on("dialog",dialog=>dialog.accept());
-    await page.locator('nav.side-scroll button[data-view="profile"]').click();
+    page.once("dialog",dialog=>dialog.accept());
+    await openProfile(page);
     await page.locator('[data-action="passkey-revoke"]').first().click();
-    await page.getByText("通行密钥已移除").waitFor({timeout:9000});
-    const removed=await ok("/passkey/list","GET",undefined,session);
-    assert.equal(removed.total,0);
+    await page.getByText("这是该站点最后一把通行密钥。请先添加另一把，再移除这把。",{exact:true}).waitFor({timeout:9000});
+    const retained=await ok("/passkey/list","GET",undefined,session);
+    assert.deepEqual(retained.list.map(key=>key.id),[list.list[0].id]);
+
+    await page.locator('[data-action="logout"]').click();
+    await page.locator('[data-action="passkey-login"]').click();
+    const stillWorks=await page.waitForFunction(previous=>{
+      const current=sessionStorage.getItem("rustdesk.console.token");
+      return current&&current!==previous?current:null;
+    },session);
+    assert.equal((await ok("/user/current","GET",undefined,await stillWorks.jsonValue())).username,username);
 
     const forgery=await call("/passkey/login/finish","POST",{
       session_id:"a".repeat(43),credential:{id:"forged",response:{}}
@@ -170,11 +191,15 @@ test("two authenticators, friendly default, owner rename and used-time ordering"
   const profile="http://localhost:"+port+"/_admin/#/profile";
   const rows=page=>page.locator(".passkey-item strong");
   const signIn=async page=>{
+    const session=await page.evaluate(()=>sessionStorage.getItem("rustdesk.console.token"));
     await page.locator('[data-action="logout"]').click();
     await page.locator('[data-action="passkey-login"]').click();
-    await page.getByText("通行密钥登录成功").waitFor({timeout:16000});
-    await page.locator('nav.side-scroll button[data-view="profile"]').click();
-    await page.getByRole("heading",{name:"通行密钥",exact:true}).waitFor();
+    const fresh=await page.waitForFunction(previous=>{
+      const current=sessionStorage.getItem("rustdesk.console.token");
+      return current&&current!==previous?current:null;
+    },session);
+    assert.equal((await ok("/user/current","GET",undefined,await fresh.jsonValue())).username,"admin");
+    await openProfile(page);
   };
   try {
     await a.page.goto(profile,{waitUntil:"networkidle"});
@@ -206,6 +231,9 @@ test("two authenticators, friendly default, owner rename and used-time ordering"
     b.page.once("dialog",dialog=>dialog.accept());
     await b.page.getByRole("button",{name:"移除通行密钥：测试钥匙甲改名",exact:true}).click();
     await b.page.getByText("通行密钥已移除").waitFor({timeout:9000});
+    assert.deepEqual(await rows(b.page).allTextContents(),[uaName]);
+    await signIn(b.page);
+    await rows(b.page).filter({hasText:uaName}).waitFor();
     assert.deepEqual(await rows(b.page).allTextContents(),[uaName]);
     assert.equal(await b.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),true);
   } finally {await a.context.close();await b.context.close();}

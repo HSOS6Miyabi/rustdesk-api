@@ -15,7 +15,6 @@ import (
 
     "github.com/go-webauthn/webauthn/protocol"
     "github.com/go-webauthn/webauthn/webauthn"
-    "github.com/lejianwen/rustdesk-api/v2/global"
     "github.com/lejianwen/rustdesk-api/v2/model"
     "gorm.io/gorm"
     "gorm.io/gorm/clause"
@@ -403,7 +402,7 @@ func RenameAccountPasskey(userID, id uint, name string) (string, error) {
     return label, err
 }
 
-var ErrLastPasskey = errors.New("这是该站点仅存的登录方式。请先添加另一把通行密钥，或在允许密码登录时设置本地密码")
+var ErrLastPasskey = errors.New("这是该站点最后一把通行密钥。请先添加另一把，再移除这把。")
 
 func RevokeAccountPasskey(userID, id uint) error {
     if userID == 0 || id == 0 {
@@ -420,18 +419,16 @@ func RevokeAccountPasskey(userID, id uint) error {
         if err := tx.Where("user_id = ? AND id = ?", userID, id).First(&key).Error; err != nil {
             return err
         }
-        if user.Password == "" || global.Config.App.DisablePwdLogin {
-            var other int64
-            if err := tx.Model(&model.UserPasskey{}).
-                Where("user_id = ? AND rp_id = ? AND id <> ?", userID, key.RPID, id).
-                Count(&other).Error; err != nil {
-                return err
-            }
-            // Another host's passkey is not a fallback for this relying party.
-            // A configured external IdP is not assumed to be reachable either.
-            if other == 0 {
-                return ErrLastPasskey
-            }
+        // A configured password or identity provider does not prove the
+        // account owner can complete that sign-in. Keep one key at this RP.
+        var other int64
+        if err := tx.Model(&model.UserPasskey{}).
+            Where("user_id = ? AND rp_id = ? AND id <> ?", userID, key.RPID, id).
+            Count(&other).Error; err != nil {
+            return err
+        }
+        if other == 0 {
+            return ErrLastPasskey
         }
         result := tx.Where("user_id = ? AND id = ?", userID, id).Delete(&model.UserPasskey{})
         if result.Error != nil {

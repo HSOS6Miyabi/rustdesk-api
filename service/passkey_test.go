@@ -104,10 +104,10 @@ func TestPasskeyAccountIsolationAndCredentialRevocation(t *testing.T){
     }
 }
 
-func TestPasskeyNamesOrderingAndPasswordFallback(t *testing.T) {
+func TestPasskeyNamesOrderingAndLastKeyProtection(t *testing.T) {
     cleanup := setupGroupDB(t)
     defer cleanup()
-    if err := DB.AutoMigrate(&model.UserPasskey{}); err != nil {t.Fatal(err)}
+    if err := DB.AutoMigrate(&model.UserPasskey{}, &model.UserToken{}); err != nil {t.Fatal(err)}
     users := seedGroups(t)
     owner := users["member"].Id
     newKey := func(id, name string, used int64) model.UserPasskey {
@@ -137,13 +137,66 @@ func TestPasskeyNamesOrderingAndPasswordFallback(t *testing.T) {
     if _, err := RenameAccountPasskey(owner,latest.Id,"   "); err == nil {t.Fatal("empty rename accepted")}
     if _, err := RenameAccountPasskey(owner,latest.Id,"行李箱  🔑"); err != nil {t.Fatal(err)}
     if err := DB.Where("user_id = ? AND id <> ?",owner,earliest.Id).Delete(&model.UserPasskey{}).Error; err != nil {t.Fatal(err)}
-    if err := DB.Model(&model.User{}).Where("id = ?",owner).Update("password","synthetic-nonempty-password-hash").Error; err != nil {t.Fatal(err)}
+    if err := (&UserService{}).UpdatePassword(users["member"], "Synthetic-Password-For-Last-Key"); err != nil {
+        t.Fatal(err)
+    }
     oldPolicy := global.Config.App.DisablePwdLogin
-    defer func(){global.Config.App.DisablePwdLogin=oldPolicy}()
-    global.Config.App.DisablePwdLogin=true
-    if err := RevokeAccountPasskey(owner,earliest.Id); !errors.Is(err,ErrLastPasskey) {t.Fatalf("disabled passwords counted as fallback: %v",err)}
-    global.Config.App.DisablePwdLogin=false
-    if err := RevokeAccountPasskey(owner,earliest.Id); err != nil {t.Fatal("enabled password fallback:",err)}
+    defer func() { global.Config.App.DisablePwdLogin = oldPolicy }()
+    for _, disabled := range []bool{false, true} {
+        global.Config.App.DisablePwdLogin = disabled
+        for attempt := 0; attempt < 2; attempt++ {
+            if err := RevokeAccountPasskey(owner, earliest.Id); !errors.Is(err, ErrLastPasskey) {
+                t.Fatalf("last credential was not protected (disable_pwd=%v): %v", disabled, err)
+            }
+        }
+    }
+    remaining, err := ListAccountPasskeys(owner)
+    if err != nil || len(remaining) != 1 || remaining[0].ID != earliest.Id {
+        t.Fatalf("protected credential changed after repeated removal: %v %v", remaining, err)
+    }
+}
+
+func TestPasskeyConcurrentRevocationsKeepOneAtSite(t *testing.T) {
+    cleanup := setupGroupDB(t)
+    defer cleanup()
+    if err := DB.AutoMigrate(&model.UserPasskey{}); err != nil {
+        t.Fatal(err)
+    }
+    owner := seedGroups(t)["member"].Id
+    keys := make([]model.UserPasskey, 2)
+    for i, id := range []string{"synthetic-desk-first", "synthetic-desk-second"} {
+        keys[i] = model.UserPasskey{
+            UserId: owner, RPID: "desk.example.test", CredentialID: id,
+            CredentialDigest: passkeyDigest(id), CredentialJSON: "{}", Name: id,
+        }
+        if err := DB.Create(&keys[i]).Error; err != nil {
+            t.Fatal(err)
+        }
+    }
+    start, results := make(chan struct{}), make(chan error, len(keys))
+    for _, key := range keys {
+        go func(id uint) {
+            <-start
+            results <- RevokeAccountPasskey(owner, id)
+        }(key.Id)
+    }
+    close(start)
+    removed, protected := 0, 0
+    for range keys {
+        err := <-results
+        switch {
+        case err == nil:
+            removed++
+        case errors.Is(err, ErrLastPasskey):
+            protected++
+        default:
+            t.Errorf("unexpected removal result: %v", err)
+        }
+    }
+    remaining, err := ListAccountPasskeys(owner)
+    if removed != 1 || protected != 1 || err != nil || len(remaining) != 1 {
+        t.Fatalf("expected exactly one removal and one protected key: removed=%d protected=%d remaining=%v err=%v", removed, protected, remaining, err)
+    }
 }
 
 func TestPasskeyDefaultNameUsesOnlyFriendlyDeviceAndBrowser(t *testing.T) {
