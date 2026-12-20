@@ -110,7 +110,6 @@ func StartSessionMaintenance() {
 					if !waitForWorkContext(ctx, sessionMaintenanceWake, 10*time.Second, true) { return }
 					continue
 				}
-				delay, hasDeadline = sharedDatabaseDeadline(delay, hasDeadline)
 				if !waitForWorkContext(ctx, sessionMaintenanceWake, delay, hasDeadline) { return }
 			}
 		})

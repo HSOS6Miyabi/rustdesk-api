@@ -6,25 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lejianwen/rustdesk-api/v2/config"
-	"github.com/lejianwen/rustdesk-api/v2/model"
+		"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
 )
-
-const sharedDatabaseRefresh = 5 * time.Second
-
-func sharedDatabaseWorkersEnabled() bool {
-	return sharedEventWorkersEnabled() || config.RuntimeBool("runtime.multi-instance-cache")
-}
-
-// Remote database changes cannot wake a process-local channel. Limit the
-// sleep interval only in shared-database deployments.
-func sharedDatabaseDeadline(delay time.Duration, scheduled bool) (time.Duration, bool) {
-	if sharedDatabaseWorkersEnabled() && (!scheduled || delay > sharedDatabaseRefresh) {
-		return sharedDatabaseRefresh, true
-	}
-	return delay, scheduled
-}
 
 // activeDeliveryClaim prevents a worker from changing a delivery after its lease
 // has expired and another worker has claimed the row.
@@ -75,8 +59,7 @@ func waitForWork(wake <-chan struct{}, due time.Duration, hasDeadline bool) {
 }
 
 // The scheduler restores persisted jobs at startup and after interruption.
-// Single-instance wakeups follow task inserts and retry deadlines; shared
-// deployments also recheck the database periodically.
+// Wakeups follow transaction commits and known retry or lease deadlines.
 func runDeliveryScheduler(ctx context.Context, wake <-chan struct{}, table interface{},
 	maxAttempts int, leaseSeconds int64, process func(int) (int, error), category string) {
 	for {
@@ -94,7 +77,6 @@ func runDeliveryScheduler(ctx context.Context, wake <-chan struct{}, table inter
 			if !waitForWorkContext(ctx, wake, 10*time.Second, true) { return }
 			continue
 		}
-		delay, pending = sharedDatabaseDeadline(delay, pending)
 		if !waitForWorkContext(ctx, wake, delay, pending) { return }
 	}
 }

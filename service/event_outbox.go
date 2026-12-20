@@ -204,9 +204,6 @@ func startEventOutboxWorker(ctx context.Context, wake <-chan struct{}, table int
 			if !waitForWorkContext(ctx, wake, 10*time.Second, true) { return }
 			continue
 		}
-		if sharedEventWorkersEnabled() && (!scheduled || delay > 5*time.Second) {
-			delay, scheduled = 5*time.Second, true
-		}
 		if !waitForWorkContext(ctx, wake, delay, scheduled) { return }
 	}
 }
