@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+
+	"github.com/lejianwen/rustdesk-api/v2/internal/mailtest"
 )
 
 func prepareEmailVerification(t *testing.T)(*model.User,func()) {
@@ -33,8 +35,10 @@ func oneTimeEmailCode(t *testing.T,received <-chan string)string{
 	case body=<-received:
 	case <-time.After(5*time.Second):t.Fatal("email code was not delivered")
 	}
-	match:=regexp.MustCompile(`验证码：([0-9]{6})`).FindStringSubmatch(body)
+	captured:=mailtest.Read(t,body)
+	match:=regexp.MustCompile(`验证码：([0-9]{6})`).FindStringSubmatch(captured.Plain)
 	if len(match)!=2{t.Fatalf("SMTP email does not contain the code: %q",body)}
+	if captured.Subject!="RustDesk 邮箱验证码"||!strings.Contains(captured.HTML,match[1])||!strings.Contains(captured.HTML,"10 分钟"){t.Fatal("verification HTML did not preserve code and expiry")}
 	return match[1]
 }
 

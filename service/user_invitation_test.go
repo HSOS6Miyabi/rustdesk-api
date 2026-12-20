@@ -9,6 +9,8 @@ import (
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/utils"
+
+	"github.com/lejianwen/rustdesk-api/v2/internal/mailtest"
 )
 
 func TestTeamInvitationRegistersOnlySelectedAccount(t *testing.T){
@@ -27,7 +29,9 @@ func TestTeamInvitationRegistersOnlySelectedAccount(t *testing.T){
 	}
 	var message string
 	select{case message=<-email:case <-time.After(3*time.Second):t.Fatal("invitation email was not delivered")}
-	link:=regexp.MustCompile(`https://[^\s]+`).FindString(message)
+	captured:=mailtest.Read(t,message)
+	link:=regexp.MustCompile(`https://[^\s]+`).FindString(captured.Plain)
+	if captured.Subject!="RustDesk 团队账户邀请"||!strings.Contains(captured.HTML,`href="`+link+`"`)||!strings.Contains(captured.HTML,"2 天"){t.Fatal("invitation HTML did not preserve the original link and expiry")}
 	if !strings.Contains(link,"/_admin/#/invite?token="){
 		t.Fatalf("invitation link was missing: %s",message)
 	}

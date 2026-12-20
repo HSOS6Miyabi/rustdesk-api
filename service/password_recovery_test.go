@@ -8,6 +8,8 @@ import (
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/utils"
+
+	"github.com/lejianwen/rustdesk-api/v2/internal/mailtest"
 )
 
 func TestPasswordRecoveryByEmail(t *testing.T){
@@ -31,7 +33,9 @@ func TestPasswordRecoveryByEmail(t *testing.T){
 	case email=<-received:
 	case <-time.After(3*time.Second):t.Fatal("password recovery email was not delivered")
 	}
-	link:=regexp.MustCompile(`https://[^\s]+`).FindString(email)
+	captured:=mailtest.Read(t,email)
+	link:=regexp.MustCompile(`https://[^\s]+`).FindString(captured.Plain)
+	if captured.Subject!="RustDesk 账户密码恢复"||!strings.Contains(captured.HTML,`href="`+link+`"`)||!strings.Contains(captured.HTML,"15 分钟"){t.Fatal("recovery HTML did not preserve the original link and expiry")}
 	if !strings.Contains(link,"/_admin/#/password-reset?token="){
 		t.Fatalf("password recovery email contains no reset link: %q",email)
 	}

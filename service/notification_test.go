@@ -9,6 +9,8 @@ import (
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
+
+	"github.com/lejianwen/rustdesk-api/v2/internal/mailtest"
 )
 
 func TestNotificationSettingsQueueAndSMTPDelivery(t *testing.T) {
@@ -49,7 +51,10 @@ func TestNotificationSettingsQueueAndSMTPDelivery(t *testing.T) {
 	if err != nil || processed != 1 { t.Fatalf("SMTP delivery failed: %d %v", processed, err) }
 	select {
 	case body := <-delivered:
-		if !strings.Contains(body, "部署已批准") || !strings.Contains(body, "team@example.test") {
+		captured := mailtest.Read(t,body)
+		if !strings.Contains(captured.Plain, "部署已批准") || !strings.Contains(body, "team@example.test") ||
+			!strings.Contains(captured.HTML,"管理员通知") || !strings.Contains(captured.HTML,"部署已批准") ||
+			captured.Subject != rows[0].Subject {
 			t.Fatalf("notification content is invalid: %s", body)
 		}
 	case <-time.After(3*time.Second):

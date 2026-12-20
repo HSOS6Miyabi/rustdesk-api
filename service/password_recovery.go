@@ -60,7 +60,7 @@ func RequestPasswordReset(email string)error{
 	if err:=DB.Create(record).Error;err!=nil{return err}
 	confirmation:=strings.TrimRight(settings.BaseURL,"/")+"/_admin/#/password-reset?token="+url.QueryEscape(raw)
 	body:=fmt.Sprintf("收到 RustDesk 账户密码恢复请求。\n\n请在 15 分钟内打开下面的地址并设置新密码：\n%s\n\n如果没有请求重设密码，可以忽略此邮件。\n",confirmation)
-	if err:=sendSMTP(settings,user.Email,"RustDesk 账户密码恢复",body);err!=nil{
+	if err:=sendSMTP(settings,user.Email,"RustDesk 账户密码恢复",body,passwordResetPresentation(confirmation,passwordResetLifetimeSeconds/60));err!=nil{
 		DB.Delete(record)
 		return err
 	}

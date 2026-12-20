@@ -120,7 +120,7 @@ func createEmailChallenge(userID uint,purpose string, authenticated *model.User,
 	if purpose=="login"{activity="登录 RustDesk"}
 	if purpose=="change"{activity="变更 RustDesk 账户邮箱"}
 	body:=fmt.Sprintf("你正在%s。\n\n本次邮箱验证码：%s\n\n验证码有效期为 10 分钟，请在当前验证页面输入。如果没有发起该操作，请忽略这封邮件。",activity,code)
-	if err:=sendSMTP(settings,email,"RustDesk 邮箱验证码",body);err!=nil{
+	if err:=sendSMTP(settings,email,"RustDesk 邮箱验证码",body,emailCodePresentation(purpose,code,emailCodeLifetimeSeconds/60));err!=nil{
 		_ = DB.Where("id = ?",record.Id).Delete(&model.EmailCodeChallenge{}).Error
 		return "",err
 	}

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net"
 	"net/http"
 	"net/mail"
@@ -227,10 +226,19 @@ func safePushError(body []byte) string {
 	return "request rejected"
 }
 
-func sendPushSMTP(channel *model.PushChannel, title, body string) error {
+func sendPushSMTP(channel *model.PushChannel, title, body string, eventType ...string) error {
 	if channel == nil { return errors.New("missing SMTP configuration") }
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	category := "个人通知"
+	if len(eventType) > 0 && eventType[0] == "test.manual" {
+		category = "渠道测试"
+	}
+	sender := (&mail.Address{Address: channel.SMTPFrom}).String()
+	recipient := (&mail.Address{Address: channel.SMTPTo}).String()
+	p := noticePresentation(category, strings.TrimPrefix(title, "[RustDesk] "), body)
+	content, err := composeOutboundMail(sender, recipient, title, body, "", p, time.Now())
+	if err != nil { return err }
 	addr := net.JoinHostPort(channel.SMTPHost, strconv.Itoa(channel.SMTPPort))
 	conn, err := pushDialContext(ctx, "tcp", addr)
 	if err != nil { return err }
@@ -261,12 +269,7 @@ func sendPushSMTP(channel *model.PushChannel, title, body string) error {
 	if err := client.Rcpt(channel.SMTPTo); err != nil { return err }
 	writer, err := client.Data()
 	if err != nil { return err }
-	sender := (&mail.Address{Address: channel.SMTPFrom}).String()
-	recipient := (&mail.Address{Address: channel.SMTPTo}).String()
-	mailBody := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s",
-		sender, recipient, mime.QEncoding.Encode("utf-8", title), time.Now().Format(time.RFC1123Z),
-		strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\n", "\r\n"))
-	if _, err := io.WriteString(writer, mailBody); err != nil { writer.Close(); return err }
+	if _, err := writer.Write(content); err != nil { writer.Close(); return err }
 	if err := writer.Close(); err != nil { return err }
 	// The server has accepted DATA. A failed QUIT does not undo delivery.
 	_ = client.Quit()
@@ -275,7 +278,7 @@ func sendPushSMTP(channel *model.PushChannel, title, body string) error {
 
 func sendPushDelivery(channel *model.PushChannel, delivery *model.PushDelivery) error {
 	if channel == nil || !channel.Enabled { return errors.New("推送渠道已关闭") }
-	if channel.Kind == "smtp" { return sendPushSMTP(channel, delivery.Title, delivery.Body) }
+	if channel.Kind == "smtp" { return sendPushSMTP(channel, delivery.Title, delivery.Body, delivery.EventType) }
     if channel.Kind == "webhook" { return sendPushWebhook(channel, delivery) }
 	if channel.Kind == "messagepusher" || channel.Kind == "serverchan" {
 		return sendPushHTTP(channel, delivery.Title, delivery.Body)

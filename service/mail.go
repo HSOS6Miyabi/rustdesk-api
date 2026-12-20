@@ -8,9 +8,6 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
-	"fmt"
-	"io"
-	"mime"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -173,16 +170,16 @@ func SaveMailSettings(input MailSettingsInput) (*PublicMailSettings,error){
 	return GetPublicMailSettings()
 }
 
-func sendSMTP(settings *model.SMTPSetting,to,subject,body string) error{
+func sendSMTP(settings *model.SMTPSetting,to,subject,body string,presentation ...mailPresentation) error{
 	if settings==nil{return errors.New("SMTP settings are required")}
 	return sendSMTPWithTLS(settings,to,subject,body,&tls.Config{
 		ServerName:settings.Host,MinVersion:tls.VersionTLS12,
-	})
+	},presentation...)
 }
 
 // sendSMTPWithTLS shares the production SMTP implementation with tests that
 // supply a private certificate authority for their isolated mail server.
-func sendSMTPWithTLS(settings *model.SMTPSetting,to,subject,body string,tlsOptions *tls.Config) error{
+func sendSMTPWithTLS(settings *model.SMTPSetting,to,subject,body string,tlsOptions *tls.Config,presentation ...mailPresentation) error{
 	if settings==nil||tlsOptions==nil{return errors.New("SMTP TLS settings are required")}
 	if tlsOptions.MinVersion<tls.VersionTLS12{return errors.New("SMTP requires TLS 1.2 or newer")}
 	if !settings.Enabled{return errors.New("SMTP email service is disabled")}
@@ -191,6 +188,11 @@ func sendSMTPWithTLS(settings *model.SMTPSetting,to,subject,body string,tlsOptio
 	if strings.ContainsAny(subject,"\r\n")||strings.ContainsAny(body,"\x00"){
 		return errors.New("invalid email content")
 	}
+	p:=noticePresentation("管理员通知",strings.TrimPrefix(subject,"[RustDesk] "),body)
+	if len(presentation)>0{p=presentation[0]}
+	sender:=(&mail.Address{Name:settings.SenderName,Address:settings.SenderEmail}).String()
+	content,err:=composeOutboundMail(sender,recipient.Address,subject,body,settings.SenderName,p,time.Now().UTC())
+	if err!=nil{return err}
 	addr:=net.JoinHostPort(settings.Host,strconv.Itoa(settings.Port))
 	dialer:=&net.Dialer{Timeout:8*time.Second}
 	var conn net.Conn
@@ -218,11 +220,7 @@ func sendSMTPWithTLS(settings *model.SMTPSetting,to,subject,body string,tlsOptio
 	if err:=client.Rcpt(recipient.Address);err!=nil{return err}
 	stream,err:=client.Data()
 	if err!=nil{return err}
-	sender:=(&mail.Address{Name:settings.SenderName,Address:settings.SenderEmail}).String()
-	content:=fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s",
-		sender,recipient.Address,mime.QEncoding.Encode("utf-8",subject),
-		time.Now().UTC().Format(time.RFC1123Z),strings.ReplaceAll(strings.ReplaceAll(body,"\r\n","\n"),"\n","\r\n"))
-	if _,err:=io.WriteString(stream,content);err!=nil{stream.Close();return err}
+	if _,err:=stream.Write(content);err!=nil{stream.Close();return err}
 	if err:=stream.Close();err!=nil{return err}
 	// The server has accepted DATA. A failed QUIT does not undo delivery.
 	_ = client.Quit()
@@ -233,4 +231,17 @@ func SendMail(to,subject,body string) error {
 	settings,err:=currentMailSettings()
 	if err!=nil{return err}
 	return sendSMTP(settings,to,subject,body)
+}
+
+func SendTestMail(to string) error {
+	settings, err := currentMailSettings()
+	if err != nil {
+		return err
+	}
+	const subject = "RustDesk 邮件服务测试"
+	const body = "RustDesk API 邮件服务已配置完成。"
+	return sendSMTP(settings, to, subject, body, mailPresentation{
+		Category: "系统邮件", Heading: "邮件服务测试",
+		Intro: body, Note: "这是一封手动发送的测试邮件，无需回复。",
+	})
 }

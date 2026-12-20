@@ -1,10 +1,8 @@
 package api
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -22,54 +20,9 @@ import (
 	log "github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-)
 
-func emailLoginSMTPServer(t *testing.T) (int,<-chan string) {
-	t.Helper()
-	listener,err:=net.Listen("tcp","127.0.0.1:0")
-	if err!=nil{t.Fatal(err)}
-	t.Cleanup(func(){listener.Close()})
-	mail:=make(chan string,1)
-	go func(){
-		conn,err:=listener.Accept()
-		if err!=nil{mail<-"";return}
-		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(10*time.Second))
-		reader:=bufio.NewReader(conn)
-		writer:=bufio.NewWriter(conn)
-		say:=func(response string){writer.WriteString(response);writer.Flush()}
-		say("220 localhost ESMTP ready\r\n")
-		var message strings.Builder
-		readingData:=false
-		for{
-			line,err:=reader.ReadString('\n')
-			if err!=nil{mail<-message.String();return}
-			if readingData{
-				if strings.TrimRight(line,"\r\n")=="."{
-					readingData=false
-					say("250 stored\r\n")
-				}else{message.WriteString(line)}
-				continue
-			}
-			switch {
-			case strings.HasPrefix(line,"EHLO"),strings.HasPrefix(line,"HELO"):
-				say("250 localhost\r\n")
-			case strings.HasPrefix(line,"MAIL FROM:"),strings.HasPrefix(line,"RCPT TO:"):
-				say("250 accepted\r\n")
-			case strings.HasPrefix(line,"DATA"):
-				readingData=true
-				say("354 content follows\r\n")
-			case strings.HasPrefix(line,"QUIT"):
-				say("221 bye\r\n")
-				mail<-message.String()
-				return
-			default:
-				say("502 command unsupported\r\n")
-			}
-		}
-	}()
-	return listener.Addr().(*net.TCPAddr).Port,mail
-}
+	"github.com/lejianwen/rustdesk-api/v2/internal/mailtest"
+)
 
 func TestNativeRustDeskEmailCodeLogin(t *testing.T) {
 	db,err:=gorm.Open(sqlite.Open("file:native_email_code_login?mode=memory&cache=shared"),&gorm.Config{})
@@ -106,7 +59,7 @@ func TestNativeRustDeskEmailCodeLogin(t *testing.T) {
 	if err:=db.Create(&model.EmailLoginSetting{
 		UserId:user.Id,VerifiedEmail:user.Email,Enabled:true,
 	}).Error;err!=nil{t.Fatal(err)}
-	port,received:=emailLoginSMTPServer(t)
+	port,received:=mailtest.Listen(t)
 	if _,err:=service.SaveMailSettings(service.MailSettingsInput{
 		Enabled:true,Host:"127.0.0.1",Port:port,Security:"none",
 		SenderEmail:"support@example.test",
@@ -141,8 +94,10 @@ func TestNativeRustDeskEmailCodeLogin(t *testing.T) {
 	}
 	var body string
 	select{case body=<-received:case <-time.After(5*time.Second):t.Fatal("email code never arrived")}
-	match:=regexp.MustCompile(`验证码：([0-9]{6})`).FindStringSubmatch(body)
-	if len(match)!=2{t.Fatalf("verification code not found: %q",body)}
+	captured:=mailtest.Read(t,body)
+	match:=regexp.MustCompile(`验证码：([0-9]{6})`).FindStringSubmatch(captured.Plain)
+	if len(match)!=2{t.Fatal("verification code not found in the plain alternative")}
+	if captured.Subject!="RustDesk 邮箱验证码"||!strings.Contains(captured.HTML,"确认你的登录")||!strings.Contains(captured.HTML,match[1])||!strings.Contains(captured.HTML,"10 分钟"){t.Fatal("login HTML does not match the delivered plain code and expiry")}
 	second:=send(map[string]interface{}{
 		"username":user.Username,"type":"email_code",
 		"secret":challenge.Secret,"verificationCode":match[1],

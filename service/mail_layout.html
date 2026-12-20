@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Heading}}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#edf2f8;color:#182b42;font-family:Arial,'Microsoft YaHei',sans-serif;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#edf2f8" style="width:100%;background-color:#edf2f8;">
+<tr><td align="center" style="padding:26px 12px;">
+<!--[if mso]><table role="presentation" align="center" width="560" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:560px;table-layout:fixed;background-color:#ffffff;border:1px solid #dbe4ef;border-radius:14px;">
+<tr><td bgcolor="#152d49" style="background-color:#152d49;color:#ffffff;padding:18px 22px;border-radius:13px 13px 0 0;font-size:16px;line-height:1.4;font-weight:bold;overflow-wrap:anywhere;word-break:break-word;">{{.Brand}}</td></tr>
+<tr><td style="padding:23px 22px 24px;color:#182b42;font-size:15px;line-height:1.65;overflow-wrap:anywhere;word-break:break-word;">
+<p style="margin:0 0 5px;color:#355473;font-size:13px;font-weight:bold;">{{.Category}}</p>
+<h1 style="margin:0 0 15px;color:#182b42;font-size:25px;line-height:1.3;">{{.Heading}}</h1>
+{{if .Intro}}<p style="margin:0 0 15px;">{{.Intro}}</p>{{end}}
+{{range .Paragraphs}}<p style="margin:0 0 12px;">{{range $i, $line := .}}{{if $i}}<br>{{end}}{{$line}}{{end}}</p>{{end}}
+{{if .Code}}<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#edf5ff" style="margin:0 0 12px;background-color:#edf5ff;border:1px solid #c9dff8;border-radius:10px;"><tr><td align="center" style="padding:15px 8px;color:#16447a;font-family:Consolas,'Courier New',monospace;font-size:27px;line-height:1.25;font-weight:bold;letter-spacing:3px;font-variant-numeric:tabular-nums;">{{.Code}}</td></tr></table>{{end}}
+{{if .ActionURL}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 12px;"><tr><td bgcolor="#1855a2" style="background-color:#1855a2;border-radius:7px;"><a href="{{.ActionURL}}" style="display:inline-block;border:1px solid #1855a2;border-radius:7px;padding:10px 17px;color:#ffffff;font-size:15px;line-height:22px;font-weight:bold;text-decoration:none;mso-padding-alt:0;text-underline-color:#1855a2;">{{.ActionLabel}}</a></td></tr></table>{{end}}
+{{if .Detail}}<p style="margin:0 0 12px;color:#355473;font-size:14px;">{{.Detail}}</p>{{end}}
+{{if .ActionURL}}<p style="margin:0 0 12px;color:#355473;font-size:13px;">如果按钮无法打开，可复制此地址到浏览器：<br><span style="color:#16447a;overflow-wrap:anywhere;word-break:break-all;">{{.ActionURL}}</span></p>{{end}}
+{{if .Note}}<p style="margin:16px 0 0;border-top:1px solid #dbe4ef;padding-top:12px;color:#475f79;font-size:13px;">{{.Note}}</p>{{end}}
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>

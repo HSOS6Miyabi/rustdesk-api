@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+
+	"github.com/lejianwen/rustdesk-api/v2/internal/mailtest"
 )
 
 func startMockSMTP(t *testing.T) (int,<-chan string) {
@@ -103,7 +105,7 @@ func TestSMTPSettingsAndLocalMailDelivery(t *testing.T){
 	}
 	select{
 	case body:=<-message:
-		if !strings.Contains(body,"user@example.com")||!strings.Contains(body,"中文内容与设备信息")||
+		if !strings.Contains(body,"user@example.com")||!strings.Contains(mailtest.Read(t,body).Plain,"中文内容与设备信息")||
 			!strings.Contains(body,"Subject: =?utf-8?"){
 			t.Fatalf("unexpected SMTP message: %s",body)
 		}
@@ -141,7 +143,7 @@ func TestSMTPAcceptedMessageRemainsSuccessfulWhenQuitFails(t *testing.T) {
 	}
 	select {
 	case body := <-delivered:
-		if !strings.Contains(body, "accepted message") { t.Fatalf("unexpected message: %q", body) }
+		if !strings.Contains(mailtest.Read(t,body).Plain, "accepted message") { t.Fatalf("unexpected message: %q", body) }
 	case <-time.After(3*time.Second):
 		t.Fatal("SMTP receiver timed out")
 	}

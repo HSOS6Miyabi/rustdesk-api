@@ -56,7 +56,7 @@ func InviteUser(email string,groupID,inviterID uint,days int)error{
 	}); err != nil { return err }
 	link:=strings.TrimRight(settings.BaseURL,"/")+"/_admin/#/invite?token="+url.QueryEscape(raw)
 	body:=fmt.Sprintf("你收到了 RustDesk 自托管团队的账户邀请。\n\n请在 %d 天内打开以下地址创建账户：\n%s\n\n如果不需要加入该团队，可以忽略这封邮件。\n",days,link)
-	if err:=sendSMTP(settings,email,"RustDesk 团队账户邀请",body);err!=nil{
+	if err:=sendSMTP(settings,email,"RustDesk 团队账户邀请",body,invitationPresentation(link,days));err!=nil{
 		DB.Delete(invitation)
 		return err
 	}

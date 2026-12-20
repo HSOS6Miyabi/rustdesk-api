@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+
+	"github.com/lejianwen/rustdesk-api/v2/internal/mailtest"
 )
 
 func TestMessagePusherAndServerChanHTTPDelivery(t *testing.T) {
@@ -74,7 +76,7 @@ func TestPersonalSMTPDeliveryOverTrustedLocalConnection(t *testing.T) {
 	}
 	select{
 	case body:=<-message:
-		if !strings.Contains(body,"机器 A 失去心跳")||!strings.Contains(body,"owner@example.test"){
+		if !strings.Contains(mailtest.Read(t,body).Plain,"机器 A 失去心跳")||!strings.Contains(body,"owner@example.test"){
 			t.Fatalf("unexpected SMTP message: %s",body)
 		}
 	case <-time.After(3*time.Second):t.Fatal("SMTP delivery timed out")
@@ -93,7 +95,7 @@ func TestPersonalSMTPAcceptedMessageRemainsSuccessfulWhenQuitFails(t *testing.T)
 	}
 	select {
 	case body := <-delivered:
-		if !strings.Contains(body, "accepted personal message") { t.Fatalf("unexpected message: %q", body) }
+		if !strings.Contains(mailtest.Read(t,body).Plain, "accepted personal message") { t.Fatalf("unexpected message: %q", body) }
 	case <-time.After(3*time.Second):
 		t.Fatal("SMTP receiver timed out")
 	}

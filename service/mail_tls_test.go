@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
+
+	"github.com/lejianwen/rustdesk-api/v2/internal/mailtest"
 )
 
 type smtpTLSFixture struct {
@@ -152,7 +154,7 @@ func TestSMTPRealTLSAndSTARTTLSWithAuthentication(t *testing.T){
 			select{
 			case message:=<-fixture.messages:
 				if !strings.Contains(message,"member@example.test")||
-					!strings.Contains(message,"安全的邮件内容"){
+					!strings.Contains(mailtest.Read(t,message).Plain,"安全的邮件内容"){
 					t.Fatalf("SMTP TLS message was lost: %s",message)
 				}
 			case <-time.After(3*time.Second):
