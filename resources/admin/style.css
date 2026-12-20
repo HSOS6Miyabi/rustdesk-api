@@ -390,6 +390,7 @@ label.field:has(>input[type=checkbox])>span{font-size:13px;font-weight:700}
 .passkey-item-info strong{font-size:13px}
 .passkey-item-info span{font-size:11px;color:var(--muted);line-height:1.55}
 .passkey-empty{color:var(--muted);font-size:12px}
+.passkey-item-actions{display:flex;flex-wrap:wrap;gap:6px}.passkey-item-actions .btn{min-height:44px}.passkey-rename-form{display:grid;gap:8px;width:min(100%,280px)}
 @media(max-width:600px){.passkey-item{align-items:flex-start;flex-wrap:wrap}.passkey-register-row .btn{flex:1 1 100%}}
 
 

@@ -78,7 +78,7 @@ test.before(async()=>{
   fs.cpSync(path.join(root,"conf"),path.join(tmp,"conf"),{recursive:true});
   fs.mkdirSync(path.join(tmp,"data"));
   fs.mkdirSync(path.join(tmp,"runtime"));
-  fs.symlinkSync(path.join(root,"resources"),path.join(tmp,"resources"),"dir");
+  fs.symlinkSync(path.join(root,"resources"),path.join(tmp,"resources"),process.platform==="win32"?"junction":"dir");
   port=await availablePort();api="http://127.0.0.1:"+port;
   const file=path.join(tmp,"conf/config.yaml");
   const config=fs.readFileSync(file,"utf8");
@@ -88,12 +88,22 @@ test.before(async()=>{
   const reset=spawnSync(binary,["reset-admin-pwd",password],{cwd:tmp,encoding:"utf8",timeout:25000});
   assert.equal(reset.status,0,"Admin password command: "+reset.stderr);
   await start();
-  browser=await chromium.launch({headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
+  browser=await chromium.launch({headless:true,...(process.env.RUSTDESK_TEST_CHROME?{executablePath:process.env.RUSTDESK_TEST_CHROME}:{}),
+    args:["--no-sandbox","--disable-dev-shm-usage"]});
 });
 test.after(async()=>{
   if(browser)await browser.close();
   await stop();
-  if(tmp)fs.rmSync(tmp,{recursive:true,force:true});
+  if(tmp){
+    const owned=path.resolve(tmp),parent=path.resolve(os.tmpdir());
+    assert.equal(path.dirname(owned),parent);
+    assert.match(path.basename(owned),/^rustdesk-passkey-/);
+    const link=path.join(owned,"resources");
+    if(fs.existsSync(link)&&fs.lstatSync(link).isSymbolicLink()){
+      if(process.platform==="win32")fs.rmdirSync(link);else fs.unlinkSync(link);
+    }
+    fs.rmSync(owned,{recursive:true,force:true});
+  }
 });
 
 test("Passkey enrollment, authenticated login, replay denial and revocation",async()=>{
@@ -103,7 +113,7 @@ test("Passkey enrollment, authenticated login, replay denial and revocation",asy
   try{
     await page.goto("http://localhost:"+port+"/_admin/#/profile",{waitUntil:"networkidle"});
     await page.getByRole("heading",{name:"个人设置"}).waitFor();
-    await page.getByRole("heading",{name:"Passkey 通行密钥"}).waitFor();
+    await page.getByRole("heading",{name:"通行密钥"}).waitFor();
     const dimensions=await page.evaluate(()=>{
       const container=document.querySelector(".content").getBoundingClientRect();
       const profile=document.querySelector(".profile-summary").getBoundingClientRect();
@@ -117,7 +127,7 @@ test("Passkey enrollment, authenticated login, replay denial and revocation",asy
     await page.locator("#passkey-name").fill("测试设备");
     await page.locator('[data-action="passkey-register"]').click();
     try{
-      await page.getByText("Passkey 已添加").waitFor({timeout:16000});
+      await page.getByText("通行密钥已添加").waitFor({timeout:16000});
     }catch(err){
       const messages=await page.locator(".toast-wrap").allTextContents();
       throw Error("Passkey registration failed: "+JSON.stringify(messages)+"; "+err.message);
@@ -132,7 +142,7 @@ test("Passkey enrollment, authenticated login, replay denial and revocation",asy
     await page.locator('[data-action="logout"]').click();
     await page.locator('[data-action="passkey-login"]').waitFor();
     await page.locator('[data-action="passkey-login"]').click();
-    await page.getByText("Passkey 登录成功").waitFor({timeout:16000});
+    await page.getByText("通行密钥登录成功").waitFor({timeout:16000});
     const session=await page.evaluate(()=>sessionStorage.getItem("rustdesk.console.token"));
     assert.ok(session&&session!==admin.token);
     assert.equal((await ok("/user/current","GET",undefined,session)).username,"admin");
@@ -140,7 +150,7 @@ test("Passkey enrollment, authenticated login, replay denial and revocation",asy
     page.on("dialog",dialog=>dialog.accept());
     await page.locator('nav.side-scroll button[data-view="profile"]').click();
     await page.locator('[data-action="passkey-revoke"]').first().click();
-    await page.getByText("Passkey 已移除").waitFor({timeout:9000});
+    await page.getByText("通行密钥已移除").waitFor({timeout:9000});
     const removed=await ok("/passkey/list","GET",undefined,session);
     assert.equal(removed.total,0);
 
@@ -151,6 +161,54 @@ test("Passkey enrollment, authenticated login, replay denial and revocation",asy
     const noOrigin=await call("/passkey/login/begin","POST",{});
     assert.notEqual(noOrigin.data.code,0,"HTTP requests without a trusted browser Origin must be denied");
   }finally{await context.close();}
+});
+
+test("two authenticators, friendly default, owner rename and used-time ordering",async()=>{
+  const aLogin=await ok("/login","POST",{username:"admin",password,platform:"web"});
+  const bLogin=await ok("/login","POST",{username:"admin",password,platform:"web"});
+  const a=await pageFor(aLogin.token,390),b=await pageFor(bLogin.token,320);
+  const profile="http://localhost:"+port+"/_admin/#/profile";
+  const rows=page=>page.locator(".passkey-item strong");
+  const signIn=async page=>{
+    await page.locator('[data-action="logout"]').click();
+    await page.locator('[data-action="passkey-login"]').click();
+    await page.getByText("通行密钥登录成功").waitFor({timeout:16000});
+    await page.locator('nav.side-scroll button[data-view="profile"]').click();
+    await page.getByRole("heading",{name:"通行密钥",exact:true}).waitFor();
+  };
+  try {
+    await a.page.goto(profile,{waitUntil:"networkidle"});
+    await a.page.locator("#passkey-name").fill("测试钥匙甲");
+    await a.page.locator('[data-action="passkey-register"]').click();
+    await a.page.getByText("通行密钥已添加").waitFor({timeout:16000});
+    await b.page.goto(profile,{waitUntil:"networkidle"});
+    const uaName=await b.page.locator("#passkey-name").inputValue();
+    assert.match(uaName,/Chrome 通行密钥$/);
+    await b.page.locator('[data-action="passkey-register"]').click();
+    await b.page.getByText("通行密钥已添加").waitFor({timeout:16000});
+    assert.equal(await b.page.getByText("从未使用").count(),2);
+    const rename=b.page.getByRole("button",{name:"修改通行密钥名称：测试钥匙甲",exact:true});
+    await rename.click();
+    const name=b.page.getByLabel("新名称",{exact:true});
+    await name.press("Escape");
+    assert.equal(await rename.evaluate(el=>document.activeElement===el),true);
+    await rename.click();
+    await name.fill("测试钥匙甲改名");
+    await name.press("Enter");
+    await b.page.getByText("通行密钥名称已更新").waitFor({timeout:9000});
+    assert.ok((await rows(b.page).allTextContents()).includes("测试钥匙甲改名"));
+    await signIn(a.page);await delay(1200);await signIn(b.page);
+    await b.page.waitForFunction(()=>document.querySelectorAll(".passkey-item").length===2&&
+      [...document.querySelectorAll(".passkey-item")].every(e=>e.textContent.includes("最后成功使用")));
+    assert.deepEqual(await rows(b.page).allTextContents(),[uaName,"测试钥匙甲改名"]);
+    await b.page.getByLabel("按最后成功使用时间排序").selectOption("oldest");
+    assert.deepEqual(await rows(b.page).allTextContents(),["测试钥匙甲改名",uaName]);
+    b.page.once("dialog",dialog=>dialog.accept());
+    await b.page.getByRole("button",{name:"移除通行密钥：测试钥匙甲改名",exact:true}).click();
+    await b.page.getByText("通行密钥已移除").waitFor({timeout:9000});
+    assert.deepEqual(await rows(b.page).allTextContents(),[uaName]);
+    assert.equal(await b.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),true);
+  } finally {await a.context.close();await b.context.close();}
 });
 
 test("administrators update a user's profile and securely reset credentials",async()=>{

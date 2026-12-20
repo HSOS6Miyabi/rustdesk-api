@@ -58,15 +58,15 @@
     return result;
   }
   async function create(options){
-    if(!supported())throw Error("需要使用 HTTPS 和支持 Passkey 的浏览器");
+    if(!supported())throw Error("需要使用 HTTPS 和支持通行密钥 的浏览器");
     const result=await navigator.credentials.create({publicKey:registrationOptions(options)});
-    if(!result)throw Error("尚未创建 Passkey");
+    if(!result)throw Error("尚未创建通行密钥");
     return serialize(result);
   }
   async function get(options){
-    if(!supported())throw Error("需要使用 HTTPS 和支持 Passkey 的浏览器");
+    if(!supported())throw Error("需要使用 HTTPS 和支持通行密钥 的浏览器");
     const result=await navigator.credentials.get({publicKey:authenticationOptions(options)});
-    if(!result)throw Error("尚未选择 Passkey");
+    if(!result)throw Error("尚未选择通行密钥");
     return serialize(result);
   }
   window.RustDeskPasskeys={supported,create,get};

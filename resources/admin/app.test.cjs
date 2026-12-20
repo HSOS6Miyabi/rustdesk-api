@@ -872,7 +872,7 @@ test("account profile uses all desktop space with Passkey management",async()=>{
   await app.open("profile");
   assert.match(app.root.innerHTML,/profile-grid/);
   assert.match(app.root.innerHTML,/profile-summary/);
-  assert.match(app.root.innerHTML,/Passkey 通行密钥/);
+  assert.match(app.root.innerHTML,/通行密钥/);
   assert.match(app.root.innerHTML,/Work laptop/);
   assert.match(app.root.innerHTML,/data-action="passkey-register"/);
   assert.doesNotMatch(app.root.innerHTML,/max-width:650px/);

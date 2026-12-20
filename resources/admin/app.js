@@ -520,6 +520,7 @@
       const symbol=v==="outgoing"?"directionOut":v==="incoming"?"directionIn":v==="both"?"directionBoth":"info";
       return '<span class="connection-direction" data-direction="'+esc(v)+'" title="'+esc(name)+'" role="img" aria-label="'+esc(name)+'">'+icon(symbol,19)+'</span>';
     }
+    if(["type","method","auth_type","login_type"].includes(k)&&v==="passkey")return "通行密钥";
     if(k==="primary_auth")return (["未报告","点击授权","临时密码","永久密码","切换控制方向"][Number(v)]||"其他方式")+" ("+esc(txt(v))+")";
     if(k==="two_factor")return (["未报告","TOTP 动态验证码","可信设备"][Number(v)]||"其他方式")+" ("+esc(txt(v))+")";
     if(k==="typ")return ({0:"IP 白名单拒绝",1:"密码尝试次数过多",2:"短时间连续登录失败",6:"IPv6 地址段登录尝试过多",7:"系统账户登录暂缓",8:"系统账户登录并发限制",9:"会话权限违规",10:"设备 ID 白名单拒绝"}[Number(v)]||"其他告警")+" ("+esc(txt(v))+")";
@@ -583,7 +584,7 @@
       Number(localStorage.getItem("rustdesk.console.page-size")):100,rows:[],total:0,loading:false,error:"",
     sort:{},navScroll:0,navCollapsed:storedPreferences("rustdesk.console.nav-collapsed"),
     query:"",sourceType:"all",sourceId:"0",contacts:{outgoing:[],incoming:[]},
-    groups:[],sharedSourcesError:"",sharedSourcesLoading:false,referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverPendingCommand:"",serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeysError:"",
+    groups:[],sharedSourcesError:"",sharedSourcesLoading:false,referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverPendingCommand:"",serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeySort:"recent",passkeyDefaultName:"通行密钥",passkeyDraft:null,passkeyRename:null,passkeyRenameDraft:null,passkeyBusy:false,passkeysError:"",
     options:{ops:[],need_captcha:false},captcha:null,config:{},
     theme:localStorage.getItem("rustdesk.console.theme")==="dark"?"dark":"light"
   };}
@@ -832,7 +833,7 @@
     const passwordForm=options.disable_pwd?'<p class="warning">当前服务已关闭密码登录，请选择下方的单点登录服务。</p>':'<form id="login-form"><div class="login-field"><label for="username">用户名或邮箱</label><input id="username" autocomplete="username" name="username" placeholder="输入用户名或邮箱" required></div><div class="login-field"><label for="password">密码</label><input type="password" id="password" name="password" autocomplete="current-password" placeholder="输入密码" required></div>'+cap+'<button type="submit" class="btn btn-primary login-submit">登录控制台 '+icon("arrow",17)+'</button></form><button type="button" class="btn" data-action="forgot-password">忘记密码</button>';
     const ops=(options.ops||[]).map(op=>{const n=typeof op==="string"?op:op.op||op.name;const label=options.provider_names?.[n]||n;return n?'<button type="button" class="btn" data-action="oidc" data-id="'+esc(n)+'">使用 '+esc(label)+' 登录 '+icon("arrow",14)+'</button>':"";}).join("");
     const registerEntry=options.register?'<button type="button" class="btn" data-action="register-account">注册账户</button>':"";
-    const passkeyEntry='<button type="button" class="btn passkey-login-button" data-action="passkey-login">'+icon("lock",17)+' 使用 Passkey 登录</button>';
+    const passkeyEntry='<button type="button" class="btn passkey-login-button" data-action="passkey-login">'+icon("lock",17)+' 使用通行密钥登录</button>';
     const ssoWarning=state.ssoError?'<div class="warning" role="alert">'+esc(state.ssoError)+
       (sessionStorage.getItem("rustdesk.console.oidc")?
         '<button type="button" class="btn btn-sm" data-action="oidc-retry">重试完成登录</button>':"")+'</div>':"";
@@ -1293,8 +1294,26 @@
       state.page="overview";location.hash="#/overview";render();await load();toast("登录成功");
     }catch(e){if(epoch===accountEpoch){toast(e.message,true);await getOptions();if(epoch===accountEpoch)render();}}
   }
+  function passkeyDisplayName(item){
+    return item?.name==="新的 Passkey"?"通行密钥":item?.name||"通行密钥";
+  }
+  function passkeyMessage(err){
+    return String(err?.message||"通行密钥操作失败，请重试").replace(/\bpasskeys?\b/gi,"通行密钥");
+  }
+  function orderedPasskeys(list){
+    return [...list].sort((a,b)=>{
+      const x=Number(a.last_used_at)||0,y=Number(b.last_used_at)||0;
+      if(Boolean(x)!==Boolean(y))return x?-1:1;
+      return (state.passkeySort==="oldest"?x-y:y-x)||Number(b.id)-Number(a.id);
+    });
+  }
+  function closePasskeyRename(){
+    const id=state.passkeyRename;
+    state.passkeyRename=null;state.passkeyRenameDraft=null;render();
+    document.querySelector('[data-action="passkey-rename"][data-id="'+Number(id)+'"]')?.focus?.();
+  }
   async function passkeyLogin(){
-    if(!window.RustDeskPasskeys?.supported()){toast("请使用支持 Passkey 的 HTTPS 浏览器",true);return;}
+    if(!window.RustDeskPasskeys?.supported()){toast("请使用支持通行密钥的 HTTPS 浏览器",true);return;}
     const epoch=accountEpoch;
     try{
       const session=await request("/passkey/login/begin","POST",{});
@@ -1309,24 +1328,32 @@
       if(await resumeAuthorization())return;
       if(returnToWebClient())return;
       state.page="overview";state.modal=null;location.hash="#/overview";
-      render();await load();toast("Passkey 登录成功");
-    }catch(err){toast(err.name==="NotAllowedError"?"已取消 Passkey 验证":err.message,true);}
+      render();await load();toast("通行密钥登录成功");
+    }catch(err){if(epoch===accountEpoch)toast(err.name==="NotAllowedError"?"已取消通行密钥验证":passkeyMessage(err),true);}
   }
   async function passkeyRegister(){
-    if(!window.RustDeskPasskeys?.supported()){toast("请通过 HTTPS 或 localhost 访问并使用支持 Passkey 的浏览器",true);return;}
-    const epoch=accountEpoch,name=String(document.getElementById("passkey-name")?.value||"我的设备").trim();
-    if(!name||name.length>80){toast("Passkey 名称须在 1 至 80 个字符之间",true);return;}
+    if(state.passkeyBusy)return;
+    if(state.passkeys.length>=25){toast("已达到 25 把通行密钥上限，请先手动移除一把",true);return;}
+    if(!window.RustDeskPasskeys?.supported()){toast("请通过 HTTPS 或 localhost 访问并使用支持通行密钥的浏览器",true);return;}
+    const epoch=accountEpoch,name=String(document.getElementById("passkey-name")?.value||"").trim();
+    if([...name].length>80){toast("通行密钥名称不能超过 80 个字符",true);return;}
+    state.passkeyBusy=true;
     try{
       const session=await request("/passkey/register/begin","POST",{});
+      if(epoch!==accountEpoch)return;
       const credential=await window.RustDeskPasskeys.create(session.options);
       if(epoch!==accountEpoch)return;
       await request("/passkey/register/finish","POST",{
         session_id:session.session_id,name,credential
       });
+      if(epoch!==accountEpoch)return;
       const result=await request("/passkey/list");
-      state.passkeys=result.list||[];state.passkeysError="";
-      render();toast("Passkey 已添加");
-    }catch(err){toast(err.name==="NotAllowedError"?"已取消 Passkey 添加":err.message,true);}
+      if(epoch!==accountEpoch)return;
+      state.passkeys=result.list||[];state.passkeyDefaultName=result.default_name||"通行密钥";
+      state.passkeyDraft=null;state.passkeysError="";
+      render();toast("通行密钥已添加");
+    }catch(err){if(epoch===accountEpoch)toast(err.name==="NotAllowedError"?"已取消添加通行密钥":passkeyMessage(err),true);}
+    finally{if(epoch===accountEpoch)state.passkeyBusy=false;}
   }
   async function oidc(op){
     try{
@@ -1407,8 +1434,8 @@
         next.emailVerification=results[1];
         try{
           const passkeys=await request("/passkey/list");
-          next.passkeys=passkeys.list||[];next.passkeysError="";
-        }catch(err){next.passkeys=[];next.passkeysError=err.message;}
+          next.passkeys=passkeys.list||[];next.passkeyDefaultName=passkeys.default_name||"通行密钥";next.passkeysError="";
+        }catch(err){next.passkeys=[];next.passkeysError=passkeyMessage(err);}
       }else if(k==="mail"){
         next.mail=await request("/mail/settings");
       }else if(k==="clientBuilder"){
@@ -1892,6 +1919,9 @@
     autoFitTableColumns(handle.dataset.column);
   });
   document.addEventListener("keydown",event=>{
+    if(event.key==="Escape"&&state.passkeyRename&&event.target?.closest?.("#passkey-rename-form")){
+      event.preventDefault();closePasskeyRename();return;
+    }
     if(event.key==="Enter"&&!event.isComposing&&event.keyCode!==229&&event.target.classList?.contains("picker-query")){
       const picker=event.target.closest(".picker-dialog");
       if(picker){event.preventDefault();lookupPicker(picker);return;}
@@ -2587,18 +2617,31 @@
       '<button type="button" class="btn btn-primary" data-action="email-verification-setup" '+
       (!email.mail_configured||!email.email?'disabled':'')+'>发送邮箱验证码并启用</button>';
     const account=state.user||{};
-    const passkeys=Array.isArray(state.passkeys)?state.passkeys:[];
-    const passkeyRows=passkeys.length?passkeys.map(item=>
-      '<div class="passkey-item"><div class="passkey-item-info"><strong>'+esc(item.name||"Passkey")+'</strong>'+
-      '<span>添加于 '+date(item.created_at)+(item.last_used_at?' · 最近使用：'+date(item.last_used_at):" · 尚未使用")+'</span></div>'+
-      '<button type="button" class="btn btn-sm btn-danger" data-action="passkey-revoke" data-id="'+esc(item.id)+'">移除</button></div>').join(""):
-      '<p class="passkey-empty">您还没有添加 Passkey。</p>';
-    const passkeyCard='<section class="panel profile-card"><div class="panel-header"><div><h2 class="panel-title">Passkey 通行密钥</h2>'+
+    const passkeys=Array.isArray(state.passkeys)?orderedPasskeys(state.passkeys):[];
+    const capped=passkeys.length>=25;
+    const passkeyRows=passkeys.length?passkeys.map(item=>{
+      const label=passkeyDisplayName(item),id=Number(item.id);
+      const editing=state.passkeyRename===id;
+      return '<div class="passkey-item"><div class="passkey-item-info"><strong>'+esc(label)+'</strong>'+
+        '<span>添加于 '+date(item.created_at)+(item.last_used_at?' · 最后成功使用：'+date(item.last_used_at):" · 从未使用")+'</span></div>'+
+        (editing?'<form id="passkey-rename-form" class="passkey-rename-form" aria-label="修改通行密钥名称"><div class="field">'+
+          '<label for="passkey-rename-name">新名称</label><input id="passkey-rename-name" name="name" maxlength="80" required value="'+esc(state.passkeyRenameDraft??label)+'"></div>'+
+          '<div class="passkey-item-actions"><button class="btn btn-sm btn-primary" type="submit">保存</button>'+
+          '<button class="btn btn-sm" type="button" data-action="passkey-rename-cancel">取消</button></div></form>':
+          '<div class="passkey-item-actions"><button type="button" class="btn btn-sm" data-action="passkey-rename" data-id="'+id+'" aria-label="修改通行密钥名称：'+esc(label)+'">改名</button>'+
+          '<button type="button" class="btn btn-sm btn-danger" data-action="passkey-revoke" data-id="'+id+'" aria-label="移除通行密钥：'+esc(label)+'">移除</button></div>')+
+        '</div>';
+    }).join(""):'<p class="passkey-empty">您还没有添加通行密钥。</p>';
+    const passkeyCard='<section class="panel profile-card"><div class="panel-header"><div><h2 class="panel-title">通行密钥</h2>'+
       '<p class="panel-sub">使用指纹、面容或屏幕锁验证后登录。</p></div></div>'+
-      '<div class="profile-card-body"><p>Passkey 与当前访问域名绑定。添加后可直接使用 Passkey 登录。</p>'+
-      '<div class="passkey-register-row"><div class="field"><label for="passkey-name">Passkey 名称</label>'+
-      '<input id="passkey-name" maxlength="80" placeholder="例如：工作电脑或手机" value="我的设备"></div>'+
-      '<button class="btn btn-primary" type="button" data-action="passkey-register">添加 Passkey</button></div>'+
+      '<div class="profile-card-body"><p>通行密钥与访问域名绑定。添加后可直接登录。</p>'+
+      '<div class="passkey-register-row"><div class="field"><label for="passkey-name">通行密钥名称</label>'+
+      '<input id="passkey-name" maxlength="80" placeholder="例如：工作电脑或手机" value="'+esc(state.passkeyDraft??state.passkeyDefaultName)+'"></div>'+
+      '<button class="btn btn-primary" type="button" data-action="passkey-register"'+(capped?' disabled aria-describedby="passkey-limit"':'')+'>添加通行密钥</button></div>'+
+      (capped?'<p id="passkey-limit" class="warning">已达到 25 把通行密钥上限，请先手动移除一把。</p>':"")+
+      '<div class="field"><label for="passkey-sort">按最后成功使用时间排序</label><select id="passkey-sort">'+
+      '<option value="recent"'+(state.passkeySort==="recent"?" selected":"")+'>最近使用优先</option>'+
+      '<option value="oldest"'+(state.passkeySort==="oldest"?" selected":"")+'>最早使用优先</option></select></div>'+
       (state.passkeysError?'<p class="warning">'+esc(state.passkeysError)+'</p>':"")+
       '<div class="passkey-list">'+passkeyRows+'</div></div></section>';
     const hasLocalPassword=account.has_local_password!==false;
@@ -4230,14 +4273,26 @@
     }
     if(a==="passkey-login"){await passkeyLogin();return;}
     if(a==="passkey-register"){await passkeyRegister();return;}
-    if(a==="passkey-revoke"){
+    if(a==="passkey-rename"){
       const found=state.passkeys.find(item=>String(item.id)===String(el.dataset.id));
-      if(!found||!window.confirm("确定移除 Passkey “"+found.name+"”吗？"))return;
+      if(!found)return;
+      state.passkeyRename=Number(found.id);state.passkeyRenameDraft=passkeyDisplayName(found);render();
+      document.getElementById("passkey-rename-name")?.focus?.();
+      document.getElementById("passkey-rename-name")?.select?.();
+      return;
+    }
+    if(a==="passkey-rename-cancel"){closePasskeyRename();return;}
+    if(a==="passkey-revoke"){
+      const found=state.passkeys.find(item=>String(item.id)===String(el.dataset.id)),epoch=accountEpoch;
+      if(!found||!window.confirm("确定移除通行密钥“"+passkeyDisplayName(found)+"”吗？"))return;
       try{
         await request("/passkey/revoke","POST",{id:Number(found.id)});
+        if(epoch!==accountEpoch)return;
         state.passkeys=state.passkeys.filter(item=>String(item.id)!==String(found.id));
-        render();toast("Passkey 已移除");
-      }catch(err){toast(err.message,true);}
+        render();
+        (document.querySelector('[data-action="passkey-revoke"]')||document.getElementById("passkey-name"))?.focus?.();
+        toast("通行密钥已移除");
+      }catch(err){if(epoch===accountEpoch)toast(passkeyMessage(err),true);}
       return;
     }
     if(a==="register-account"&&state.options?.register&&!state.token){state.modal={kind:"register-account"};render();return;}
@@ -4762,11 +4817,25 @@
   document.addEventListener("submit",async event=>{
     const f=event.target;
     const formID=f.getAttribute("id");
-    if(!["login-form","register-account-form","account-profile-form","edit-form","contact-form","command-form","password-form","notification-form","client-profile-form","push-channel-form","push-stream-key-form","device-transfer-form","reset-password-form","retention-form","mail-settings-form","mail-test-form","forgot-password-form","public-password-reset-form","accept-invitation-form","mfa-login-form","mfa-activate-form","mfa-confirm-form","email-verification-form","email-change-form","email-change-confirm-form"].includes(formID))return;
+    if(!["passkey-rename-form","login-form","register-account-form","account-profile-form","edit-form","contact-form","command-form","password-form","notification-form","client-profile-form","push-channel-form","push-stream-key-form","device-transfer-form","reset-password-form","retention-form","mail-settings-form","mail-test-form","forgot-password-form","public-password-reset-form","accept-invitation-form","mfa-login-form","mfa-activate-form","mfa-confirm-form","email-verification-form","email-change-form","email-change-confirm-form"].includes(formID))return;
     event.preventDefault();
     const submission=accountEpoch+":"+formID;if(pendingForms.has(submission))return;pendingForms.add(submission);
     const submitter=event.submitter;if(submitter)submitter.disabled=true;
     try{
+    if(formID==="passkey-rename-form"){
+      const id=state.passkeyRename,epoch=accountEpoch;
+      if(!id)return;
+      const name=String(f.elements.name.value||"").trim();
+      if(!name||[...name].length>80){toast("通行密钥名称须在 1 至 80 个字符之间",true);return;}
+      try{
+        const result=await request("/passkey/rename","POST",{id,name});
+        if(epoch!==accountEpoch)return;
+        state.passkeys=state.passkeys.map(item=>Number(item.id)===id?{...item,name:result.name}:item);
+        if(state.passkeyRename===id)closePasskeyRename();else render();
+        toast("通行密钥名称已更新");
+      }catch(err){if(epoch===accountEpoch)toast(passkeyMessage(err),true);}
+      return;
+    }
     if(formID==="mfa-login-form"){
       const pending=state.modal;
       if(pending?.kind!=="mfa-login")return;
@@ -5051,6 +5120,8 @@
     else if(event.target.classList.contains("picker-query"))schedulePickerSearch(event.target);
   });
   document.addEventListener("input",event=>{
+    if(event.target.id==="passkey-name"){state.passkeyDraft=event.target.value;return;}
+    if(event.target.id==="passkey-rename-name"){state.passkeyRenameDraft=event.target.value;return;}
     const el=event.target;
     if(deviceGroupManager?.handleInput(el,event.isComposing))return;
     if(el.classList.contains("picker-query")&&schedulePickerSearch(el,event.isComposing))return;
@@ -5069,6 +5140,10 @@
   });
   document.addEventListener("change",async event=>{
     const el=event.target;
+    if(el.id==="passkey-sort"){
+      state.passkeySort=el.value==="oldest"?"oldest":"recent";
+      render();document.getElementById("passkey-sort")?.focus?.();return;
+    }
     if(el.id==='client-local-file'){
       clientInstallerFile=el.files?.[0]||null;syncInstallerSource();return;
     }

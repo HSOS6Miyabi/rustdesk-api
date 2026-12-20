@@ -7,6 +7,7 @@ import (
     "time"
 
     "github.com/go-webauthn/webauthn/webauthn"
+    "github.com/lejianwen/rustdesk-api/v2/global"
     "github.com/lejianwen/rustdesk-api/v2/model"
     "gorm.io/gorm"
 )
@@ -81,8 +82,78 @@ func TestPasskeyAccountIsolationAndCredentialRevocation(t *testing.T){
     outside,err:=ListAccountPasskeys(users["other"].Id)
     if err!=nil||len(outside)!=0{t.Fatal("another account can see registered passkeys")}
     if err:=RevokeAccountPasskey(users["other"].Id,row.Id);err==nil{t.Fatal("another user revoked a passkey")}
-    if err:=RevokeAccountPasskey(users["member"].Id,row.Id);err!=nil{t.Fatal(err)}
-    if err:=RevokeAccountPasskey(users["member"].Id,row.Id);!errors.Is(err,gorm.ErrRecordNotFound){
+    owner := users["member"].Id
+    if err := DB.Model(&model.User{}).Where("id = ?", owner).Update("password", "").Error; err != nil {
+        t.Fatal(err)
+    }
+    if err := RevokeAccountPasskey(owner,row.Id); !errors.Is(err, ErrLastPasskey) {
+        t.Fatalf("only viable passkey was not protected: %v", err)
+    }
+    foreignRelyingParty := model.UserPasskey{UserId:owner, CredentialID:"domain-alt",
+        CredentialDigest:passkeyDigest("domain-alt"), CredentialJSON:string(cred), RPID:"other.example.test", Name:"其它站点"}
+    if err := DB.Create(&foreignRelyingParty).Error; err != nil {t.Fatal(err)}
+    if err := RevokeAccountPasskey(owner,row.Id); !errors.Is(err, ErrLastPasskey) {
+        t.Fatalf("passkey for another site counted as fallback: %v", err)
+    }
+    secondAtSite := model.UserPasskey{UserId:owner, CredentialID:"domain-peer",
+        CredentialDigest:passkeyDigest("domain-peer"), CredentialJSON:string(cred), RPID:"desk.example.test", Name:"同一站点"}
+    if err := DB.Create(&secondAtSite).Error; err != nil {t.Fatal(err)}
+    if err:=RevokeAccountPasskey(owner,row.Id);err!=nil{t.Fatal(err)}
+    if err:=RevokeAccountPasskey(owner,row.Id);!errors.Is(err,gorm.ErrRecordNotFound){
         t.Fatal("already removed passkey accepted")
+    }
+}
+
+func TestPasskeyNamesOrderingAndPasswordFallback(t *testing.T) {
+    cleanup := setupGroupDB(t)
+    defer cleanup()
+    if err := DB.AutoMigrate(&model.UserPasskey{}); err != nil {t.Fatal(err)}
+    users := seedGroups(t)
+    owner := users["member"].Id
+    newKey := func(id, name string, used int64) model.UserPasskey {
+        row := model.UserPasskey{UserId:owner, CredentialID:id, CredentialDigest:passkeyDigest(id),
+            CredentialJSON:"{}", RPID:"desk.example.test", Name:name, LastUsedAt:used}
+        if err := DB.Create(&row).Error; err != nil {t.Fatal(err)}
+        return row
+    }
+    latest := newKey("latest", "较新", 200)
+    earliest := newKey("earliest", "较早", 100)
+    newKey("unused", "新的 Passkey", 0)
+    want := map[string][]string{"recent":{"较新","较早","通行密钥"}, "oldest":{"较早","较新","通行密钥"}}
+    for order, names := range want {
+        rows, err := ListAccountPasskeys(owner,order)
+        if err != nil || len(rows) != len(names) {t.Fatalf("list %s: %v %v",order,rows,err)}
+        for i, name := range names {
+            if rows[i].Name != name {t.Fatalf("order %s at %d: %q",order,i,rows[i].Name)}
+        }
+        if rows[2].LastUsedAt != 0 {t.Fatal("unused credential did not remain last")}
+    }
+    if _, err := RenameAccountPasskey(users["other"].Id,latest.Id,"其他人的名称"); !errors.Is(err,gorm.ErrRecordNotFound) {
+        t.Fatalf("unknown owner rename: %v", err)
+    }
+    if name, err := RenameAccountPasskey(owner,latest.Id,"  行李箱  🔑 "); err != nil || name != "行李箱  🔑" {
+        t.Fatalf("owner rename: %q %v", name,err)
+    }
+    if _, err := RenameAccountPasskey(owner,latest.Id,"   "); err == nil {t.Fatal("empty rename accepted")}
+    if _, err := RenameAccountPasskey(owner,latest.Id,"行李箱  🔑"); err != nil {t.Fatal(err)}
+    if err := DB.Where("user_id = ? AND id <> ?",owner,earliest.Id).Delete(&model.UserPasskey{}).Error; err != nil {t.Fatal(err)}
+    if err := DB.Model(&model.User{}).Where("id = ?",owner).Update("password","synthetic-nonempty-password-hash").Error; err != nil {t.Fatal(err)}
+    oldPolicy := global.Config.App.DisablePwdLogin
+    defer func(){global.Config.App.DisablePwdLogin=oldPolicy}()
+    global.Config.App.DisablePwdLogin=true
+    if err := RevokeAccountPasskey(owner,earliest.Id); !errors.Is(err,ErrLastPasskey) {t.Fatalf("disabled passwords counted as fallback: %v",err)}
+    global.Config.App.DisablePwdLogin=false
+    if err := RevokeAccountPasskey(owner,earliest.Id); err != nil {t.Fatal("enabled password fallback:",err)}
+}
+
+func TestPasskeyDefaultNameUsesOnlyFriendlyDeviceAndBrowser(t *testing.T) {
+    tests:=map[string]string{
+        "Mozilla/5.0 (Windows NT 10.0) Chrome/125.0 Edg/125.0":"Windows · Edge 通行密钥",
+        "Mozilla/5.0 (iPhone) AppleWebKit/605.1 CriOS/129.0 Safari/605.1":"iPhone · Chrome 通行密钥",
+        "Mozilla/5.0 (Linux; Android 12) Gecko/125.0 Firefox/125.0":"Android · Firefox 通行密钥",
+        "private-device-fingerprint\n<markup>":"通行密钥",
+    }
+    for ua,want := range tests {
+        if got:=PasskeyDefaultName(ua);got!=want {t.Errorf("default name %q; want %q",got,want)}
     }
 }

@@ -514,6 +514,7 @@ func PasskeyBind(rg *gin.RouterGroup){
     r.GET("/list",controller.List)
     r.POST("/register/begin",controller.RegisterBegin)
     r.POST("/register/finish",controller.RegisterFinish)
+    r.POST("/rename",controller.Rename)
     r.POST("/revoke",controller.Revoke)
 }
 
