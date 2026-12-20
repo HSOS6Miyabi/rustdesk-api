@@ -210,11 +210,17 @@ jobs:
           "${pg[@]}" -d rustdesk_ci_settings -c 'CREATE EXTENSION timescaledb'
           "${pg[@]}" -d postgres -c 'CREATE DATABASE rustdesk_gate_timescale TEMPLATE template0'
           "${pg[@]}" -d rustdesk_gate_timescale -c 'CREATE EXTENSION timescaledb'
+          "${pg[@]}" -d postgres -c 'CREATE DATABASE rustdesk_gate_diagnostic TEMPLATE template0'
+          "${pg[@]}" -d rustdesk_gate_diagnostic -c 'CREATE EXTENSION timescaledb'
       - name: Reject plain PostgreSQL before DDL and replay the Timescale migration
         env:
           RUSTDESK_TEST_PLAIN_POSTGRES_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5433/rustdesk_gate_plain?sslmode=disable'
           RUSTDESK_TEST_TIMESCALE_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_gate_timescale?sslmode=disable'
         run: go test -mod=readonly ./cmd -run '^TestRuntimeTimescale(GateRejectsPlainBeforeAnyWrite|ReplaysExistingAccountsSessionsAndACL|ClientBuildDigestReadCost)$' -count=1 -v
+      - name: Verify native durable audit while diagnostics stdout is blocked
+        env:
+          RUSTDESK_TEST_DIAG_TIMESCALE_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_gate_diagnostic?sslmode=disable'
+        run: go test -mod=readonly ./http/middleware -run '^TestHTTPAuditRemainsDurableWhenDiagnosticStdoutIsStalled$' -count=1 -v
       - name: Check native TimescaleDB startup over an isolated Unix socket
         shell: bash
         run: |

@@ -1,6 +1,7 @@
 package main
 
 import (
+ "context"
 	"errors"
 	"strings"
 	"fmt"
@@ -125,8 +126,13 @@ func main() {
 	if closer,ok:=global.Cache.(interface{Close() error});ok {_=closer.Close()}
 	if global.Redis!=nil {_=global.Redis.Close()}
 	if service.FileStorage != nil { service.FileStorage.Close() }
-	if err!=nil {
-		if global.Logger!=nil {global.Logger.Error(err)}
+	if err != nil && global.Logger != nil {
+		global.Logger.Error(err)
+	}
+	diagnosticsCtx, cancelDiagnostics := context.WithTimeout(context.Background(), logger.ShutdownTimeout)
+	_ = logger.Shutdown(diagnosticsCtx)
+	cancelDiagnostics()
+	if err != nil {
 		os.Exit(1)
 	}
 }
