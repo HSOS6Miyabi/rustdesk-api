@@ -182,7 +182,7 @@ func sendSMTP(settings *model.SMTPSetting,to,subject,body string,presentation ..
 func sendSMTPWithTLS(settings *model.SMTPSetting,to,subject,body string,tlsOptions *tls.Config,presentation ...mailPresentation) error{
 	if settings==nil||tlsOptions==nil{return errors.New("SMTP TLS settings are required")}
 	if tlsOptions.MinVersion<tls.VersionTLS12{return errors.New("SMTP requires TLS 1.2 or newer")}
-	if !settings.Enabled{return errors.New("SMTP email service is disabled")}
+	if !settings.Enabled{return reason(deliveryConfig,"SMTP 邮件服务未启用")}
 	recipient,err:=mail.ParseAddress(strings.TrimSpace(to))
 	if err!=nil||recipient.Address!=strings.TrimSpace(to){return errors.New("invalid recipient email address")}
 	if strings.ContainsAny(subject,"\r\n")||strings.ContainsAny(body,"\x00"){
@@ -192,7 +192,7 @@ func sendSMTPWithTLS(settings *model.SMTPSetting,to,subject,body string,tlsOptio
 	if len(presentation)>0{p=presentation[0]}
 	sender:=(&mail.Address{Name:settings.SenderName,Address:settings.SenderEmail}).String()
 	content,err:=composeOutboundMail(sender,recipient.Address,subject,body,settings.SenderName,p,time.Now().UTC())
-	if err!=nil{return err}
+	if err!=nil{return classifySMTPDelivery(err,false)}
 	addr:=net.JoinHostPort(settings.Host,strconv.Itoa(settings.Port))
 	dialer:=&net.Dialer{Timeout:8*time.Second}
 	var conn net.Conn
@@ -201,27 +201,27 @@ func sendSMTPWithTLS(settings *model.SMTPSetting,to,subject,body string,tlsOptio
 	}else{
 		conn,err=dialer.Dial("tcp",addr)
 	}
-	if err!=nil{return err}
+	if err!=nil{return classifySMTPDelivery(err,false)}
 	defer conn.Close()
-	if err:=conn.SetDeadline(time.Now().Add(15*time.Second));err!=nil{return err}
+	if err:=conn.SetDeadline(time.Now().Add(15*time.Second));err!=nil{return classifySMTPDelivery(err,false)}
 	client,err:=smtp.NewClient(conn,settings.Host)
-	if err!=nil{return err}
+	if err!=nil{return classifySMTPDelivery(err,false)}
 	defer client.Close()
 	if settings.Security=="starttls"{
-		if ok,_:=client.Extension("STARTTLS");!ok{return errors.New("SMTP server does not support STARTTLS")}
-		if err:=client.StartTLS(tlsOptions);err!=nil{return err}
+		if ok,_:=client.Extension("STARTTLS");!ok{return reason(deliveryTLS,"SMTP 不支持 STARTTLS")}
+		if err:=client.StartTLS(tlsOptions);err!=nil{return classifySMTPDelivery(err,true)}
 	}
 	if settings.Username!=""{
 		password,err:=decryptMailPassword(settings.PasswordCiphertext)
-		if err!=nil{return err}
-		if err:=client.Auth(smtp.PlainAuth("",settings.Username,password,settings.Host));err!=nil{return err}
+		if err!=nil{return classifySMTPDelivery(err,false)}
+		if err:=client.Auth(smtp.PlainAuth("",settings.Username,password,settings.Host));err!=nil{return classifySMTPDelivery(err,false)}
 	}
-	if err:=client.Mail(settings.SenderEmail);err!=nil{return err}
-	if err:=client.Rcpt(recipient.Address);err!=nil{return err}
+	if err:=client.Mail(settings.SenderEmail);err!=nil{return classifySMTPDelivery(err,false)}
+	if err:=client.Rcpt(recipient.Address);err!=nil{return classifySMTPDelivery(err,false)}
 	stream,err:=client.Data()
-	if err!=nil{return err}
-	if _,err:=stream.Write(content);err!=nil{stream.Close();return err}
-	if err:=stream.Close();err!=nil{return err}
+	if err!=nil{return classifySMTPDelivery(err,false)}
+	if _,err:=stream.Write(content);err!=nil{stream.Close();return classifySMTPDelivery(err,false)}
+	if err:=stream.Close();err!=nil{return classifySMTPDelivery(err,false)}
 	// The server has accepted DATA. A failed QUIT does not undo delivery.
 	_ = client.Quit()
 	return nil

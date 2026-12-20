@@ -38,6 +38,7 @@ type PushDelivery struct {
 	LockedAt      int64  `json:"-" gorm:"not null;default:0;index:idx_push_lease,priority:2"`
 	SentAt        int64  `json:"sent_at" gorm:"not null;default:0"`
 	LastError     string `json:"last_error" gorm:"type:text;not null"`
+	LastErrorCode *int16 `json:"-" gorm:"type:smallint"`
 	TimeModel
 }
 

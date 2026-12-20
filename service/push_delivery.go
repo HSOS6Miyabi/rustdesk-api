@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/lejianwen/rustdesk-api/v2/model"
-	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -135,7 +134,7 @@ func QueuePushTest(userID, channelID uint) error {
 func pushDialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil { return nil, err }
-	if _, err := strconv.Atoi(port); err != nil { return nil, errors.New("invalid destination port") }
+	if _, err := strconv.Atoi(port); err != nil { return nil, reason(deliveryConfig,"目标端口无效") }
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil { return nil, err }
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
@@ -149,7 +148,7 @@ func pushDialContext(ctx context.Context, network, address string) (net.Conn, er
 		if dialErr == nil { return conn, nil }
 		err = dialErr
 	}
-	if err == nil { err = errors.New("destination IP is not permitted") }
+	if err == nil { err = reason(deliveryConfig,"目标地址不符合策略") }
 	return nil, err
 }
 
@@ -191,43 +190,30 @@ func sendPushHTTP(channel *model.PushChannel, title, body string) error {
 	req.Header.Set("User-Agent", "RustDesk-API-Push/1.0")
 	if authHeader != "" { req.Header.Set("Authorization", authHeader) }
 	res, err := pushHTTP.Do(req)
-	if err != nil { return errors.New("推送服务连接失败或请求超时") }
+	if err != nil { return classifyDeliveryTransport(err) }
 	defer res.Body.Close()
 	result, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 	if channel.Kind == "messagepusher" {
-		if res.StatusCode != http.StatusAccepted { return fmt.Errorf("MessagePusher HTTP %d: %s", res.StatusCode, safePushError(result)) }
+		if res.StatusCode != http.StatusAccepted { return reason(deliveryHTTP,fmt.Sprintf("MessagePusher HTTP %d",res.StatusCode)) }
 	} else {
 		if res.StatusCode < 200 || res.StatusCode >= 300 {
-			return fmt.Errorf("Server酱 HTTP %d: %s", res.StatusCode, safePushError(result))
+			return reason(deliveryHTTP,fmt.Sprintf("Server酱 HTTP %d",res.StatusCode))
 		}
 		var status struct {
 			Code *int `json:"code"`
 			ErrNo *int `json:"errno"`
 		}
 		if json.Unmarshal(result, &status) == nil {
-			if status.Code != nil && *status.Code != 0 { return fmt.Errorf("Server酱返回错误码 %d", *status.Code) }
-			if status.ErrNo != nil && *status.ErrNo != 0 { return fmt.Errorf("Server酱返回错误码 %d", *status.ErrNo) }
+			if status.Code != nil && *status.Code != 0 { return reason(deliveryProvider,fmt.Sprintf("Server酱返回错误码 %d", *status.Code)) }
+			if status.ErrNo != nil && *status.ErrNo != 0 { return reason(deliveryProvider,fmt.Sprintf("Server酱返回错误码 %d", *status.ErrNo)) }
 		}
 	}
 	return nil
 }
 
 // Do not persist raw provider responses: they can echo authentication secrets.
-func safePushError(body []byte) string {
-	if len(body) == 0 { return "request rejected" }
-	var response struct{ Message string `json:"message"` }
-	if json.Unmarshal(body, &response) == nil && response.Message != "" {
-		if len(response.Message) > 120 { return "request rejected" }
-		return strings.Map(func(r rune) rune {
-			if r < 32 || r == 127 { return -1 }
-			return r
-		}, response.Message)
-	}
-	return "request rejected"
-}
-
 func sendPushSMTP(channel *model.PushChannel, title, body string, eventType ...string) error {
-	if channel == nil { return errors.New("missing SMTP configuration") }
+	if channel == nil { return reason(deliveryConfig,"未配置 SMTP") }
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	category := "个人通知"
@@ -238,39 +224,39 @@ func sendPushSMTP(channel *model.PushChannel, title, body string, eventType ...s
 	recipient := (&mail.Address{Address: channel.SMTPTo}).String()
 	p := noticePresentation(category, strings.TrimPrefix(title, "[RustDesk] "), body)
 	content, err := composeOutboundMail(sender, recipient, title, body, "", p, time.Now())
-	if err != nil { return err }
+	if err != nil { return classifySMTPDelivery(err,false) }
 	addr := net.JoinHostPort(channel.SMTPHost, strconv.Itoa(channel.SMTPPort))
 	conn, err := pushDialContext(ctx, "tcp", addr)
-	if err != nil { return err }
+	if err != nil { return classifySMTPDelivery(err,false) }
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil { return err }
+	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil { return classifySMTPDelivery(err,false) }
 	tlsOptions := &tls.Config{ServerName: channel.SMTPHost, MinVersion: tls.VersionTLS12}
 	if channel.SMTPSecurity == "tls" {
 		secure := tls.Client(conn, tlsOptions)
-		if err = secure.HandshakeContext(ctx); err != nil { return err }
+		if err = secure.HandshakeContext(ctx); err != nil { return classifySMTPDelivery(err,true) }
 		conn = secure
 	}
 	client, err := smtp.NewClient(conn, channel.SMTPHost)
-	if err != nil { return err }
+	if err != nil { return classifySMTPDelivery(err,false) }
 	defer client.Close()
 	if channel.SMTPSecurity == "starttls" {
-		if ok, _ := client.Extension("STARTTLS"); !ok { return errors.New("SMTP server does not support STARTTLS") }
-		if err := client.StartTLS(tlsOptions); err != nil { return err }
+		if ok, _ := client.Extension("STARTTLS"); !ok { return reason(deliveryTLS,"SMTP 不支持 STARTTLS") }
+		if err := client.StartTLS(tlsOptions); err != nil { return classifySMTPDelivery(err,true) }
 	}
 	if channel.SMTPUsername != "" {
 		secret := ""
 		if channel.SMTPPasswordCipher != "" {
 			secret, err = decryptPushSecret(channel.SMTPPasswordCipher)
-			if err != nil { return err }
+			if err != nil { return classifySMTPDelivery(err,false) }
 		}
-		if err := client.Auth(smtp.PlainAuth("", channel.SMTPUsername, secret, channel.SMTPHost)); err != nil { return err }
+		if err := client.Auth(smtp.PlainAuth("", channel.SMTPUsername, secret, channel.SMTPHost)); err != nil { return classifySMTPDelivery(err,false) }
 	}
-	if err := client.Mail(channel.SMTPFrom); err != nil { return err }
-	if err := client.Rcpt(channel.SMTPTo); err != nil { return err }
+	if err := client.Mail(channel.SMTPFrom); err != nil { return classifySMTPDelivery(err,false) }
+	if err := client.Rcpt(channel.SMTPTo); err != nil { return classifySMTPDelivery(err,false) }
 	writer, err := client.Data()
-	if err != nil { return err }
-	if _, err := writer.Write(content); err != nil { writer.Close(); return err }
-	if err := writer.Close(); err != nil { return err }
+	if err != nil { return classifySMTPDelivery(err,false) }
+	if _, err := writer.Write(content); err != nil { writer.Close(); return classifySMTPDelivery(err,false) }
+	if err := writer.Close(); err != nil { return classifySMTPDelivery(err,false) }
 	// The server has accepted DATA. A failed QUIT does not undo delivery.
 	_ = client.Quit()
 	return nil
@@ -367,9 +353,11 @@ func processPushQueueContext(ctx context.Context, limit int) (int, error) {
 			values["status"] = "sent"
 			values["sent_at"] = time.Now().Unix()
 			values["last_error"] = ""
+			values["last_error_code"] = nil
 		} else {
 			// Provider error messages are recorded without provider response bodies.
-			values["last_error"] = utils.BoundedUTF8Text(err.Error(), 250)
+			values["last_error"] = safeDeliveryError(err)
+			values["last_error_code"] = deliveryReason(err)
 			if row.Attempts+1 >= pushMaxAttempts {
 				values["status"] = "failed"
 			} else {

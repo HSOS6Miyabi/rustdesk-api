@@ -42,11 +42,11 @@ func sendPushWebhook(channel *model.PushChannel, delivery *model.PushDelivery) e
         req.Header.Set("Authorization", "Bearer "+key)
     }
     res, err := pushHTTP.Do(req)
-    if err != nil { return errors.New("webhook connection failed or timed out") }
+    if err != nil { return classifyDeliveryTransport(err) }
     defer res.Body.Close()
     _, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
     if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-        return fmt.Errorf("webhook HTTP %d", res.StatusCode)
+        return reason(deliveryHTTP,fmt.Sprintf("webhook HTTP %d",res.StatusCode))
     }
     return nil
 }
