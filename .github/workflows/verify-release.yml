@@ -215,6 +215,37 @@ jobs:
           RUSTDESK_TEST_PLAIN_POSTGRES_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5433/rustdesk_gate_plain?sslmode=disable'
           RUSTDESK_TEST_TIMESCALE_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_gate_timescale?sslmode=disable'
         run: go test -mod=readonly ./cmd -run '^TestRuntimeTimescale(GateRejectsPlainBeforeAnyWrite|ReplaysExistingAccountsSessionsAndACL)$' -count=1 -v
+      - name: Check native TimescaleDB startup over an isolated Unix socket
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/rdsock.XXXXXX")"
+          sock="$scratch/rd-unix/socket space"
+          mkdir -p "$sock"
+          chmod 0777 "$sock"
+          cleanup() {
+            if [[ -n "${cid:-}" ]]; then docker rm -fv "$cid" >/dev/null; fi
+            rm -rf -- "$scratch"
+          }
+          trap cleanup EXIT
+          cid="$(docker run -d --network none \
+            --mount "type=bind,src=$sock,dst=/socket" \
+            -e POSTGRES_USER=rustdesk -e POSTGRES_DB=rustdesk_gate_unix \
+            -e POSTGRES_PASSWORD=test-only-password -e TIMESCALEDB_TELEMETRY=off -e PGPORT=55432 \
+            timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0 \
+            -c listen_addresses='' -c unix_socket_directories=/var/run/postgresql,/socket -c port=55432)"
+          export PGPASSWORD=test-only-password
+          pg=(psql -X -w -v ON_ERROR_STOP=1 -h "$sock" -p 55432 -U rustdesk -d rustdesk_gate_unix)
+          for attempt in {1..45}; do
+            if docker logs "$cid" 2>&1 | grep -F 'PostgreSQL init process complete; ready for start up' >/dev/null &&
+                "${pg[@]}" -qAt -c 'SELECT 1' >/dev/null 2>&1; then
+              break
+            fi
+            if [[ "$attempt" == 45 ]]; then docker logs --tail 25 "$cid"; exit 1; fi
+            sleep 1
+          done
+          "${pg[@]}" -c 'CREATE EXTENSION IF NOT EXISTS timescaledb'
+          RUSTDESK_TEST_TIMESCALE_UNIX_SOCKET="$sock" go test -mod=readonly ./cmd -run '^TestRuntimeTimescaleConnectsThroughUnixSocket$' -count=1 -v
       - name: Verify real API startup and persisted settings
         env:
           RUSTDESK_API_GORM_TYPE: postgresql

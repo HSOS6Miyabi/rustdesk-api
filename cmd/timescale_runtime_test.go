@@ -6,8 +6,11 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,5 +160,65 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 	}
 	if err := db.Create(&model.Peer{RowId: 615, Id: "another-fixture-device"}).Error; err == nil {
 		t.Fatal("duplicate peer primary key no longer rejected")
+	}
+}
+
+func TestRuntimeTimescaleConnectsThroughUnixSocket(t *testing.T) {
+	socket := os.Getenv("RUSTDESK_TEST_TIMESCALE_UNIX_SOCKET")
+	if socket == "" {
+		t.Skip("set the isolated TimescaleDB Unix socket fixture")
+	}
+	if !strings.HasPrefix(socket, "/") || filepath.Base(filepath.Dir(socket)) != "rd-unix" {
+		t.Fatal("refusing a socket outside the disposable runner fixture")
+	}
+	const port = 55432
+	const database = "rustdesk_gate_unix"
+	fixturePath := filepath.Join(socket, ".s.PGSQL."+strconv.Itoa(port))
+	fi, err := os.Stat(fixturePath)
+	if err != nil || fi.Mode()&os.ModeSocket == 0 {
+		t.Fatal("the exact Unix socket fixture is missing")
+	}
+
+	// Reproduce the previous code: Go escapes a path placed in URL.Host,
+	// and the pinned pgx driver rejects the resulting URL before dialing.
+	legacy := url.URL{
+		Scheme: "postgres", Host: net.JoinHostPort(socket, strconv.Itoa(port)),
+		Path: "/" + database, User: url.UserPassword("rustdesk", "test-only-password"),
+	}
+	if _, err := pgx.ParseConfig(legacy.String()); err == nil {
+		t.Fatal("expected the old socket URL to be rejected by pgx")
+	}
+
+	cfg := config.Config{
+		Gorm: config.Gorm{Type: config.TypePostgresql, MaxOpenConns: 1, MaxIdleConns: 1},
+		Postgresql: config.Postgresql{
+			Host: socket, Port: strconv.Itoa(port), User: "rustdesk", Password: "test-only-password",
+			Dbname: database, Sslmode: "disable", TimeZone: "UTC",
+		},
+	}
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	db, err := openRuntimeDatabase(cfg, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var actualDB string
+	var isUnix bool
+	if err := conn.QueryRowContext(ctx, "SELECT current_database(), inet_client_addr() IS NULL").Scan(&actualDB, &isUnix); err != nil {
+		t.Fatal(err)
+	}
+	if actualDB != database || !isUnix {
+		t.Fatal("driver did not open the intended TimescaleDB over a Unix socket")
+	}
+	cfg.Postgresql.Host += ",127.0.0.1"
+	if dsn, err := cfg.TimescaleDSN(); err == nil || dsn != "" {
+		t.Fatal("a local socket configuration must not fan out to a TCP host")
 	}
 }
