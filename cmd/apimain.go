@@ -28,7 +28,7 @@ import (
 	gLogger "gorm.io/gorm/logger"
 )
 
-const DatabaseVersion = 294
+const DatabaseVersion = 295
 
 // @title 管理系统API
 // @version 1.0
@@ -506,10 +506,12 @@ func Migrate(version uint) error {
 
 func migrateDatabase(db *gorm.DB, version uint, bootstrap bool) error {
 	global.Logger.Info("Migrating....", version)
+	if err := service.MigrateTypedAuditColumns(db); err != nil { return fmt.Errorf("migrate typed audit columns: %w", err) }
 	err := db.AutoMigrate(databaseMigrationModels...)
 	if err != nil {
 		return fmt.Errorf("auto-migrate database tables: %w", err)
 	}
+	if err := service.EnsureTypedAuditConstraints(db); err != nil { return fmt.Errorf("ensure typed audit constraints: %w", err) }
 	if err := ensureAuditCleanupIndexes(db); err != nil {
 		return fmt.Errorf("create audit cleanup indexes: %w", err)
 	}

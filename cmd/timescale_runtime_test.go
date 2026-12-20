@@ -19,6 +19,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/global"
 	"github.com/lejianwen/rustdesk-api/v2/lib/orm"
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/service"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
@@ -122,6 +123,17 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 	must(db.Create(&model.AuditConn{IdModel: model.IdModel{Id: 481}, PeerId: "fixture-device", FromUserId: 503, ConnId: 29}))
 	must(db.Create(&model.Version{Version: DatabaseVersion - 1}))
 	must(db.Exec("ALTER TABLE users DROP COLUMN ldap_identity, DROP COLUMN legacy_login_name"))
+	// Exact legacy text preimages; exercise the native application migrator.
+	must(db.Exec("ALTER TABLE audit_conns ALTER COLUMN action DROP DEFAULT, ALTER COLUMN action TYPE text USING action::text"))
+	must(db.Exec("UPDATE audit_conns SET action='close' WHERE id=481"))
+	must(db.Exec("UPDATE audit_conns SET action='unrecognized legacy action' WHERE id=481"))
+	if err := migrateRuntimeDatabase(db); err == nil { t.Fatal("invalid legacy action unexpectedly migrated") }
+	var legacyAction string
+	must(db.Raw("SELECT action FROM audit_conns WHERE id=481").Scan(&legacyAction))
+	if legacyAction != "unrecognized legacy action" { t.Fatal("migration failure altered the historical value") }
+	must(db.Exec("UPDATE audit_conns SET action='close' WHERE id=481"))
+	must(db.Exec("INSERT INTO login_logs(id,user_id,ip) VALUES (501,503,'192.0.2.10'),(502,503,'2001:0DB8::1'),(503,503,''),(504,503,'legacy-label'),(505,503,NULL)"))
+
 	must(db.Exec("SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence('users','id'), 600)"))
 
 	for pass := 0; pass < 2; pass++ {
@@ -150,6 +162,24 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 			t.Fatal("historical account, session, devices, audit, ACL or migration replay changed unexpectedly")
 		}
 	}
+	var cats []model.AuditConn
+	must(db.Model(&model.AuditConn{}).Where("action = ?", int16(2)).Scopes(service.SortScope("action", "desc")).Find(&cats))
+	if len(cats) != 1 || cats[0].Id != 481 || cats[0].Action != model.AuditActionClose {
+		t.Fatal("numeric action lookup or original wire label changed")
+	}
+	var logs []model.LoginLog
+	must(db.Model(&model.LoginLog{}).Scopes(service.SortScope("ip", "asc")).Find(&logs))
+	if len(logs) != 5 || logs[0].Id != 503 || logs[1].Ip != "192.0.2.10" || logs[2].Ip != "2001:0DB8::1" || logs[3].Ip != "legacy-label" || logs[4].Id != 505 {
+		t.Fatal("legacy IP display or lexical sort changed")
+	}
+	must(db.Create(&model.LoginLog{UserId:503, Ip:"192.0.2.11"}))
+	var label string
+	must(db.Raw("SELECT action FROM audit_conn_action_readable WHERE id=481").Scan(&label))
+	if label != "close" { t.Fatal("incorrect read-only action label") }
+	var writableViews int64
+	must(db.Raw("SELECT count(*) FROM information_schema.views WHERE table_schema=current_schema() AND table_name='audit_conn_action_readable' AND is_updatable<>'NO'").Scan(&writableViews))
+	if writableViews != 0 { t.Fatal("reporter projection is updatable") }
+	if err:=db.Exec("UPDATE audit_conns SET action=9 WHERE id=481").Error;err==nil { t.Fatal("unknown action accepted") }
 	newUser := model.User{Username: "fixture-next-id"}
 	must(db.Create(&newUser))
 	if newUser.Id != 601 {
