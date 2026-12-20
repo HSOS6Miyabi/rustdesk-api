@@ -276,7 +276,6 @@ func runPushPresenceScheduler(ctx context.Context) {
 			}
 			continue
 		}
-		delay, hasDeadline = sharedDatabaseDeadline(delay, hasDeadline)
 		if !waitForWorkContext(ctx, pushPresenceWake, delay, hasDeadline) { return }
 	}
 }

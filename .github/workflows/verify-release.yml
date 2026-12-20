@@ -210,6 +210,10 @@ jobs:
           "${pg[@]}" -d rustdesk_ci_settings -c 'CREATE EXTENSION timescaledb'
           "${pg[@]}" -d postgres -c 'CREATE DATABASE rustdesk_gate_timescale TEMPLATE template0'
           "${pg[@]}" -d rustdesk_gate_timescale -c 'CREATE EXTENSION timescaledb'
+          "${pg[@]}" -d postgres -c 'CREATE DATABASE rustdesk_gate_notify TEMPLATE template0'
+          "${pg[@]}" -d rustdesk_gate_notify -c 'CREATE EXTENSION timescaledb'
+          "${pg[@]}" -d postgres -c 'CREATE DATABASE rustdesk_gate_notify_idle TEMPLATE template0'
+          "${pg[@]}" -d rustdesk_gate_notify_idle -c 'CREATE EXTENSION timescaledb'
           "${pg[@]}" -d postgres -c 'CREATE DATABASE rustdesk_gate_diagnostic TEMPLATE template0'
           "${pg[@]}" -d rustdesk_gate_diagnostic -c 'CREATE EXTENSION timescaledb'
       - name: Reject plain PostgreSQL before DDL and replay the Timescale migration
@@ -221,6 +225,15 @@ jobs:
         env:
           RUSTDESK_TEST_DIAG_TIMESCALE_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_gate_diagnostic?sslmode=disable'
         run: go test -mod=readonly ./http/middleware -run '^TestHTTPAuditRemainsDurableWhenDiagnosticStdoutIsStalled$' -count=1 -v
+      - name: Verify native worker notification delivery, reconnect and silent idle
+        env:
+          RUSTDESK_TEST_NOTIFY_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_gate_notify?sslmode=disable'
+          RUSTDESK_TEST_TIMESCALE_WORKER_WAKE_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_gate_notify?sslmode=disable'
+          RUSTDESK_TEST_TIMESCALE_IDLE_WORKER_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_gate_notify_idle?sslmode=disable'
+        run: |
+          go test -mod=readonly ./internal/workerwake -run '^TestNativeNotificationsCommitRollbackAndReconnect$' -count=1 -v
+          go test -mod=readonly ./cmd -run '^TestRuntimeTimescaleWorkerWakeDeliveryIsTransactional$' -count=1 -v
+          go test -mod=readonly ./cmd -run '^TestRuntimeTimescaleSharedConsumersDoNotReadWhileIdle$' -count=1 -v
       - name: Check native TimescaleDB startup over an isolated Unix socket
         shell: bash
         run: |

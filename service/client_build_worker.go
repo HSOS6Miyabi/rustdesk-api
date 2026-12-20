@@ -232,7 +232,7 @@ func wakeClientBuildWorker() {
 }
 
 // A single-instance idle builder sleeps until a task is submitted.
-// Shared-database deployments also check for tasks submitted by other instances.
+// Shared-database workers receive transactionally delivered notifications.
 func nextClientBuildDelay() (time.Duration, bool, error) {
 	var pending model.ClientBuildTask
 	err := DB.Select("id").Where("status = ?", "pending").Take(&pending).Error
@@ -246,16 +246,14 @@ func nextClientBuildDelay() (time.Duration, bool, error) {
     err = DB.Model(&model.ClientBuildTask{}).Select("id,updated_at").
         Where("status = ?", "building").Order("updated_at ASC").Take(&earliest).Error
     if errors.Is(err,gorm.ErrRecordNotFound){
-        delay, scheduled := sharedDatabaseDeadline(0, false)
-        return delay, scheduled, nil
+        return 0, false, nil
     }
     if err!=nil{return 0,false,err}
     delay:=time.Until(time.Time(earliest.UpdatedAt).Add(601*time.Second))
 	if delay < 0 {
 		delay = 0
 	}
-	delay, scheduled := sharedDatabaseDeadline(delay, true)
-	return delay, scheduled, nil
+	return delay, true, nil
 }
 
 func StartClientBuildWorker(){

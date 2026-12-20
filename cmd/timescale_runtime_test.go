@@ -120,7 +120,8 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 	must(db.Create(&model.Peer{RowId: 615, Id: "fixture-device", Uuid: "fixture-uuid", UserId: 503, GroupId: 31}))
 	must(db.Create(&model.GroupMembership{GroupId: 31, UserId: 503, GroupRole: model.GroupRoleAdmin}))
 	must(db.Create(&model.AuditConn{IdModel: model.IdModel{Id: 481}, PeerId: "fixture-device", FromUserId: 503, ConnId: 29}))
-	must(db.Create(&model.Version{Version: DatabaseVersion - 1}))
+	const legacyFixtureSchema = 295
+	must(db.Create(&model.Version{Version: legacyFixtureSchema}))
 	// Recreate the legacy text column exactly before seeding old installer rows.
 	must(db.Exec("ALTER TABLE client_build_tasks DROP CONSTRAINT client_build_digest_valid, ALTER COLUMN sha256 TYPE varchar(64) USING encode(sha256, 'hex'), ALTER COLUMN sha256 SET NOT NULL"))
 	legacy := strings.Repeat("A1", 32)
@@ -133,7 +134,7 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 	must(db.Raw("SELECT sha256 FROM client_build_tasks WHERE id=701").Scan(&unchangedDigest))
 	must(db.Raw("SELECT pg_typeof(sha256)::text FROM client_build_tasks WHERE id=701").Scan(&unchangedType))
 	must(db.Order("version DESC").Take(&unchangedVersion))
-	if unchangedDigest != legacy || unchangedType != "character varying" || unchangedVersion.Version != DatabaseVersion - 1 {
+	if unchangedDigest != legacy || unchangedType != "character varying" || unchangedVersion.Version != legacyFixtureSchema {
 		t.Fatal("rejected historical digest migration changed rows, type or version")
 	}
 	must(db.Exec("DELETE FROM client_build_tasks WHERE id=703"))
