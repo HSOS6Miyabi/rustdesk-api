@@ -122,7 +122,7 @@ func TestOfficialLegacyClientDownloadRecordsComputedChecksum(t *testing.T) {
         t.Fatalf("legacy download checksum was not recorded: %s %d %v",digest,size,err)
     }
     if err:=DB.Model(task).Updates(map[string]interface{}{
-        "status":"ready","sha256":digest,"bytes":size,
+        "status":"ready","sha256":model.ClientBuildDigest(sum[:]),"bytes":size,
     }).Error;err!=nil{t.Fatal(err)}
     actual:=filepath.Join(clientBuildRoot(),fmtTaskID(task.Id),task.Filename)
     contents,err:=os.ReadFile(actual)
