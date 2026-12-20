@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -76,12 +77,17 @@ func (as *AuditService) SaveAuditAlarm(event *model.AuditAlarm,nonce,sourceIP st
 }
 
 func (as *AuditService) OwnAlarms(userId uint,page,pageSize uint,sort ...string) ([]model.AuditAlarm,int64,error) {
+ return as.OwnAlarmsInRange(userId,page,pageSize,logrange.Range{},sort...)
+}
+
+func (as *AuditService) OwnAlarmsInRange(userId uint,page,pageSize uint, bounds logrange.Range,sort ...string) ([]model.AuditAlarm,int64,error) {
 	if userId==0{return nil,0,errors.New("invalid account ID")}
 	if page==0{page=1}
 	if pageSize==0{pageSize=20}
 	if pageSize>100{pageSize=100}
-	tx:=DB.Model(&model.AuditAlarm{}).Where("from_user_id = ? OR to_user_id = ?",userId,userId)
+	tx:=DB.Model(&model.AuditAlarm{}).Where("(from_user_id = ? OR to_user_id = ?)",userId,userId)
 	var count int64
+	tx = ApplyLogDateRange(tx, bounds)
 	if err:=tx.Count(&count).Error;err!=nil{return nil,0,err}
 	var items []model.AuditAlarm
 	err:=tx.Order("id DESC").Scopes(Paginate(page,pageSize),SortScope(sort...)).Find(&items).Error

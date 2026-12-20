@@ -2951,3 +2951,29 @@ test("ordinary user changes email only after explicitly confirming the signed ad
   assert.equal(app.hooks.state.user.email,"new@example.test");
   assert.equal(app.hooks.state.emailVerification.enabled,true);
 });
+
+test("log date controls keep personal scope and existing column sort", async () => {
+  const app=createConsole();
+  await app.settle();
+  await app.open("myconnections");
+  const get=()=>app.calls.filter(r=>r.endpoint==="/my/audit_conn/list").at(-1);
+  assert.match(get().url?.search??get().query?.toString?.()??"",/from_date/);
+  assert.match(app.root.innerHTML,/开始日期/);
+  app.hooks.state.sort.myconnections={key:"created_at",dir:-1};
+  let prevented=false;
+  await app.events.submit({target:{getAttribute:()=>"log-date-form",elements:{from_date:{value:"2026-12-01"},to_date:{value:"2026-12-03"}}},preventDefault(){prevented=true;}});
+  const query=new URLSearchParams(get().query);
+  assert.ok(prevented);
+  assert.equal(query.get("from_date"),"2026-12-01");
+  assert.equal(query.get("to_date"),"2026-12-03");
+  assert.equal(query.get("sort_by"),"created_at");
+  assert.equal(query.get("sort_dir"),"desc");
+  assert.equal(query.get("page"),"1");
+  assert.ok(!app.calls.some(r=>r.endpoint==="/audit_conn/list"));
+  const count=app.calls.length;
+  await app.events.submit({target:{getAttribute:()=>"log-date-form",elements:{from_date:{value:"2026-12-03"},to_date:{value:"2026-12-01"}}},preventDefault(){}});
+  assert.equal(app.calls.length,count);
+  await app.action("log-date-clear");
+  const cleared=new URLSearchParams(get().query);
+  assert.ok(!cleared.has("from_date")&&!cleared.has("to_date"));
+});

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
 	"io"
 	"crypto/subtle"
 	"crypto/sha256"
@@ -167,9 +168,13 @@ func ListClientBuildProfiles(page,size uint,sort ...string) ([]model.ClientBuild
 }
 
 func ListClientBuildTasks(page,size uint,sort ...string) ([]model.ClientBuildTask,int64,error) {
+ return ListClientBuildTasksInRange(page,size,logrange.Range{},sort...)
+}
+
+func ListClientBuildTasksInRange(page,size uint,bounds logrange.Range,sort ...string) ([]model.ClientBuildTask,int64,error) {
 	if page==0{page=1};if size==0{size=20};if size>100{size=100}
 	var total int64
-	query:=DB.Model(&model.ClientBuildTask{})
+	query:=ApplyLogDateRange(DB.Model(&model.ClientBuildTask{}),bounds)
 	if err:=query.Count(&total).Error;err!=nil{return nil,0,err}
 	var records []model.ClientBuildTask
 	err:=query.Order("id DESC").Scopes(Paginate(page,size),SortScope(sort...)).Find(&records).Error

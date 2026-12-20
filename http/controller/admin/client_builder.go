@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
 	"mime"
 	"net/http"
 	"strconv"
@@ -49,7 +50,9 @@ func (h *ClientBuilder) DeleteProfile(c *gin.Context) {
 func (h *ClientBuilder) Tasks(c *gin.Context) {
 	page,size,err:=auditPage(c)
 	if err!=nil{response.Error(c,"无效的页码");return}
-	items,total,err:=service.ListClientBuildTasks(page,size,c.Query("sort_by"),c.Query("sort_dir"))
+	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
+	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
+	items,total,err:=service.ListClientBuildTasksInRange(page,size,bounds,c.Query("sort_by"),c.Query("sort_dir"))
 	if err!=nil{response.Error(c,err.Error());return}
 	response.Success(c,gin.H{"list":items,"total":total,"page":page,"page_size":size})
 }
