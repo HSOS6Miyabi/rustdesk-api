@@ -33,6 +33,7 @@ func (AuditAction) GormDBDataType(db *gorm.DB, _ *schema.Field) string {
 	if db.Dialector.Name() == "postgres" {
 		return "smallint"
 	}
+	if db.Dialector.Name() == "mysql" { return "varchar(255)" }
 	return "text"
 }
 

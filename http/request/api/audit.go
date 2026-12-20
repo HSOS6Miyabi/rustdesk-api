@@ -35,7 +35,7 @@ func (a *AuditConnForm) ToAuditConn() *model.AuditConn {
 	}
 	ssid := ExactSessionID(a.SessionId)
 	row := &model.AuditConn{
-		Action:    a.Action,
+		Action:    model.AuditAction(a.Action),
 		ConnId:    a.ConnId,
 		PeerId:    a.Id,
 		FromPeer:  fp,

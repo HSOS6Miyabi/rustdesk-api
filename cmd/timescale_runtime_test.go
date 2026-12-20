@@ -126,6 +126,12 @@ func TestRuntimeTimescaleReplaysExistingAccountsSessionsAndACL(t *testing.T) {
 	// Exact legacy text preimages; exercise the native application migrator.
 	must(db.Exec("ALTER TABLE audit_conns ALTER COLUMN action DROP DEFAULT, ALTER COLUMN action TYPE text USING action::text"))
 	must(db.Exec("UPDATE audit_conns SET action='close' WHERE id=481"))
+	must(db.Exec("UPDATE audit_conns SET action='unrecognized legacy action' WHERE id=481"))
+	if err := migrateRuntimeDatabase(db); err == nil { t.Fatal("invalid legacy action unexpectedly migrated") }
+	var legacyAction string
+	must(db.Raw("SELECT action FROM audit_conns WHERE id=481").Scan(&legacyAction))
+	if legacyAction != "unrecognized legacy action" { t.Fatal("migration failure altered the historical value") }
+	must(db.Exec("UPDATE audit_conns SET action='close' WHERE id=481"))
 	must(db.Exec("ALTER TABLE login_logs ALTER COLUMN ip TYPE text USING host(ip)"))
 	must(db.Exec("INSERT INTO login_logs(id,user_id,ip) VALUES (501,503,'192.0.2.10'),(502,503,'2001:0DB8::1'),(503,503,''),(504,503,'legacy-label'),(505,503,NULL)"))
 
