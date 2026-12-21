@@ -810,6 +810,12 @@
     return !!page&&(!page.admin||state.isAdmin||canPageAction(k,"view"));
   }
   const dateFilteredLogs=new Set(["connections","transfers","alarms","operations","loginlogs","myconnections","mytransfers","myalarms","myloginlogs","disconnectHistory","myDisconnectHistory","notifications","push","settings","settingsOutbox","clientBuilder"]);
+  // These table-backed log routes already order by id DESC in their services
+  // or controllers. Reflect that effective default without adding query params.
+  const defaultDescendingLogTables=new Set(["connections","transfers","alarms","operations","loginlogs","myconnections","mytransfers","myalarms","myloginlogs","disconnectHistory","myDisconnectHistory","notifications"]);
+  function tableSortOrder(key){
+    return state.sort[key]||(defaultDescendingLogTables.has(key)?{key:"id",dir:-1}:{});
+  }
   function dateBoundsForLog(key){
     if(!dateFilteredLogs.has(key))return {};
     if(Object.hasOwn(state.logRanges,key))return state.logRanges[key];
@@ -1780,7 +1786,7 @@
       }
     }
     const tableMinWidth=visible.reduce((sum,col)=>sum+fittedWidths[desktopCols.indexOf(col)],actionSize);
-    const order=state.sort[activeKey()]||{};
+    const order=tableSortOrder(activeKey());
     const computedColumns=new Set(["member_count","device_count","anchor_count","personal_role","policy_name","control_role_name"]);
     const sortableColumns=allCols.filter(([key])=>!computedColumns.has(key));
     const colgroup='<colgroup>'+visible.map(col=>'<col data-column="'+esc(col[0])+'" style="width:'+fittedWidths[desktopCols.indexOf(col)]+'px">').join("")+
@@ -1820,13 +1826,15 @@
       '<dt>'+esc(label)+'</dt><dd>'+colValue(row[key],key,row)+'</dd>').join("")+
       '</dl>'+(actions[index]?'<div class="mobile-actions">'+actions[index]+'</div>':"")+
       '</article>').join("");
-    const mobileSort='<div class="mobile-sort"><label for="mobile-sort-column">按列排序</label><select id="mobile-sort-column" aria-label="排序字段">'+
-      sortableColumns.map(([key,label])=>'<option value="'+esc(key)+'" '+((state.sort[activeKey()]?.key||sortableColumns[0][0])===key?"selected":"")+'>'+esc(label)+'</option>').join("")+
-      '</select><button type="button" class="btn btn-sm" data-action="mobile-sort-dir">'+(state.sort[activeKey()]?.dir===-1?"降序 ▼":"升序 ▲")+'</button></div>';
+    const hiddenDefault=defaultDescendingLogTables.has(activeKey())&&!state.sort[activeKey()]&&!sortableColumns.some(([key])=>key===order.key);
+    const hiddenDefaultOption=hiddenDefault?'<option value="" selected disabled>默认排序（编号降序）</option>':"";
+    const mobileSort='<div class="mobile-sort"><label for="mobile-sort-column">按列排序</label><select id="mobile-sort-column" aria-label="排序字段">'+hiddenDefaultOption+
+      sortableColumns.map(([key,label])=>'<option value="'+esc(key)+'" '+((order.key||sortableColumns[0][0])===key?"selected":"")+'>'+esc(label)+'</option>').join("")+
+      '</select><button type="button" class="btn btn-sm" data-action="mobile-sort-dir"'+(hiddenDefault?' disabled':"")+'>'+(order.dir===-1?"降序 ▼":"升序 ▲")+'</button></div>';
     const expandedActions=hidden.length?'<button type="button" class="btn btn-sm" data-action="table-columns">'+
       (state.showAllColumns[state.page]?"按窗口宽度显示":"显示全部列")+'</button>':state.showAllColumns[state.page]?
       '<button type="button" class="btn btn-sm" data-action="table-columns">按窗口宽度显示</button>':"";
-    const sortSelect=hidden.length?'<label class="table-sort-label">排序字段 <select id="table-sort-column" aria-label="排序字段">'+
+    const sortSelect=hidden.length?'<label class="table-sort-label">排序字段 <select id="table-sort-column" aria-label="排序字段">'+hiddenDefaultOption+
       sortableColumns.map(([key,label])=>'<option value="'+esc(key)+'" '+(order.key===key?"selected":"")+'>'+esc(label)+'</option>').join("")+'</select></label>':"";
     const hint='<div class="table-scroll-hint"><span>点击列标题排序，拖动标题右侧边缘调整列宽。双击边缘可自动适应内容。</span>'+
       '<button type="button" class="btn btn-sm" data-action="table-autofit">根据内容调整列宽</button>'+sortSelect+expandedActions+'</div>';
@@ -4180,7 +4188,8 @@
       render();return;
     }
     if(a==="mobile-sort-dir"){
-      const order=state.sort[activeKey()]||{};
+      const order=tableSortOrder(activeKey());
+      if(defaultDescendingLogTables.has(activeKey())&&!state.sort[activeKey()]&&!pages[activeKey()]?.columns?.some(([key])=>key===order.key))return;
       state.sort[activeKey()]={key:order.key||pages[activeKey()]?.columns?.[0]?.[0],dir:order.dir===-1?1:-1};
       state.pageNo=1;await load();return;
     }

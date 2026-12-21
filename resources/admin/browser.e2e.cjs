@@ -4116,3 +4116,57 @@ test("client builder discloses auxiliary read errors without losing manual input
     }finally{await context.close();}
   }
 });
+
+test("ordinary log default and keyboard sorting compose with date and pagination at three widths",async()=>{
+  for(const [width,height] of [[320,720],[390,844],[1440,900]]){
+    const queries=[];
+    const {context,page}=await pageForViewport(width,height,true,async page=>{
+      await page.route(url=>url.pathname==="/api/admin/audit_conn/list",route=>{
+        queries.push(new URL(route.request().url()).searchParams);
+        return route.fulfill({json:{code:0,data:{list:[{id:21,peer_id:"fixture-desk",from_peer:"fixture-source",created_at:"2026-12-15 23:59:59"}],total:121}}});
+      });
+    });
+    try{
+      if(width<600)await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav.side-scroll button[data-view="connections"]').click();
+      const rendered=()=>page.waitForFunction(()=>!document.querySelector(".loading-table")&&!!document.querySelector(".mobile-sort"));
+      await rendered();
+      const last=()=>queries.at(-1);
+      assert.equal(queries.length,1);
+      assert.equal(last().has("sort_by"),false);
+      if(width<600){
+        assert.equal(await page.locator("#mobile-sort-column").inputValue(),"id");
+        assert.match(await page.locator('[data-action="mobile-sort-dir"]').innerText(),/降序/);
+      }else assert.equal(await page.locator('th[data-column="id"]').getAttribute("aria-sort"),"descending");
+      const form=page.locator('[data-log-date-form]');
+      await form.locator('[name="from_date"]').fill("2026-12-15");
+      await form.locator('[name="to_date"]').fill("2026-12-15");
+      const keyLoad=async(control,key)=>{
+        const response=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/admin/audit_conn/list");
+        await control.focus();await control.press(key);await response;await rendered();
+      };
+      await keyLoad(form.getByRole("button",{name:"应用日期",exact:true}),"Enter");
+      assert.equal(last().has("sort_by"),false);
+      assert.equal(last().get("from_date"),"2026-12-15");
+      const direction=width<600?page.locator('[data-action="mobile-sort-dir"]'):page.locator('[data-action="sort-table"][data-column="id"]');
+      await keyLoad(direction,"Enter");
+      assert.equal(last().get("sort_by"),"id");
+      assert.equal(last().get("sort_dir"),"asc");
+      const selector=page.locator(width<600?"#mobile-sort-column":"#table-sort-column");
+      await keyLoad(selector,"End");
+      assert.equal(last().get("sort_by"),"created_at");
+      assert.equal(last().get("sort_dir"),"asc");
+      await keyLoad(page.getByRole("button",{name:"第 2 页",exact:true}),"Enter");
+      assert.equal(last().get("page"),"2");
+      assert.equal(last().get("sort_by"),"created_at");
+      assert.equal(last().get("sort_dir"),"asc");
+      assert.equal(last().get("from_date"),"2026-12-15");
+      assert.equal(last().get("to_date"),"2026-12-15");
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      const bounds=await selector.boundingBox();
+      assert.ok(bounds&&bounds.width>24&&bounds.x>=0&&bounds.x+bounds.width<=width+1);
+      await page.waitForTimeout(350);
+      assert.equal(queries.length,5);
+    }finally{await context.close();}
+  }
+});
