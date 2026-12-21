@@ -1,7 +1,7 @@
-name: Review manual settings history keyset
+name: Review randomized ordinary push preview noise
 on:
   push:
-    branches: ['review/settings-history-keyset-native']
+    branches: ['review/settings-keyset-push-noise']
     paths:
       - '.github/workflows/review-settings-history-keyset-native.yml'
       - 'service/settings_history_keyset_native_test.go'
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Isolated native ordinary manual keyset cost
+      - name: Isolated native push negative control
         shell: bash
         run: |
           set -euo pipefail
@@ -46,4 +46,4 @@ jobs:
           docker exec -e PGPASSWORD=test-only-password "$cid" psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U rustdesk -d rustdesk_gate_settings_keyset \
             -c 'CREATE EXTENSION IF NOT EXISTS timescaledb' -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
           RUSTDESK_TEST_SETTINGS_KEYSET_DSN="postgres://rustdesk:test-only-password@127.0.0.1:$port/rustdesk_gate_settings_keyset?sslmode=disable" \
-            go test -mod=readonly ./service -run '^TestSettingsHistoryKeysetNative$' -count=1 -v
+            go test -mod=readonly ./service -run '^TestSettingsKeysetPushNoise$' -count=1 -v
