@@ -1,0 +1,60 @@
+name: Review packed delivery result and virtual read compatibility
+on:
+  push:
+    branches: ['test/delivery-packed-virtual-6b10303-20261221']
+permissions:
+  contents: read
+jobs:
+  native-paired:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/delivery-packed-virtual-6b10303-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Isolated native GORM comparison (no release, no delivery)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true
+          test "${GITHUB_REF:-}" = refs/heads/test/delivery-packed-virtual-6b10303-20261221
+          cid=''
+          cleanup() {
+            if [[ "$cid" =~ ^[a-f0-9]{64}$ ]]; then
+              docker rm -fv "$cid" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup EXIT
+          pass="$(openssl rand -hex 24)"
+          echo "::add-mask::$pass"
+          cid="$(docker run -d --cpus=4 --memory=8g --pids-limit=512 -p 127.0.0.1::5432 \
+            -e POSTGRES_USER=rustdesk -e POSTGRES_PASSWORD="$pass" -e POSTGRES_DB=postgres \
+            -e TIMESCALEDB_TELEMETRY=off \
+            timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0 \
+            -c shared_preload_libraries=timescaledb,pg_stat_statements)"
+          [[ "$cid" =~ ^[a-f0-9]{64}$ ]]
+          port="$(docker port "$cid" 5432/tcp | awk -F: '/^127[.]0[.]0[.]1:/ {print $2}')"
+          [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]
+          (( port <= 65535 ))
+          for attempt in {1..60}; do
+            if docker exec "$cid" pg_isready -h 127.0.0.1 -p 5432 -U rustdesk -d postgres >/dev/null; then break; fi
+            if [[ "$attempt" == 60 ]]; then exit 1; fi
+            sleep 1
+          done
+          export RUSTDESK_TEST_PACKED_DELIVERY_DSN="postgres://rustdesk:$pass@127.0.0.1:$port/postgres?sslmode=disable"
+          go test -mod=readonly ./service -run '^TestPackedDeliveryResultNative$' -count=1 -v -timeout=25m | tee packed-delivery-native.log
+          unset RUSTDESK_TEST_PACKED_DELIVERY_DSN pass
+          python3 scripts/review_packed_delivery.py packed-delivery-native.log | tee packed-delivery-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packed-delivery-native-evidence
+          path: |
+            packed-delivery-native.log
+            packed-delivery-summary.json
+          if-no-files-found: warn
