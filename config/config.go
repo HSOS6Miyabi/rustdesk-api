@@ -30,6 +30,7 @@ type App struct {
 }
 type Admin struct {
 	Title           string `mapstructure:"title"`
+	AvatarPolicy    string `mapstructure:"avatar-policy"`
 	Hello           string `mapstructure:"hello"`
 	HelloFile       string `mapstructure:"hello-file"`
 	IdServerPort    int    `mapstructure:"id-server-port"`
@@ -71,6 +72,7 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	v.AutomaticEnv()
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.SetEnvPrefix("RUSTDESK_API")
+	v.SetDefault("admin.avatar-policy", "none")
 	v.SetDefault("storage.type", "local")
 	v.SetDefault("storage.local-dir", storage.DefaultDirectory)
 	v.SetDefault("storage.max-bytes", storage.DefaultMaxBytes)

@@ -4340,3 +4340,97 @@ test("settings preview loading hides unconfirmed rows and limits during ordinary
     }finally{release();await context.close();}
   }
 });
+
+
+// Normal authenticated console UI only; mock preferences/profiles and synthetic local image bytes.
+test("avatar policy matrix uses real profile, theme and responsive modal",async()=>{
+  fs.mkdirSync(path.join(__dirname,"test-screenshots"),{recursive:true});
+  const policyLabel="设置个人头像";
+  for(const width of [320,390,1440])for(const theme of ["light","dark"])for(const policy of ["none","recommend","required"])for(const set of [false,true]){
+    const {context,page}=await pageForViewport(width,900,false,async p=>{
+      await p.addInitScript(theme=>localStorage.setItem("rustdesk.console.theme",theme),theme);
+      await p.route("**/api/admin/config/admin*",r=>r.fulfill({json:{code:0,data:{title:"Synthetic",avatar_policy:policy}}}));
+      await p.route("**/api/admin/user/current",r=>r.fulfill({json:{code:0,data:{id:3,username:"fixture",nickname:"合成用户",avatar:set?avatarVersion:"",route_names:[],token:"user-token"}}}));
+    });
+    try{
+      const prompt=page.getByRole("dialog",{name:policyLabel,exact:true});
+      const expected=!set&&policy!=="none";
+      assert.equal(await prompt.count(),expected?1:0,`${width}/${theme}/${policy}/${set}`);
+      if(!expected)continue;
+      await prompt.waitFor();
+      assert.equal(await prompt.locator('[data-action="avatar-edit"]').count(),1);
+      assert.equal(await prompt.locator('[data-action="close-modal"]').count(),policy==="recommend"?2:0);
+      const upload=await prompt.locator('[data-action="avatar-edit"]').boundingBox();assert.ok(upload&&upload.height>=44);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+      assert.equal(await page.evaluate(()=>document.querySelector('#modal-overlay .drawer').contains(document.activeElement)),true);
+      await page.screenshot({path:path.join(__dirname,"test-screenshots","avatar-policy-"+policy+"-"+theme+"-"+width+".png"),animations:"disabled"});
+      if(policy==="recommend"){
+        await prompt.getByRole("button",{name:"暂不设置"}).click();await prompt.waitFor({state:"detached"});
+        await page.reload({waitUntil:"networkidle"});assert.equal(await prompt.count(),0,"session dismissal must survive refresh");
+      }else{
+        await page.keyboard.press("Escape");assert.equal(await prompt.count(),1);
+        await page.locator("#modal-overlay").dispatchEvent("click");assert.equal(await prompt.count(),1);
+        await prompt.getByRole("button",{name:"设置头像"}).click();
+        const editor=page.locator("dialog.avatar-editor");await editor.waitFor();
+        await editor.getByRole("button",{name:"取消",exact:true}).click();await editor.waitFor({state:"detached"});
+        assert.equal(await prompt.count(),1,"crop cancellation must retain required explanation");
+      }
+    }finally{await context.close();}
+  }
+});
+
+test("avatar policy required waits for real upload and confirmed profile",async()=>{
+  let saved="",bytes=null,mode="failed",posts=0,reads=0;
+  const {context,page}=await pageForViewport(390,900,false,async p=>{
+    await p.route("**/api/admin/config/admin*",r=>r.fulfill({json:{code:0,data:{title:"Synthetic",avatar_policy:"required"}}}));
+    await p.route("**/api/admin/user/current",r=>{reads++;return r.fulfill({json:{code:0,data:{id:3,username:"fixture",nickname:"合成用户",avatar:saved,route_names:[],token:"user-token"}}});});
+    await p.route("**/api/admin/user/avatar",r=>{
+      posts++;const body=r.request().postDataBuffer();assert.ok(body&&body.subarray(8,12).toString()==="WEBP");assert.ok(body.length<=256*1024);
+      if(mode==="failed")return r.fulfill({status:503,json:{code:101,message:"合成上传失败"}});
+      if(mode==="invalid")return r.fulfill({json:{code:0,data:{avatar:""}}});
+      if(mode==="unconfirmed")return r.fulfill({json:{code:0,data:{avatar:avatarVersion}}});
+      saved=avatarVersion;bytes=body;return r.fulfill({json:{code:0,data:{avatar:avatarVersion}}});
+    });
+    await p.route("**"+avatarVersion,r=>bytes?r.fulfill({contentType:"image/webp",body:bytes}):r.fulfill({status:404,body:""}));
+  });
+  try{
+    const prompt=page.getByRole("dialog",{name:"设置个人头像",exact:true});await prompt.waitFor();
+    await prompt.getByRole("button",{name:"设置头像"}).focus();await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.evaluate(()=>document.activeElement?.textContent),"退出登录");
+    await page.keyboard.press("Tab");assert.equal(await page.evaluate(()=>document.activeElement?.textContent),"设置头像");
+    await prompt.getByRole("button",{name:"设置头像"}).click();const editor=page.locator("dialog.avatar-editor");await editor.waitFor();
+    const png=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=c.height=256;const x=c.getContext("2d");x.fillStyle="#2356de";x.fillRect(0,0,256,256);return c.toDataURL("image/png").split(",")[1];});
+    await editor.locator('input[type="file"]').setInputFiles({name:"fixture.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")});
+    await editor.locator("canvas").waitFor();
+    for(const [next,error] of [["failed",/合成上传失败/],["invalid",/未返回有效头像/],["unconfirmed",/暂未确认头像已保存/]]){
+      mode=next;await editor.getByRole("button",{name:"保存头像"}).click();
+      await editor.locator(".avatar-crop-error").filter({hasText:error}).waitFor();assert.equal(await prompt.count(),1);
+    }
+    const before=reads;mode="success";await editor.getByRole("button",{name:"保存头像"}).click();
+    await editor.waitFor({state:"detached"});await prompt.waitFor({state:"detached"});
+    assert.ok(reads>before);assert.equal(posts,4);assert.equal(saved,avatarVersion);assert.ok(bytes);
+    const storedImage=page.locator(".mini-avatar img");await storedImage.waitFor({state:"attached"});assert.equal(await storedImage.getAttribute("src"),avatarVersion);await page.reload({waitUntil:"networkidle"});assert.equal(await prompt.count(),0);
+  }finally{await context.close();}
+});
+
+test("avatar policy settings use normal administrator revision save and no restart",async()=>{
+  fs.mkdirSync(path.join(__dirname,"test-screenshots"),{recursive:true});
+  let mode="none",version=1,changes=[];
+  const {context,page}=await pageForViewport(1440,900,true,async p=>{
+    await p.route("**/api/admin/config/admin*",r=>r.fulfill({json:{code:0,data:{title:"Synthetic",avatar_policy:mode}}}));
+    await p.route("**/api/admin/user/current",r=>r.fulfill({json:{code:0,data:{id:1,username:"fixture-admin",avatar:avatarVersion,route_names:["*"],token:"admin-token"}}}));
+    await p.route("**/api/admin/settings/effective*",r=>r.fulfill({json:{code:0,data:{bootstrap_version:0,database_version:version,items:[{key:"admin.avatar-policy",name:"头像策略",description:"仅管理网页提示",category:"常规与登录",value_type:"string",current_value:mode,stored_value:mode,override_enabled:true,active:true,requires_restart:false,source:"网页设置",environment:"RUSTDESK_API_ADMIN_AVATAR_POLICY"}]}}}));
+    await p.route("**/api/admin/settings/overrides",r=>{const body=r.request().postDataJSON();assert.equal(body.database_version,version);assert.equal(body.changes[0].key,"admin.avatar-policy");mode=body.changes[0].value;changes.push(mode);version++;return r.fulfill({json:{code:0,data:{saved:true}}});});
+  });
+  try{
+    await page.locator('[data-view="settings"]').first().click();await page.locator('[data-action="settings-category"][data-category="常规与登录"]').click();const item=page.locator('[data-setting-item="admin.avatar-policy"]');await item.waitFor();
+    const select=item.locator("select");assert.deepEqual(await select.locator("option").allTextContents(),["不做要求","建议设置头像","必须设置头像"]);
+    for(const value of ["recommend","required","none"]){
+      await select.selectOption(value);page.once("dialog",d=>d.accept());await item.locator('[data-action="setting-save"]').click();
+      await page.waitForFunction(v=>document.querySelector('[data-setting-item="admin.avatar-policy"] select')?.value===v&&document.querySelector('[data-setting-item="admin.avatar-policy"] .settings-current-value')?.textContent===({none:"不做要求",recommend:"建议设置头像",required:"必须设置头像"})[v],value);
+      assert.doesNotMatch(await item.innerText(),/重启/);
+    }
+    assert.deepEqual(changes,["recommend","required","none"]);
+    await page.screenshot({path:path.join(__dirname,"test-screenshots","avatar-policy-settings.png"),animations:"disabled"});
+  }finally{await context.close();}
+});

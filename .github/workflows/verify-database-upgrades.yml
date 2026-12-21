@@ -73,3 +73,14 @@ jobs:
           RUSTDESK_TEST_PLAIN_POSTGRES_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5433/rustdesk_gate_plain?sslmode=disable'
           RUSTDESK_TEST_TIMESCALE_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_gate_timescale?sslmode=disable'
         run: go test -mod=readonly ./cmd -run '^TestRuntimeTimescale(GateRejectsPlainBeforeAnyWrite|ReplaysExistingAccountsSessionsAndACL)$' -count=1 -v
+      - name: Prepare isolated avatar preference database
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.timescale.id }}
+        run: |
+          [[ "$FIXTURE_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          docker exec "$FIXTURE_CONTAINER" psql -Xw -v ON_ERROR_STOP=1 -U rustdesk -d rustdesk_gate_timescale -c 'CREATE DATABASE rustdesk_gate_avatar_policy'
+          docker exec "$FIXTURE_CONTAINER" psql -Xw -v ON_ERROR_STOP=1 -U rustdesk -d rustdesk_gate_avatar_policy -c 'CREATE EXTENSION IF NOT EXISTS timescaledb'
+      - name: Verify native console avatar preference persistence
+        env:
+          RUSTDESK_TEST_TIMESCALE_AVATAR_POLICY_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_gate_avatar_policy?sslmode=disable'
+        run: go test -mod=readonly ./cmd -run '^TestRuntimeTimescaleConsoleAvatarPolicy$' -count=1 -v
