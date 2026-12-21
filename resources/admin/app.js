@@ -3211,7 +3211,9 @@
         '<p class="entity-related-empty">当前没有设备。</p>')+
       (Number(relations.device_total)>devices.length?'<p class="entity-related-empty">此处展示最近 '+devices.length+' 台设备，其余设备可在设备管理页面查看。</p>':"")+
       '</section>':"";
-    const memberCards=m.entityType==="group"&&Array.isArray(m.members)?
+    const memberCards=m.entityType==="group"&&m.membersFailed?
+      '<section class="entity-related-section"><h3>分组成员</h3><p class="entity-related-empty" role="status">成员详情暂不可用。可关闭后重新打开查看。</p></section>':
+      m.entityType==="group"&&Array.isArray(m.members)?
       '<section class="entity-related-section"><h3>分组成员 <span>'+m.members.length+' 人</span></h3>'+
       (m.members.length?'<div class="entity-related-list">'+m.members.map(item=>
         '<div class="entity-related-item">'+entityLink("user",item.id,item.nickname||item.username||item.id,false,"@"+(item.username||item.id),{url:item.avatar})+
@@ -3276,8 +3278,9 @@
           if(type==="group"){
             try{
               const members=await request("/group/members?group_id="+encodeURIComponent(id));
-              m.members=Array.isArray(members?.users)?members.users:[];
-            }catch{m.members=[];}
+              if(Array.isArray(members?.users))m.members=members.users;
+              else m.membersFailed=true;
+            }catch{m.membersFailed=true;}
           }
         }else{
           data={id,name:m.label};
