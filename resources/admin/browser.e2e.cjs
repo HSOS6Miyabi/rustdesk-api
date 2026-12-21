@@ -4063,3 +4063,56 @@ test("overview distinguishes partial reads and retries only on demand at three w
     }
   }
 });
+
+test("client builder discloses auxiliary read errors without losing manual input or tasks",async()=>{
+  for(const [width,height] of [[320,720],[390,844],[1440,900]]){
+    const paths=["/api/admin/client_builder/profiles","/api/admin/client_builder/tasks","/api/admin/client_builder/versions","/api/admin/config/server"];
+    let mode="failed",calls=0;
+    const key=Buffer.alloc(32).toString("base64");
+    const {context,page}=await pageForViewport(width,height,true,async page=>{
+      await page.route(url=>paths.includes(url.pathname),route=>{
+        calls++;
+        const url=new URL(route.request().url()),index=paths.indexOf(url.pathname);
+        if(index<2)return route.continue();
+        if(mode==="failed")return route.fulfill({status:503,json:{code:101,message:"Synthetic private diagnostic"}});
+        const data=index===2?(mode==="empty"?{list:[]}:{list:[{version:"1.5.3",platforms:["windows-x64"]}]}):(mode==="empty"?{}:{id_server:"synthetic.example.test",key});
+        return route.fulfill({json:{code:0,data}});
+      });
+    });
+    try{
+      if(width<600)await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav.side-scroll button[data-view="clientBuilder"]').click();
+      await page.getByText("官方版本列表读取失败。",{exact:false}).waitFor();
+      await page.getByText("服务器配置读取失败。",{exact:false}).waitFor();
+      assert.equal(await page.getByText("Office Windows",{exact:true}).count(),1);
+      assert.equal(await page.getByRole("button",{name:"下载安装程序",exact:true}).count(),1);
+      assert.doesNotMatch(await page.locator(".content").innerText(),/Synthetic private diagnostic/);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      assert.equal(await page.evaluate(()=>[...document.querySelectorAll("#client-profile-form [role=status]")].every(el=>el.scrollWidth<=el.clientWidth+1)),true);
+      assert.equal(calls,4);
+      await page.locator("#client-version").fill("1.4.5");
+      await page.locator("#client-host").fill("manual.example.test");
+      await page.locator("#client-public_key").fill(key);
+      assert.equal(await page.locator("#client-version").evaluate(el=>el.checkValidity()),true);
+      assert.equal(await page.locator("#client-version").inputValue(),"1.4.5");
+      assert.equal(await page.locator("#client-host").inputValue(),"manual.example.test");
+      assert.equal(await page.locator("#client-public_key").inputValue(),key);
+      await page.waitForTimeout(350);
+      assert.equal(calls,4);
+      mode="empty";
+      await page.locator('button[data-action="refresh"]').first().click();
+      await page.getByText("暂无可选官方版本。",{exact:false}).waitFor();
+      await page.getByText("服务器当前未提供完整的默认地址和公钥",{exact:false}).waitFor();
+      assert.equal(calls,8);
+      mode="ok";
+      await page.locator('button[data-action="refresh"]').first().click();
+      await page.getByText("新建配置时自动填写本 API 服务器的地址和公钥",{exact:false}).waitFor();
+      assert.equal(await page.locator("#client-version").inputValue(),"1.5.3");
+      assert.equal(await page.locator("#client-host").inputValue(),"synthetic.example.test");
+      assert.equal(await page.locator("#client-public_key").inputValue(),key);
+      assert.equal(await page.getByRole("button",{name:"下载安装程序",exact:true}).count(),1);
+      await page.waitForTimeout(350);
+      assert.equal(calls,12);
+    }finally{await context.close();}
+  }
+});
