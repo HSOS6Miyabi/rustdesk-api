@@ -1724,10 +1724,10 @@
   function deviceTableStack(row,key,nameKey){
     return deviceReference(row,key,row[key],nameKey);
   }
-  function table(p,rows){
+  function table(p,rows,emptyHint=null){
     if(state.loading)return '<div class="loading-table"><span class="spinner"></span>正在读取数据…</div>';
     if(state.error)return '<div class="empty">'+icon("info",32)+'<h3>读取数据失败</h3><p>'+esc(state.error)+'</p></div>';
-    if(!rows.length)return '<div class="empty">'+icon("info",32)+'<h3>暂无记录</h3><p>请调整筛选条件或创建新的记录。</p></div>';
+    if(!rows.length)return '<div class="empty">'+icon("info",32)+'<h3>'+esc(emptyHint?.[0]||"暂无记录")+'</h3><p>'+esc(emptyHint?.[1]||"请调整筛选条件或创建新的记录。")+'</p></div>';
     const allCols=p.columns||[];
     const pairCandidates={...deviceNamePairs};
     if(deviceRowPages.has(state.page))pairCandidates.id="alias";
@@ -2107,8 +2107,17 @@
     const add=p.readonly||p.noCreate||state.page==="devices"&&!canPageAction("devices","create")||
       (p.admin&&!canPageAction(state.page,"create"))?"":'<button class="btn btn-primary" data-action="create">'+icon("plus",16)+'新增'+esc(addLabel)+'</button>';
     const logReadFailed=state.error&&dateFilteredLogs.has(state.page);
-    const search='<div class="table-toolbar"><div class="search">'+icon("search",16)+'<input id="table-search" aria-label="搜索" placeholder="'+(p.search?"按关键词搜索…":"筛选本页内容…")+'" value="'+esc(state.query)+'"></div><span class="toolbar-meta">'+(logReadFailed?"记录总数暂不可用":"共 "+state.total+" 项")+'</span></div>';
     const rows=p.search?state.rows:state.rows.filter(row=>!state.query||JSON.stringify(row).toLowerCase().includes(state.query.toLowerCase()));
+    const logTable=p.readonly&&dateFilteredLogs.has(state.page);
+    const pageFilter=logTable&&!p.search&&!!state.query;
+    const range=logTable?dateBoundsForLog(state.page):{};
+    const rangeTotal=(range.from_date||range.to_date?"日期范围共 ":"全部日期共 ")+state.total+" 项";
+    const summary=logReadFailed?"记录总数暂不可用":pageFilter&&!state.loading?
+      "本页匹配 "+rows.length+" / "+state.rows.length+" 项 · "+rangeTotal:"共 "+state.total+" 项";
+    const emptyHint=logTable?(pageFilter&&state.total>0?
+      ["本页无匹配记录","关键词仅筛选当前页，可切换页面或调整筛选条件。"]:
+      ["暂无记录","可调整日期范围或清除筛选条件后重新查询。"]):null;
+    const search='<div class="table-toolbar"><div class="search">'+icon("search",16)+'<input id="table-search" aria-label="'+(logTable&&!p.search?"筛选本页内容":"搜索")+'" placeholder="'+(p.search?"按关键词搜索…":"筛选本页内容…")+'" value="'+esc(state.query)+'"></div><span class="toolbar-meta">'+summary+'</span></div>';
     const isBook = state.page==="addressbooks";
     const tabs = isBook?'<div style="display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap"><button class="btn '+(state.bookTab==="entries"?"btn-primary":"")+'" data-action="book-entries">设备条目</button><button class="btn '+(state.bookTab==="collections"?"btn-primary":"")+'" data-action="book-collections">地址簿分类</button></div>':"";
     const description=state.page==="accessRules"?
@@ -2135,7 +2144,7 @@
     const sharingBatchActions=state.page==="myRules"?
       '<button type="button" class="btn" data-action="rules-batch-share">批量共享地址簿</button>'+
       '<button type="button" class="btn" data-action="rules-batch-revoke">批量撤销共享</button>':"";
-    return pageHeading(isBook?"地址簿":p.name,description,add+exportBtn+csvActions+trashBatchActions+deploymentBatchActions+sharingBatchActions)+tabs+'<section class="panel">'+search+logDateForm(state.page)+table(p,rows)+(logReadFailed?"":pagination())+'</section>';
+    return pageHeading(isBook?"地址簿":p.name,description,add+exportBtn+csvActions+trashBatchActions+deploymentBatchActions+sharingBatchActions)+tabs+'<section class="panel">'+search+logDateForm(state.page)+table(p,rows,emptyHint)+(logReadFailed?"":pagination())+'</section>';
   }
   function contacts(){
     const v=state.contacts||{outgoing:[],incoming:[]};
