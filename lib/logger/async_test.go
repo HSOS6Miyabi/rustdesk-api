@@ -66,3 +66,67 @@ func TestDiagnosticBufferSlowSinkDropsWithoutBlockingAndFlushes(t *testing.T) {
 		t.Fatalf("queue ordering/ownership/allocation policy violated: %v, %d", w.got, b.dropped.Load())
 	}
 }
+
+type failingDiagnosticSink struct{}
+
+func (failingDiagnosticSink) Write(p []byte) (int, error) {
+	return 0, errors.New("ordinary synthetic sink failure")
+}
+
+func TestDiagnosticSnapshotCountsSlowAndFailedOutput(t *testing.T) {
+	previous := activeDiagnostics.Load()
+	defer activeDiagnostics.Store(previous)
+	activeDiagnostics.Store(nil)
+	if got := DiagnosticSnapshot(); got.Available || got.Dropped != 0 || got.SinkErrors != 0 {
+		t.Fatal("uninitialized diagnostic sink must be unavailable")
+	}
+	slow := &stalledDiagnosticSink{inside: make(chan struct{}), resume: make(chan struct{})}
+	b := newDiagnosticBuffer(slow, nil, 1, 8)
+	activeDiagnostics.Store(b)
+	var released bool
+	defer func() {
+		if !released {
+			close(slow.resume)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = b.CloseContext(ctx)
+	}()
+	_, _ = b.Write([]byte("first"))
+	select {
+	case <-slow.inside:
+	case <-time.After(time.Second):
+		t.Fatal("synthetic sink did not start")
+	}
+	_, _ = b.Write([]byte("second"))
+	_, _ = b.Write([]byte("third"))
+	_, _ = b.Write([]byte("oversized"))
+	result := make(chan DiagnosticStatus, 1)
+	go func() { result <- DiagnosticSnapshot() }()
+	select {
+	case got := <-result:
+		if !got.Available || got.Dropped != 2 || got.SinkErrors != 0 {
+			t.Fatalf("slow count mismatch: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("snapshot waited on slow diagnostic output")
+	}
+	close(slow.resume)
+	released = true
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := b.CloseContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	failed := newDiagnosticBuffer(failingDiagnosticSink{}, nil, 4, 16)
+	activeDiagnostics.Store(failed)
+	_, _ = failed.Write([]byte("ordinary"))
+	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Second)
+	defer cancel2()
+	if err := failed.CloseContext(ctx2); err != nil {
+		t.Fatal(err)
+	}
+	if got := DiagnosticSnapshot(); !got.Available || got.Dropped != 0 || got.SinkErrors != 1 {
+		t.Fatalf("sink error must be distinct from dropped entries: %+v", got)
+	}
+}

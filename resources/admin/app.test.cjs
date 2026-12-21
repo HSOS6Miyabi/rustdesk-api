@@ -59,7 +59,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
       notification_settings:{enabled:false,events:""},
       audit_retention:{connection_days:90,login_days:30},
       device_policies:2,access_rules:0,relay_nodes:1,push_channels:1
-    },outbox:{push:{pending:0,failed:0},notification:{pending:0,failed:0}}},
+    },outbox:{push:{pending:0,failed:0},notification:{pending:0,failed:0}},runtime_counters:{diagnostics:{available:true,dropped_entries:"17",sink_errors:"2"},push_rejected:"3",notification_rejected:"4"}},
     "/settings/history": {list:[]},
     "/settings/outbox": {list:[]},
     "/settings/validate": {valid:true},
@@ -781,7 +781,14 @@ test("settings center uses categories for system, account and overview settings"
   await switchTab("storage");
   await app.events.click({target:{closest:()=>({dataset:{action:"settings-category",category:"数据库"}})}});
   assert.match(app.root.innerHTML,/切换数据库前/);
+  const beforeOverview=app.calls.length;
   await switchTab("overview");
+  assert.equal(app.calls.length,beforeOverview);
+  assert.match(app.root.innerHTML,/本进程日志与事件计数/);
+  assert.match(app.root.innerHTML,/丢弃条数：<strong>17<\/strong>/);
+  assert.match(app.root.innerHTML,/输出失败次数：<strong>2<\/strong>/);
+  assert.match(app.root.innerHTML,/个人推送提交\/处理异常：<strong>3<\/strong>/);
+  assert.match(app.root.innerHTML,/管理员邮件提交异常：<strong>4<\/strong>/);
   assert.match(app.root.innerHTML,/mail.example.test/);
   assert.match(app.root.innerHTML,/连接日志 90 天/);
 });

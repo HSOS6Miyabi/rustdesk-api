@@ -1,0 +1,68 @@
+name: Review process diagnostic and event counters
+on:
+  push:
+    branches: ['review/runtime-diagnostic-counters']
+    paths:
+      - '.github/workflows/review-runtime-diagnostic-counters.yml'
+      - 'lib/logger/logger.go'
+      - 'lib/logger/async_test.go'
+      - 'http/controller/admin/settings.go'
+      - 'http/controller/admin/settings_runtime_test.go'
+      - 'resources/admin/app.js'
+      - 'resources/admin/app.test.cjs'
+permissions:
+  contents: read
+concurrency:
+  group: rustdesk-runtime-diagnostic-counters-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  normal-status:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify bounded diagnostic status and aggregate response
+        run: |
+          go test -mod=readonly ./lib/logger -count=1 -v
+          go test -mod=readonly ./http/controller/admin -run '^TestSettingsRuntimeCountersSnapshot$' -count=1 -v
+      - name: Verify admin console regression
+        run: |
+          node --check resources/admin/app.js
+          node --test resources/admin/app.test.cjs
+      - name: Preserve durable audit behavior with blocked diagnostics on native isolated TimescaleDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid=''
+          cleanup() {
+            if [[ "$cid" =~ ^[a-f0-9]{64}$ ]]; then
+              docker rm -fv "$cid" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup EXIT
+          cid="$(docker run -d -p 127.0.0.1::5432 \
+            -e POSTGRES_USER=rustdesk -e POSTGRES_DB=rustdesk_gate_diagnostic \
+            -e POSTGRES_PASSWORD=test-only-password -e TIMESCALEDB_TELEMETRY=off \
+            timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0)"
+          [[ "$cid" =~ ^[a-f0-9]{64}$ ]]
+          port="$(docker port "$cid" 5432/tcp | awk -F: '/^127[.]0[.]0[.]1:/ {print $2}')"
+          [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]
+          (( port <= 65535 ))
+          for attempt in {1..60}; do
+            if docker exec "$cid" pg_isready -h 127.0.0.1 -p 5432 -U rustdesk -d rustdesk_gate_diagnostic >/dev/null; then break; fi
+            if [[ "$attempt" == 60 ]]; then exit 1; fi
+            sleep 1
+          done
+          docker exec -e PGPASSWORD=test-only-password "$cid" psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U rustdesk -d rustdesk_gate_diagnostic \
+            -c 'CREATE EXTENSION IF NOT EXISTS timescaledb'
+          RUSTDESK_TEST_DIAG_TIMESCALE_DSN="postgres://rustdesk:test-only-password@127.0.0.1:$port/rustdesk_gate_diagnostic?sslmode=disable" \
+            go test -mod=readonly ./http/middleware -run '^TestHTTPAuditRemainsDurableWhenDiagnosticStdoutIsStalled$' -count=1 -v
