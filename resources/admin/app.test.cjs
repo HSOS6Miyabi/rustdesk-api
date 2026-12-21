@@ -3340,3 +3340,34 @@ test("avatar policy read failure stays unknown until explicit normal console ret
   assert.equal(app.hooks.state.avatarPolicyUnavailable,false);assert.equal(app.hooks.state.modal.kind,"avatar-policy");
   assert.equal(app.hooks.state.modal.required,true);
 });
+
+test("log page-only keyword filter distinguishes match counts and empty date range",async()=>{
+  for(const [admin,key,endpoint] of [[true,"connections","/audit_conn/list"],[false,"myconnections","/my/audit_conn/list"]]){
+    const app=createConsole(admin);
+    await app.settle();
+    app.fixtures[endpoint]={list:[{id:41,peer_id:"alpha-workstation"},{id:42,peer_id:"beta-workstation"}],total:121};
+    app.hooks.state.logRanges[key]={from_date:"2026-12-15",to_date:"2026-12-17"};
+    await app.open(key);
+    const reads=()=>app.calls.filter(r=>r.endpoint===endpoint);
+    const count=reads().length;
+    const filter=value=>app.events.input({target:{id:"table-search",value,classList:{contains:()=>false}}});
+    filter("alpha-workstation");
+    assert.match(app.root.innerHTML,/本页匹配 1 \/ 2 项 · 日期范围共 121 项/);
+    assert.equal(reads().length,count,"page-only input must not make an API request");
+    filter("not-present");
+    assert.match(app.root.innerHTML,/本页无匹配记录/);
+    assert.match(app.root.innerHTML,/本页匹配 0 \/ 2 项 · 日期范围共 121 项/);
+    assert.match(app.root.innerHTML,/aria-label="下一页"/);
+    assert.doesNotMatch(app.root.innerHTML,/创建新的记录/);
+    assert.equal(reads().length,count);
+    await app.events.click({target:{closest:()=>({dataset:{action:"page-index",page:"2"}})}});
+    const q=new URLSearchParams(reads().at(-1).query);
+    assert.equal(q.get("page"),"2");assert.equal(q.get("from_date"),"2026-12-15");assert.equal(q.get("to_date"),"2026-12-17");
+    filter("");
+    app.fixtures[endpoint]={list:[],total:0};
+    await app.hooks.load();
+    assert.match(app.root.innerHTML,/暂无记录/);
+    assert.match(app.root.innerHTML,/调整日期范围/);
+    assert.doesNotMatch(app.root.innerHTML,/创建新的记录|本页无匹配记录/);
+  }
+});

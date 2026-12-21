@@ -4466,3 +4466,55 @@ test("avatar policy unknown read shows ordinary retry and restores required",asy
     }finally{await context.close();}
   }
 });
+
+test("log page-only keyword filter is explicit and retains date pagination at three widths",async()=>{
+  for(const [admin,key,path] of [[true,"connections","/api/admin/audit_conn/list"],[false,"myconnections","/api/admin/my/audit_conn/list"]]){
+    for(const [width,height] of [[320,720],[390,844],[1440,900]]){
+      const queries=[];let empty=false;
+      const {context,page}=await pageForViewport(width,height,admin,async page=>{
+        await page.route(url=>url.pathname===path,route=>{
+          const q=new URL(route.request().url()).searchParams;queries.push(q);
+          const list=empty?[]:q.get("page")==="2"?[{id:43,peer_id:"not-present-on-first-page"}]:[
+            {id:41,peer_id:"alpha-workstation"},{id:42,peer_id:"beta-workstation"}
+          ];
+          return route.fulfill({json:{code:0,data:{list,total:empty?0:121}}});
+        });
+      });
+      try{
+        if(width<600)await page.locator('button[data-action="mobile-open"]').click();
+        await page.locator('nav.side-scroll button[data-view="'+key+'"]').click();
+        const form=page.locator('[data-log-date-form]');
+        await form.waitFor({state:"visible"});
+        await page.getByText("共 121 项",{exact:true}).first().waitFor();
+        const from=form.locator('[name="from_date"]'),to=form.locator('[name="to_date"]');
+        await from.fill("2026-12-15");await to.fill("2026-12-17");
+        const load=async(control)=>{
+          const response=page.waitForResponse(r=>new URL(r.url()).pathname===path);
+          await control.click();await response;
+          await page.waitForFunction(()=>!document.querySelector('.loading-table'));
+        };
+        await load(form.getByRole("button",{name:"应用日期",exact:true}));
+        const n=queries.length,search=page.getByRole("textbox",{name:"筛选本页内容",exact:true});
+        await search.fill("alpha-workstation");
+        await page.getByText("本页匹配 1 / 2 项 · 日期范围共 121 项",{exact:true}).waitFor();
+        assert.equal(queries.length,n);
+        await search.fill("not-present");
+        await page.getByText("本页匹配 0 / 2 项 · 日期范围共 121 项",{exact:true}).waitFor();
+        await page.getByRole("heading",{name:"本页无匹配记录"}).waitFor();
+        assert.equal(queries.length,n);
+        const geometry=await page.evaluate(()=>({viewport:innerWidth,doc:document.documentElement.scrollWidth,meta:document.querySelector('.toolbar-meta').getBoundingClientRect().right}));
+        assert.ok(geometry.doc<=geometry.viewport+2&&geometry.meta<=geometry.viewport+2,JSON.stringify(geometry));
+        await captureManagementScreenshot(page,"log-page-filter-empty-"+key+"-"+width+".png");
+        await load(page.getByRole("button",{name:"第 2 页",exact:true}));
+        await page.getByText("本页匹配 1 / 1 项 · 日期范围共 121 项",{exact:true}).waitFor();
+        const last=queries.at(-1);
+        assert.equal(last.get("page"),"2");assert.equal(last.get("from_date"),"2026-12-15");assert.equal(last.get("to_date"),"2026-12-17");
+        await search.fill("");empty=true;
+        await load(form.getByRole("button",{name:"应用日期",exact:true}));
+        await page.getByRole("heading",{name:"暂无记录",exact:true}).waitFor();
+        assert.equal(await page.getByText("可调整日期范围或清除筛选条件后重新查询。",{exact:true}).count(),1);
+        assert.equal(await page.getByText("请调整筛选条件或创建新的记录。",{exact:true}).count(),0);
+      }finally{await context.close();}
+    }
+  }
+});
