@@ -3,6 +3,7 @@ package my
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/lejianwen/rustdesk-api/v2/global"
+	"github.com/lejianwen/rustdesk-api/v2/http/middleware"
 	"github.com/lejianwen/rustdesk-api/v2/http/request/admin"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/service"
@@ -41,8 +42,11 @@ func (ct *Tag) List(c *gin.Context) {
 		if query.CollectionId != nil && *query.CollectionId >= 0 {
 			tx.Where("collection_id = ?", query.CollectionId)
 		}
-	},query.SortBy,query.SortDir)
-	if err != nil { response.Error(c, "数据库查询失败"); return }
+	}, query.SortBy, query.SortDir)
+	if err != nil {
+		response.Error(c, "数据库查询失败")
+		return
+	}
 	response.Success(c, res)
 }
 
@@ -71,7 +75,7 @@ func (ct *Tag) Create(c *gin.Context) {
 	t := f.ToTag()
 	u := service.AllService.UserService.CurUser(c)
 	t.UserId = u.Id
-	err := service.AllService.TagService.Create(t)
+	err := middleware.CreatePersonalTagWithAudit(c, t)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

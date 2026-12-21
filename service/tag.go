@@ -82,20 +82,26 @@ func (s *TagService) InfoById(id uint) *model.Tag {
 	return u
 }
 
-func (s *TagService) List(page, pageSize uint, where func(tx *gorm.DB),sort ...string) *model.TagList {
+func (s *TagService) List(page, pageSize uint, where func(tx *gorm.DB), sort ...string) *model.TagList {
 	res, _ := s.ListWithError(page, pageSize, where, sort...)
 	return res
 }
 
-func (s *TagService) ListWithError(page, pageSize uint, where func(tx *gorm.DB),sort ...string) (*model.TagList, error) {
+func (s *TagService) ListWithError(page, pageSize uint, where func(tx *gorm.DB), sort ...string) (*model.TagList, error) {
 	page, pageSize = NormalizePagination(page, pageSize)
 	res := &model.TagList{}
 	res.Page, res.PageSize = int64(page), int64(pageSize)
 	res.Tags = make([]*model.Tag, 0)
 	tx := DB.Model(&model.Tag{})
-	if where != nil { where(tx) }
-	if err := tx.Count(&res.Total).Error; err != nil { return res, err }
-	if err := tx.Order("id ASC").Scopes(Paginate(page, pageSize), SortScope(sort...)).Find(&res.Tags).Error; err != nil { return res, err }
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Order("id ASC").Scopes(Paginate(page, pageSize), SortScope(sort...)).Find(&res.Tags).Error; err != nil {
+		return res, err
+	}
 	return res, nil
 }
 
@@ -112,12 +118,32 @@ func validateTagCollection(tx *gorm.DB, tag *model.Tag) error {
 
 // Create 创建
 func (s *TagService) Create(u *model.Tag) error {
+	return s.CreateWithOperationAudit(u, nil)
+}
+
+const PersonalTagCreateAuditPath = "/api/admin/my/tag/create"
+
+// CreateWithOperationAudit is limited to the canonical successful personal
+// tag creation record, prepared by the already-authenticated HTTP middleware.
+// A failed audit INSERT rolls back the ordinary tag creation.
+func (s *TagService) CreateWithOperationAudit(u *model.Tag, audit *model.AuditOperation) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		if err := validateTagCollection(tx, u); err != nil {
 			return err
 		}
+		if audit != nil && (audit.Id != 0 || audit.UserId != u.UserId ||
+			!audit.Success || audit.HttpStatus != 200 || audit.Method != "POST" ||
+			audit.Path != PersonalTagCreateAuditPath) {
+			return errors.New("invalid personal tag operation audit")
+		}
 		u.Id = 0
-		return tx.Create(u).Error
+		if err := tx.Create(u).Error; err != nil {
+			return err
+		}
+		if audit != nil {
+			return tx.Create(audit).Error
+		}
+		return nil
 	})
 }
 func (s *TagService) Delete(u *model.Tag) error {
