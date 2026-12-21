@@ -4518,3 +4518,57 @@ test("log page-only keyword filter is explicit and retains date pagination at th
     }
   }
 });
+test("settings log cursor pages reach same-day overflow without clipping at three widths",async()=>{
+  const history=Array.from({length:18},(_,i)=>({id:18-i,setting_key:"cursor_history_"+(18-i),storage:"application",enabled:true,changed_at:"2026-12-15 12:00:00"}));
+  const failed=Array.from({length:33},(_,i)=>({id:33-i,status:"failed",attempts:1,last_error:"synthetic",created_at:"2026-12-15 12:00:00"}));
+  for(const [width,height] of [[320,720],[390,844],[1440,900]]){
+    const calls=[];const historyPath="/api/admin/settings/history",outboxPath="/api/admin/settings/outbox";
+    const {context,page}=await pageForViewport(width,height,true,async page=>{
+      await page.route(url=>[historyPath,outboxPath].includes(url.pathname),route=>{
+        const url=new URL(route.request().url()),q=url.searchParams;calls.push({path:url.pathname,q});
+        const rows=q.get("from_date")!=="2026-12-15"?[]:url.pathname===historyPath?history:q.get("category")==="push"?failed:failed.slice(0,2);
+        const limit=Number(q.get("page_size")||q.get("limit")||30),before=q.get("before_id");
+        const suffix=before?rows.filter(x=>x.id<Number(before)):rows;
+        const list=suffix.slice(0,limit),has_more=suffix.length>limit;
+        return route.fulfill({json:{code:0,data:{list,total:rows.length,has_more,next_before_id:has_more?String(list.at(-1).id):""}}});
+      });
+    });
+    try{
+      if(width<600)await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav.side-scroll button[data-view="settings"]').click();
+      await page.locator('[data-action="settings-tab"][data-tab="overview"]').click();
+      const latest=path=>calls.filter(c=>c.path===path).at(-1).q;
+      const apply=async(key,path)=>{
+        const form=page.locator('[data-log-date-form][data-log-key="'+key+'"]');
+        await form.locator('[name="from_date"]').fill("2026-12-15");await form.locator('[name="to_date"]').fill("2026-12-15");
+        const response=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname===path&&u.searchParams.get("from_date")==="2026-12-15";});
+        await form.getByRole("button",{name:"应用日期",exact:true}).click();await response;
+        await page.locator('[data-action="settings-log-page"][data-key="'+key+'"][data-direction="next"]').waitFor();
+      };
+      await apply("settings",historyPath);await apply("settingsOutbox",outboxPath);
+      await page.getByText(/日期范围共 18 条 · 第 1 批，本批显示 15 条/).waitFor();
+      await page.getByText(/日期范围共 33 条 · 第 1 批，本批显示 30 条/).waitFor();
+      assert.equal(latest(historyPath).get("page_size"),"15");assert.equal(latest(outboxPath).get("page_size"),"30");
+      const click=async(key,dir,path,before)=>{
+        const resp=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname===path&&u.searchParams.get("before_id")===before;});
+        await page.locator('[data-action="settings-log-page"][data-key="'+key+'"][data-direction="'+dir+'"]').click();await resp;
+      };
+      await click("settings","next",historyPath,"4");
+      const hNote=page.getByText(/日期范围共 18 条 · 第 2 批，本批显示 3 条/);await hNote.waitFor();
+      await page.getByText("cursor_history_3",{exact:true}).waitFor();assert.equal(await page.getByText("cursor_history_18",{exact:true}).count(),0);
+      assert.equal(latest(outboxPath).has("before_id"),false);
+      const hNext=page.locator('[data-action="settings-log-page"][data-key="settings"][data-direction="next"]');assert.equal(await hNext.isDisabled(),true);
+      await hNote.scrollIntoViewIfNeeded();await captureManagementScreenshot(page,"settings-history-cursor-last-"+width+".png");
+      await click("settingsOutbox","next",outboxPath,"4");
+      const oNote=page.getByText(/日期范围共 33 条 · 第 2 批，本批显示 3 条/);await oNote.waitFor();
+      await page.getByText("事件 #3",{exact:true}).waitFor();assert.equal(await page.getByText("事件 #33",{exact:true}).count(),0);
+      assert.equal(latest(historyPath).get("before_id"),"4");
+      for(const path of [historyPath,outboxPath]){assert.equal(latest(path).get("from_date"),"2026-12-15");assert.equal(latest(path).get("to_date"),"2026-12-15");}
+      const geom=await page.evaluate(()=>({view:innerWidth,doc:document.documentElement.scrollWidth,controls:[...document.querySelectorAll('[data-action="settings-log-page"]')].map(x=>x.getBoundingClientRect().right)}));assert.ok(geom.doc<=geom.view+2&&geom.controls.every(x=>x<=geom.view+2),JSON.stringify(geom));
+      await oNote.scrollIntoViewIfNeeded();await captureManagementScreenshot(page,"settings-outbox-cursor-last-"+width+".png");
+      const categoryResponse=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname===outboxPath&&u.searchParams.get("category")==="notification";});
+      await page.locator('[data-action="settings-outbox-category"][data-category="notification"]').click();await categoryResponse;
+      await page.getByText(/日期范围共 2 条 · 第 1 批，本批显示 2 条/).waitFor();assert.equal(latest(outboxPath).has("before_id"),false);
+    }finally{await context.close();}
+  }
+});

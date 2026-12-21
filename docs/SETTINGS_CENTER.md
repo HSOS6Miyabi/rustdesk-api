@@ -78,10 +78,13 @@ docker compose logs --tail=100 rustdesk-api
 | `POST /settings/validate` | 检查保存内容的格式 |
 | `PATCH /settings/overrides` | 保存并启用某项或多项配置 |
 | `POST /settings/overrides/reset` | 关闭指定配置的网页覆盖 |
-| `GET /settings/history` | 查看最近的设置修改 |
+| `GET /settings/history` | 查看设置修改，可按日期范围逐批浏览 |
 | `GET /settings/overview` | 查看专项数据与待处理通知数量 |
 | `GET /settings/outbox` | 查看处理失败的事件 |
 | `POST /settings/outbox/retry` | 重新提交指定的失败事件 |
+
+
+设置修改记录与失败事件可使用 `from_date`、`to_date`（含当日）和 `page_size`（1–100）逐批浏览；按记录 ID 降序。首批不传 `before_id`；若响应 `has_more=true`，将原样字符串 `next_before_id` 作为同一日期范围、同一失败类别下的下一批 `before_id`。返回 `list`、当前匹配范围的准确 `total`、`has_more` 和 `next_before_id`；同一请求的总数及记录在 PostgreSQL 只读同一快照内获取。数据不变时按游标完整遍历，无深 OFFSET。不同请求期间新增记录或失败事件状态变化可改变总数，必要时返回首批重新读取。旧调用只传原有 `limit` 或不传 `page_size`、`before_id` 时仍返回原 `list` 预览，保持兼容。
 
 保存接口需要同时提交 `bootstrap_version`、`database_version` 和 `changes`。每次最多修改 50 项。同一请求只修改一种保存位置的设置；两个管理员使用旧版本号同时保存时，后一个请求会得到冲突提示，需要重新读取配置后再修改。
 

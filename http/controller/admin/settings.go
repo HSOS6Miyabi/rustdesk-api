@@ -71,6 +71,13 @@ func (s Settings) History(c *gin.Context) {
     n,_:=strconv.Atoi(c.DefaultQuery("limit","100"))
 	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
 	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
+    page,paged,pageErr:=logrange.ParseCursorPage(c.Request.URL.Query())
+    if pageErr!=nil{response.Fail(c,101,pageErr.Error());return}
+    if paged{
+        result,err:=service.ListSettingHistoryCursor(c.Request.Context(),page,bounds)
+        if err!=nil{c.JSON(http.StatusInternalServerError,gin.H{"error":"无法读取设置修改记录"});return}
+        response.Success(c,result);return
+    }
     rows,err:=service.ListSettingHistoryInRange(n,bounds)
     if err!=nil{c.JSON(http.StatusInternalServerError,gin.H{"error":"无法读取设置修改记录"});return}
     response.Success(c,gin.H{"list":rows})
@@ -101,6 +108,14 @@ func (s Settings) FailedOutbox(c *gin.Context) {
     category:=c.DefaultQuery("category","push")
 	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
 	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
+    page,paged,pageErr:=logrange.ParseCursorPage(c.Request.URL.Query())
+    if pageErr!=nil{response.Fail(c,101,pageErr.Error());return}
+    if paged{
+        if category!="push"&&category!="notification"{response.Fail(c,101,"无效的失败事件类别");return}
+        result,err:=service.FailedOutboxEntriesCursor(c.Request.Context(),category,page,bounds)
+        if err!=nil{c.JSON(http.StatusInternalServerError,gin.H{"error":"无法读取失败事件记录"});return}
+        response.Success(c,result);return
+    }
     entries,err:=service.FailedOutboxEntriesInRange(category,30,bounds)
     if err!=nil{response.Error(c,err.Error());return}
     response.Success(c,gin.H{"list":entries})
