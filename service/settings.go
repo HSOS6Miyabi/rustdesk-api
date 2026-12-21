@@ -58,6 +58,21 @@ func LoadConfiguredSettings(target *config.Config) error {
     return DB.Clauses(clause.OnConflict{DoNothing:true}).
         Create(&model.SystemSettingRevision{ID:1,Version:1}).Error
 }
+// Avatar policy is a presentation preference, not an authentication or resource policy.
+// Read the committed override on demand so changes/reset do not require a service restart.
+func avatarPolicySetting(active config.SettingOverride) config.SettingRunningValue {
+    value,source:=config.BaseConfigSnapshot().Admin.AvatarPolicy,"基础配置"
+    if active.Enabled {value,source=active.Value,"网页设置"} else if value=="" {value="none"}
+    if config.ValidateSettingValue("admin.avatar-policy",value)!=nil {value=""}
+    return config.SettingRunningValue{Value:value,Source:source}
+}
+func ConsoleAvatarPolicy() string {
+    if DB==nil {return ""}
+    var row model.SystemSettingOverride
+    err:=DB.Select("enabled","value").Where("key = ?","admin.avatar-policy").Limit(1).Find(&row).Error
+    if err!=nil {return ""}
+    return avatarPolicySetting(config.SettingOverride{Enabled:row.Enabled,Value:row.Value}).Value
+}
 func settingsRevision() (int64,error) {
     var row model.SystemSettingRevision
     err:=DB.First(&row,1).Error
@@ -77,6 +92,7 @@ func SettingStates() (SettingsView,error) {
         active:=rows[def.Key]
         if def.Bootstrap {active=store.Overrides[def.Key]}
         running:=config.RunningSetting(def.Key)
+        if def.Key=="admin.avatar-policy" {running=avatarPolicySetting(active)}
         value:=running.Value
         state:=SettingState{SettingDefinition:def,CurrentValue:value,Configured:value!="",
             Source:running.Source,OverrideEnabled:active.Enabled}
@@ -92,6 +108,7 @@ func SettingStates() (SettingsView,error) {
         if !active.Enabled && running.Source=="网页设置" {
             state.PendingRestart=true
         }
+        if !def.RequiresRestart {state.PendingRestart=false}
         view.Items=append(view.Items,state)
     }
     return view,nil

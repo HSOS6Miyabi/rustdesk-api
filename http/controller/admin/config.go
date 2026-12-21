@@ -73,6 +73,7 @@ func (co *Config) AdminConfig(c *gin.Context) {
 	if u.Id == 0 {
 		response.Success(c, &gin.H{
 			"title": global.Config.Admin.Title,
+			"avatar_policy": "none",
 		})
 		return
 	}
@@ -90,8 +91,14 @@ func (co *Config) AdminConfig(c *gin.Context) {
 
 	//replace {{username}} to username
 	hello = strings.Replace(hello, "{{username}}", u.Username, -1)
+	// Normal console pages opt in after login; ordinary config/SSO reads do not query this preference.
+	avatarPolicy := "none"
+	if c.Query("avatar_policy") == "1" {
+		avatarPolicy = service.ConsoleAvatarPolicy()
+	}
 	response.Success(c, &gin.H{
 		"title": global.Config.Admin.Title,
 		"hello": hello,
+		"avatar_policy": avatarPolicy,
 	})
 }

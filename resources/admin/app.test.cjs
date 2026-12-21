@@ -3300,3 +3300,43 @@ test("settings preview loading does not show unconfirmed empty or stale bounded 
   }
   await app.settle();assert.equal(tracked().length,20);assert.equal(app.calls.filter(x=>x.endpoint==="/settings/outbox/retry").length,0);
 });
+
+
+test("avatar policy is only a normal console prompt and does not change native consent or WebClient return",async()=>{
+  const current={id:12,username:"demo-user",nickname:"Demo",avatar:"",route_names:[],token:"example-session"};
+  const fixtures={"/config/admin":{title:"RustDesk",avatar_policy:"required"},"/user/current":current};
+  const native=webAuthConsole({fixtures});await native.settle();await native.settle();
+  assert.match(native.root.innerHTML,/允许此客户端登录/);
+  assert.doesNotMatch(native.root.innerHTML,/设置个人头像/);
+  assert.ok(!native.calls.some(r=>r.endpoint==="/config/admin"&&r.query.includes("avatar_policy=1")));
+  assert.equal(native.calls.filter(r=>r.endpoint==="/oauth/info").length,1);
+  const web=createConsole(false,{"rustdesk.console.token":""},{},{
+    initialHash:"#/oidc/complete?code=MobileReturnState123&return=webclient2",fixtures
+  });await web.settle();await web.settle();
+  assert.deepEqual(web.assigned,["/webclient2/"]);
+  assert.doesNotMatch(web.root.innerHTML,/设置个人头像/);
+  assert.ok(!web.calls.some(r=>r.endpoint==="/config/admin"&&r.query.includes("avatar_policy=1")));
+  const normal=createConsole(false,{},{},{fixtures});await normal.settle();await normal.settle();
+  assert.match(normal.root.innerHTML,/设置个人头像/);
+  assert.equal(normal.hooks.state.modal.kind,"avatar-policy");
+  assert.equal(normal.hooks.state.modal.required,true);
+  assert.equal(normal.calls.filter(r=>r.endpoint==="/config/admin"&&r.query.includes("avatar_policy=1")).length,1);
+  const unknown=createConsole(false,{},{},{fixtures:{...fixtures,"/user/current":{id:12,username:"demo-user",route_names:[],token:"example-session"}}});
+  await unknown.settle();await unknown.settle();assert.doesNotMatch(unknown.root.innerHTML,/设置个人头像/);
+});
+
+
+test("avatar policy read failure stays unknown until explicit normal console retry",async()=>{
+  const current={id:12,username:"demo-user",nickname:"Demo",avatar:"",route_names:[],token:"example-session"};
+  const app=createConsole(false,{},{},{fixtures:{"/config/admin":{title:"RustDesk",avatar_policy:""},"/user/current":current}});
+  await app.settle();await app.settle();
+  assert.match(app.root.innerHTML,/暂时无法读取头像策略/);
+  assert.equal(app.hooks.state.avatarPolicyUnavailable,true);
+  assert.equal(app.hooks.state.modal,null);
+  const count=()=>app.calls.filter(r=>r.endpoint==="/config/admin"&&r.query.includes("avatar_policy=1")).length;
+  assert.equal(count(),1);await app.open("profile");assert.equal(count(),1,"normal rendering never retries silently");
+  app.fixtures["/config/admin"]={title:"RustDesk",avatar_policy:"required"};
+  await app.action("avatar-policy-retry");assert.equal(count(),2);
+  assert.equal(app.hooks.state.avatarPolicyUnavailable,false);assert.equal(app.hooks.state.modal.kind,"avatar-policy");
+  assert.equal(app.hooks.state.modal.required,true);
+});

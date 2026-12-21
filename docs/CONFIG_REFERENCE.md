@@ -35,6 +35,7 @@
 | `app.internal-key` | 内部通信密钥。API 与 hbbs 共用的内部接口认证密钥。 | 空（敏感值） | `RUSTDESK_API_APP_INTERNAL_KEY` | 本机启动文件 |
 | **管理控制台** | | | | |
 | `admin.title` | 控制台标题。设置管理控制台显示的标题。 | `RustDesk API Admin` | `RUSTDESK_API_ADMIN_TITLE` | 数据库 |
+| `admin.avatar-policy` | 头像策略。`none` 不做要求，`recommend` 建议设置，`required` 必须设置；仅管理网页正常登录后的体验，保存后生效，不限制认证、单点登录或资源访问。读取失败为未确认，可手动重试。 | `none` | `RUSTDESK_API_ADMIN_AVATAR_POLICY` | 数据库 |
 | `admin.hello` | 欢迎文本。设置账户登录后显示的欢迎说明。 | （空字符串） | `RUSTDESK_API_ADMIN_HELLO` | 数据库 |
 | `admin.hello-file` | 欢迎文本文件。读取欢迎说明的文件路径。 | `./conf/admin/hello.html` | `RUSTDESK_API_ADMIN_HELLO_FILE` | 本机启动文件 |
 | `admin.id-server-port` | ID 服务管理端口。发送 RustDesk ID 服务器管理命令的端口。 | `21116` | `RUSTDESK_API_ADMIN_ID_SERVER_PORT` | 数据库 |

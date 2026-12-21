@@ -14,6 +14,7 @@ app:
 
 admin:
   title: "RustDesk API Admin"
+  avatar-policy: none # none, recommend, required (console UX only)
   hello-file: "./conf/admin/hello.html"  #优先使用file
   hello: ""
   # ID Server and Relay Server ports https://github.com/lejianwen/rustdesk-api/issues/257

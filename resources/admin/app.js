@@ -578,7 +578,7 @@
   }
   function initialState(){return {
     token:localStorage.getItem(consoleTokenKey)||sessionStorage.getItem(consoleTokenKey)||"",user:null,isAdmin:false,
-    connectionUnavailable:false,ssoError:"",authorization:null,
+    connectionUnavailable:false,ssoError:"",authorization:null,avatarPolicyChecked:false,avatarPolicyLoading:false,avatarPolicyUnavailable:false,
     page:"overview",bookTab:"entries",pageNo:1,
     pageSize:[20,50,100].includes(Number(localStorage.getItem("rustdesk.console.page-size")))?
       Number(localStorage.getItem("rustdesk.console.page-size")):100,rows:[],total:0,loading:false,error:"",
@@ -596,6 +596,7 @@
     if(token===state.token)return;
     const config=state.config,pending=authorizationRoute(sessionStorage.getItem(authorizationStorageKey));
     accountEpoch++;seq++;clearTimeout(debounce);dialogOpener=null;
+    sessionStorage.removeItem("rustdesk.console.avatar-recommend-dismissed");
     clearToastMessages();
     avatarEditor?.close();avatarDirectory?.clear();clientInstallerFile=null;
     for(const key of Object.keys(state))delete state[key];
@@ -960,7 +961,7 @@
       }
       nav+="</div>";
     }
-    return '<div class="workspace"><div class="sidebar-backdrop '+(state.mobile?"show":"")+'" data-action="mobile-close"></div><aside class="sidebar '+(state.mobile?"open":"")+'"><div class="side-head">'+brand()+'</div><nav class="side-scroll" aria-label="导航">'+nav+'</nav><div class="side-bottom"><button type="button" class="side-avatar" data-view="profile" aria-label="打开个人设置">'+userAvatar(state.user.id||state.user.username,username,"avatar",{url:state.user.avatar,byName:!state.user.id})+'<div class="side-account"><strong>'+esc(username)+'</strong><small>'+(state.isAdmin?"系统管理员":"普通用户")+'</small></div></button></div></aside><div class="main"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-only" data-action="mobile-open" aria-label="打开导航">'+icon("menu")+'</button><span>'+esc(pages[state.page].section)+'</span><span>/</span><span class="crumb-current">'+esc(pages[state.page].name)+'</span></div><div class="top-actions"><button class="icon-btn" data-action="refresh" title="刷新">'+icon("refresh")+'</button><button class="icon-btn" data-action="theme" title="切换主题">'+icon(state.theme==="dark"?"sun":"moon")+'</button><button class="top-user" data-view="profile">'+userAvatar(state.user.id||state.user.username,username,"mini-avatar",{url:state.user.avatar,byName:!state.user.id})+'<span class="top-user-name">'+esc(username)+'</span></button><button class="icon-btn" data-action="logout" title="退出登录">'+icon("logout")+'</button></div></header><main class="content">'+renderPage()+'<footer class="data-attribution">IP 地理位置数据：<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a><span class="console-revision"> · 控制台资源版本：'+esc(document.querySelector('meta[name="rustdesk-console-revision"]')?.content?.slice(0,12)||"当前版本")+'</span></footer></main></div></div>'+renderModal();
+    return '<div class="workspace"><div class="sidebar-backdrop '+(state.mobile?"show":"")+'" data-action="mobile-close"></div><aside class="sidebar '+(state.mobile?"open":"")+'"><div class="side-head">'+brand()+'</div><nav class="side-scroll" aria-label="导航">'+nav+'</nav><div class="side-bottom"><button type="button" class="side-avatar" data-view="profile" aria-label="打开个人设置">'+userAvatar(state.user.id||state.user.username,username,"avatar",{url:state.user.avatar,byName:!state.user.id})+'<div class="side-account"><strong>'+esc(username)+'</strong><small>'+(state.isAdmin?"系统管理员":"普通用户")+'</small></div></button></div></aside><div class="main"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-only" data-action="mobile-open" aria-label="打开导航">'+icon("menu")+'</button><span>'+esc(pages[state.page].section)+'</span><span>/</span><span class="crumb-current">'+esc(pages[state.page].name)+'</span></div><div class="top-actions"><button class="icon-btn" data-action="refresh" title="刷新">'+icon("refresh")+'</button><button class="icon-btn" data-action="theme" title="切换主题">'+icon(state.theme==="dark"?"sun":"moon")+'</button><button class="top-user" data-view="profile">'+userAvatar(state.user.id||state.user.username,username,"mini-avatar",{url:state.user.avatar,byName:!state.user.id})+'<span class="top-user-name">'+esc(username)+'</span></button><button class="icon-btn" data-action="logout" title="退出登录">'+icon("logout")+'</button></div></header><main class="content">'+avatarPolicyNotice()+renderPage()+'<footer class="data-attribution">IP 地理位置数据：<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a><span class="console-revision"> · 控制台资源版本：'+esc(document.querySelector('meta[name="rustdesk-console-revision"]')?.content?.slice(0,12)||"当前版本")+'</span></footer></main></div></div>'+renderModal();
   }
   let clientInstallerFile = null;
   function syncInstallerSource(){
@@ -1001,12 +1002,55 @@
   function requireProfileModal(){
     if(needsProfileCompletion()&&state.modal?.kind!=="account-profile")state.modal={kind:"account-profile",required:true};
   }
+  const avatarPolicyChoices={none:"不做要求",recommend:"建议设置头像",required:"必须设置头像"};
+  function avatarPromptRequired(){return state.modal?.kind==="avatar-policy"&&state.modal.required===true;}
+  function dismissAvatarPrompt(){
+    if(state.modal?.kind!=="avatar-policy"||avatarPromptRequired())return false;
+    sessionStorage.setItem("rustdesk.console.avatar-recommend-dismissed",String(state.user?.id||""));
+    state.modal=null;render();return true;
+  }
+  async function refreshAvatarPolicy(){
+    if(state.avatarPolicyLoading||!state.token||!state.user||state.authorization||
+      safeWebClientReturnPath(sessionStorage.getItem("rustdesk.console.return")))return;
+    state.avatarPolicyLoading=true;
+    const epoch=accountEpoch;
+    try{
+      const config=await request("/config/admin?avatar_policy=1");
+      if(epoch!==accountEpoch)return;
+      state.avatarPolicyUnavailable=!Object.prototype.hasOwnProperty.call(avatarPolicyChoices,config?.avatar_policy);
+      state.config={...state.config,...config,avatar_policy:state.avatarPolicyUnavailable?"":config.avatar_policy};
+    }catch{
+      if(epoch===accountEpoch){state.avatarPolicyUnavailable=true;state.config={...state.config,avatar_policy:""};}
+    }finally{
+      if(epoch===accountEpoch){state.avatarPolicyLoading=false;state.avatarPolicyChecked=true;render();}
+    }
+  }
+  function avatarPolicyNotice(){
+    if(!state.avatarPolicyUnavailable)return "";
+    return '<div class="warning avatar-policy-notice" role="status"><span>暂时无法读取头像策略。不影响当前登录，请手动重试确认。</span><button type="button" class="btn btn-sm avatar-policy-action" data-action="avatar-policy-retry" '+(state.avatarPolicyLoading?'disabled':'')+'>'+(state.avatarPolicyLoading?'正在重试…':'重试读取头像策略')+'</button></div>';
+  }
+  function requireAvatarPolicyModal(){
+    if(!state.token||!state.user||state.connectionUnavailable||state.authorization||needsProfileCompletion()||
+      safeWebClientReturnPath(sessionStorage.getItem("rustdesk.console.return"))||/^#\/(oauth\/|oidc\/complete)/.test(location.hash||""))return;
+    if(state.modal&&state.modal.kind!=="avatar-policy")return;
+    if(!Object.prototype.hasOwnProperty.call(state.config||{},"avatar_policy")||typeof state.user.avatar!=="string")return;
+    if(state.avatarPolicyLoading)return;
+    if(!state.avatarPolicyChecked){refreshAvatarPolicy();return;}
+    const policy=state.config.avatar_policy,hasAvatar=!!safeAvatarURL(state.user.avatar);
+    if(hasAvatar||!["recommend","required"].includes(policy)){
+      if(state.modal?.kind==="avatar-policy")state.modal=null;
+      return;
+    }
+    if(policy==="recommend"&&sessionStorage.getItem("rustdesk.console.avatar-recommend-dismissed")===String(state.user.id||""))return;
+    if(state.modal?.kind!=="avatar-policy"||state.modal.required!==(policy==="required"))state.modal={kind:"avatar-policy",required:policy==="required"};
+  }
   function render(preserveDialog=false){
     if(state.user&&!state.modal&&pendingEmailAddressLink){
       state.modal={kind:"email-address-link",token:pendingEmailAddressLink};
       pendingEmailAddressLink="";
     }
     requireProfileModal();
+    requireAvatarPolicyModal();
     const contentKey=activeKey();
     const oldContent=root.querySelector(".main > .content");
     const contentScroll=renderedContentKey===contentKey?(oldContent?.scrollTop||0):0;
@@ -1307,6 +1351,7 @@
         const routes=Array.isArray(state.user.route_names)?state.user.route_names:[];
         state.isAdmin=routes.includes("*");
         state.connectionUnavailable=false;
+        state.avatarPolicyChecked=false;
         saveConsoleToken(state.token);
       }catch(error){
         if(currentEpoch!==accountEpoch)return;
@@ -2845,6 +2890,8 @@
       if(item.sensitive){
         input='<input id="'+esc(id)+'" type="password" autocomplete="new-password" placeholder="'+
           (item.override_enabled?"留空保持原来的覆盖值":"填写需要覆盖的新值")+'">';
+      }else if(item.key==="admin.avatar-policy"){
+        input='<select id="'+esc(id)+'">'+(!Object.prototype.hasOwnProperty.call(avatarPolicyChoices,saved)?'<option value="" disabled selected>请选择</option>':"")+Object.entries(avatarPolicyChoices).map(([value,label])=>'<option value="'+esc(value)+'" '+(saved===value?"selected":"")+'>'+esc(label)+'</option>').join("")+'</select>';
       }else if(item.key==="storage.type"){
         input='<select id="'+esc(id)+'"><option value="local" '+(saved==="local"?"selected":"")+'>本地文件系统</option><option value="s3" '+(saved==="s3"?"selected":"")+'>S3 兼容对象存储</option></select>';
       }else if(item.value_type==="bool"){
@@ -2857,7 +2904,7 @@
           '" value="'+esc(saved??"")+'" autocomplete="off">';
       }
       const run=item.sensitive?(item.configured?"已配置（隐藏具体内容）":"未配置"):
-        (item.current_value===""?"（空字符串）":esc(item.current_value));
+        (item.key==="admin.avatar-policy"?esc(avatarPolicyChoices[item.current_value]||"未确认"):item.current_value===""?"（空字符串）":esc(item.current_value));
       const warning=riskNotice(item.key);
       const status=item.pending_restart?
         '<span class="pill warn">待重启生效</span>':
@@ -2873,7 +2920,7 @@
         '<strong class="settings-current-value">'+run+'</strong></div>'+
         '<span class="pill">'+esc(item.source)+'</span></div>'+
         '<p class="settings-item-meta">环境变量：<code>'+esc(item.environment)+'</code> · '+
-        (item.bootstrap?'本机启动设置':'数据库中的应用设置')+' · 修改后重新启动 API</p>'+
+        (item.bootstrap?'本机启动设置':'数据库中的应用设置')+(item.key==="admin.avatar-policy"?' · 保存后生效':' · 修改后重新启动 API')+'</p>'+
         (item.active?
           '<div class="field"><label for="'+esc(id)+'">网页覆盖值</label>'+input+'</div>'+
           (storageField&&item.sensitive?'<label class="settings-item-meta"><input type="checkbox" id="'+esc(id+'-clear')+'"> 清空此凭据</label>':"")+
@@ -3360,6 +3407,13 @@
   }
   function renderModal(){
     const m=state.modal;if(!m)return "";
+    if(m.kind==="avatar-policy"){
+      const required=m.required===true,account=state.user||{};
+      const body='<section class="avatar-policy-prompt"><div class="avatar-policy-identity">'+userAvatar(account.id||account.username,account.nickname||account.username,"profile-avatar",{url:account.avatar,byName:!account.id})+'<div><strong>'+esc(account.nickname||account.username||"当前账户")+'</strong><p>当前尚未设置个人头像。</p></div></div><p>请选择一张图片，裁剪后保存。原始图片只在本机处理，您也可以在个人设置中更换头像。</p></section>';
+      return modal("设置个人头像",required?"管理员要求设置头像后开始使用管理网页。":"管理员建议设置头像，便于识别账户。",body,
+        '<button type="button" class="btn btn-primary avatar-policy-action" data-action="avatar-edit">设置头像</button>'+
+        (required?'<button type="button" class="btn avatar-policy-action" data-action="logout">退出登录</button>':'<button type="button" class="btn avatar-policy-action" data-action="close-modal">暂不设置</button>'),null,!required);
+    }
     if(m.kind==="account-profile"){
       const required=needsProfileCompletion(),account=state.user||{};
       const body='<form id="account-profile-form"><div class="form-grid">'+
@@ -3998,17 +4052,19 @@
       closePickerDialog();return;
     }
     if((clickTarget?.id==="modal-overlay"||clickTarget?.closest?.("#modal-overlay"))&&!clickTarget?.closest?.(".drawer")){
-      if(state.modal?.saving||needsProfileCompletion())return;
+      if(state.modal?.saving||needsProfileCompletion()||avatarPromptRequired())return;
+      if(dismissAvatarPrompt())return;
       if(state.modal?.previous||state.modal?.savedView)restorePreviousModal();else{state.modal=null;render();}return;
     }
     const el=event.target.closest("[data-action],[data-view]");
     if(!el)return;
     if(el.dataset.view){view(el.dataset.view);return;}
     const a=el.dataset.action;
+    if(a==="avatar-policy-retry"){if(!state.avatarPolicyLoading){const pending=refreshAvatarPolicy();render();await pending;}return;}
     if(a==="avatar-edit"){
       if(!state.user||!state.token||avatarEditor||avatarMutation)return;
       if(!window.RustDeskAvatar){toast("头像编辑器暂不可用，请刷新页面",true);return;}
-      const token=state.token;
+      const token=state.token,prompt=state.modal?.kind==="avatar-policy",accountID=state.user.id;
       avatarEditor=window.RustDeskAvatar.openEditor({
         closed:()=>{avatarEditor=null;},
         save:async blob=>{
@@ -4016,7 +4072,13 @@
           const result=await request("/user/avatar","POST",blob);
           if(token!==state.token||!state.user)throw Error("登录状态已变更，请重新登录");
           if(!/^\/avatar\/[1-9][0-9]{0,19}\/[a-f0-9]{48}\.webp$/.test(result?.avatar||""))throw Error("服务器未返回有效头像地址");
+          if(prompt){
+            const confirmed=await request("/user/current");
+            if(token!==state.token||!state.user||String(confirmed?.id)!==String(accountID))throw Error("登录状态已变更，请重新登录");
+            if(confirmed.avatar!==result.avatar)throw Error("暂未确认头像已保存，请重试");
+          }
           avatarRevision++;state.user={...state.user,avatar:result.avatar};
+          if(state.modal?.kind==="avatar-policy")state.modal=null;
           avatarDirectory?.clear();render();toast("头像已保存");
         }
       });
@@ -4259,7 +4321,7 @@
         if(item.sensitive&&field.value===""&&!item.override_enabled){
           toast("请先填写需要保存的敏感设置值",true);return;
         }
-        const notice=[item.name,"保存后需要重新启动 API。",riskNotice(item.key)].filter(Boolean).join("\n");
+        const notice=[item.name,item.key==="admin.avatar-policy"?"仅影响管理网页头像提示，保存后生效。":"保存后需要重新启动 API。",riskNotice(item.key)].filter(Boolean).join("\n");
         if(!window.confirm(notice+"\n确认保存吗？"))return;
       }
       const current=state.settings;
@@ -4268,7 +4330,10 @@
       try{
         if(!reset)await request("/settings/validate","POST",payload);
         await request(reset?"/settings/overrides/reset":"/settings/overrides",reset?"POST":"PATCH",payload);
-        toast(reset?"已关闭网页覆盖，重启后恢复原设置":"已保存覆盖设置，重启 API 后生效");
+        if(item.key==="admin.avatar-policy"){
+          await refreshAvatarPolicy();
+          toast(reset?"已恢复头像策略的基础配置":"头像策略已保存");
+        }else toast(reset?"已关闭网页覆盖，重启后恢复原设置":"已保存覆盖设置，重启 API 后生效");
         await load();
       }catch(e){toast(e.message,true);}
       return;
@@ -4365,7 +4430,8 @@
     if(a==="theme"){state.theme=state.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=state.theme;localStorage.setItem("rustdesk.console.theme",state.theme);render();return;}
     if(a==="mobile-open"||a==="mobile-close"){state.mobile=a==="mobile-open";render();return;}
     if(a==="close-modal"){
-      if(state.modal?.saving||needsProfileCompletion())return;
+      if(state.modal?.saving||needsProfileCompletion()||avatarPromptRequired())return;
+      if(dismissAvatarPrompt())return;
       if(state.modal?.kind==="mfa-login"){state.modal=null;await getOptions();render();return;}
       if(state.modal?.previous||state.modal?.savedView){restorePreviousModal();return;}
       if(["public-reset-password","accept-invitation"].includes(state.modal?.kind))location.hash="#/overview";
