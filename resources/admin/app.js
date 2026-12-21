@@ -2865,6 +2865,18 @@
       ' · '+esc(row.storage==="bootstrap"?"启动设置":"应用设置")+'</span></span>'+
       '<span class="cell-sub">'+esc(date(row.changed_at))+'</span></div>').join("");
     const push=outbox.push||{},mail=outbox.notification||{};
+    const runtimeCounters=summary.runtime_counters||null;
+    const diagnostic=runtimeCounters?.diagnostics;
+    const counterText=value=>typeof value==="string"&&/^[0-9]+$/.test(value)?esc(value):"暂无";
+    const runtimeStatus=runtimeCounters?'<section class="panel settings-section"><div class="panel-header"><h2 class="panel-title">本进程日志与事件计数</h2></div>'+
+      '<div class="settings-section-body"><p class="settings-section-intro">计数自本进程启动后累计，重启清零，手动刷新更新。诊断日志不等同于已持久化的审计记录；事件提交/处理异常不同于任务列表中的发送失败。</p>'+
+      '<div class="settings-outbox-grid"><div class="settings-outbox-card"><h3>普通诊断日志</h3>'+
+      '<p>丢弃条数：<strong>'+ (diagnostic?.available===true?counterText(diagnostic.dropped_entries):"暂无") +'</strong></p>'+
+      '<p>输出失败次数：<strong>'+ (diagnostic?.available===true?counterText(diagnostic.sink_errors):"暂无") +'</strong></p></div>'+
+      '<div class="settings-outbox-card"><h3>事件提交与处理</h3>'+
+      '<p>个人推送提交/处理异常：<strong>'+counterText(runtimeCounters.push_rejected)+'</strong></p>'+
+      '<p>管理员邮件提交异常：<strong>'+counterText(runtimeCounters.notification_rejected)+'</strong></p></div></div></div></section>':"";
+
     const failure=(state.settingsFailed||[]).map(row=>
       '<div class="status-row"><span><strong>事件 #'+esc(row.Id||row.id)+'</strong>'+
       '<span class="cell-sub">失败次数：'+esc(row.Attempts||row.attempts||0)+' · '+
@@ -2896,7 +2908,7 @@
       '<button type="button" class="btn btn-sm '+(state.settingsFailedCategory==="notification"?"btn-primary":"")+
       '" data-action="settings-outbox-category" data-category="notification">管理员邮件的失败事件</button></div>'+
       logDateForm("settingsOutbox")+(failure?'<div class="settings-failed-list">'+failure+'</div>':'<p class="settings-section-intro">此类别暂无处理失败的事件。</p>')+
-      '</div></section>'
+      '</div></section>'+runtimeStatus;
     return pageHeading("设置中心","按类别管理各项配置，查看当前运行值、来源与修改记录。")+tabs+subTabs+
       (selected.key==="overview"?overview+
         '<section class="panel settings-section settings-history"><div class="panel-header"><h2 class="panel-title">设置修改记录</h2></div>'+logDateForm("settings")+'<div class="settings-section-body">'+(history||'<p>此日期范围内没有设置修改记录。</p>')+'</div></section>':

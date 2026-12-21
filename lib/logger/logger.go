@@ -24,6 +24,23 @@ type Config struct {
 
 var activeDiagnostics atomic.Pointer[diagnosticBuffer]
 
+// DiagnosticStatus is a process-local snapshot of non-audit diagnostics only.
+// Counts are decimal JSON strings to preserve exact values in browser clients.
+// No sink, database, or queue drain is consulted when reading this snapshot.
+type DiagnosticStatus struct {
+	Available  bool   `json:"available"`
+	Dropped    uint64 `json:"dropped_entries,string"`
+	SinkErrors uint64 `json:"sink_errors,string"`
+}
+
+func DiagnosticSnapshot() DiagnosticStatus {
+	b := activeDiagnostics.Load()
+	if b == nil {
+		return DiagnosticStatus{}
+	}
+	return DiagnosticStatus{Available: true, Dropped: b.dropped.Load(), SinkErrors: b.sinkErrors.Load()}
+}
+
 func Shutdown(ctx context.Context) error {
 	b := activeDiagnostics.Load()
 	if b == nil {
