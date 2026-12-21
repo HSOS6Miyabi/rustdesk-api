@@ -3873,7 +3873,22 @@ test("operation messages stay inside login forms without covering retry controls
         const r=button.getBoundingClientRect(),m=messages.getBoundingClientRect();
         return r.top>=0&&r.bottom<=innerHeight&&m.top>=0&&m.bottom<=innerHeight;
       },null,{timeout:5000});
-      await assertMessageRegionAndButton(page,region,submit);
+      // Read both rectangles and pointer hit from a single layout frame. Separate
+      // boundingBox calls can sample different positions during mobile scrolling.
+      const geometry=await page.evaluate(()=>{
+        const button=document.querySelector("#login-form .login-submit");
+        const messages=document.querySelector("#login-form > .toast-wrap");
+        if(!button||!messages)return null;
+        const r=button.getBoundingClientRect(),m=messages.getBoundingClientRect();
+        const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+        return {message:{x:m.x,y:m.y,width:m.width,height:m.height},control:{x:r.x,y:r.y,width:r.width,height:r.height},
+          overlapX:Math.min(m.right,r.right)-Math.max(m.left,r.left),
+          overlapY:Math.min(m.bottom,r.bottom)-Math.max(m.top,r.top),hit:!!hit&&button.contains(hit)};
+      });
+      assert.ok(geometry&&geometry.message.width>0&&geometry.message.height>0&&geometry.control.width>0&&geometry.control.height>0,
+        "message and operation button must be visible");
+      assert.ok(geometry.overlapX<=0||geometry.overlapY<=0,JSON.stringify(geometry));
+      assert.equal(geometry.hit,true,"operation button must receive pointer events");
       assert.equal(await page.locator("#username").inputValue(),"test-user");
       assert.equal(await page.locator("#password").inputValue(),"test-password");
       await submit.click();

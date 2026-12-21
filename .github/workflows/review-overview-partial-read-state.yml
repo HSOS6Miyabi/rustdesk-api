@@ -29,4 +29,4 @@ jobs:
           bash scripts/ci_ubuntu_apt.sh resources/admin/node_modules/.bin/playwright install-deps chromium
           PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=120000 resources/admin/node_modules/.bin/playwright install chromium
       - name: Check ordinary partial reads and manual retry at three widths
-        run: node --test --test-name-pattern='overview distinguishes partial reads' resources/admin/browser.e2e.cjs
+        run: node --test --test-name-pattern='overview distinguishes partial reads|operation messages stay inside login forms' resources/admin/browser.e2e.cjs
