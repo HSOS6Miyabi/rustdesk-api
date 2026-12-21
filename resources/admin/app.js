@@ -810,6 +810,12 @@
     return !!page&&(!page.admin||state.isAdmin||canPageAction(k,"view"));
   }
   const dateFilteredLogs=new Set(["connections","transfers","alarms","operations","loginlogs","myconnections","mytransfers","myalarms","myloginlogs","disconnectHistory","myDisconnectHistory","notifications","push","settings","settingsOutbox","clientBuilder"]);
+  // These table-backed log routes already order by id DESC in their services
+  // or controllers. Reflect that effective default without adding query params.
+  const defaultDescendingLogTables=new Set(["connections","transfers","alarms","operations","loginlogs","myconnections","mytransfers","myalarms","myloginlogs","disconnectHistory","myDisconnectHistory","notifications"]);
+  function tableSortOrder(key){
+    return state.sort[key]||(defaultDescendingLogTables.has(key)?{key:"id",dir:-1}:{});
+  }
   const settingsHistoryPreviewLimit=15;
   // FailedOutbox currently fixes the result size at 30 on the server.
   const settingsOutboxPreviewLimit=30;
@@ -1787,7 +1793,7 @@
       }
     }
     const tableMinWidth=visible.reduce((sum,col)=>sum+fittedWidths[desktopCols.indexOf(col)],actionSize);
-    const order=state.sort[activeKey()]||{};
+    const order=tableSortOrder(activeKey());
     const computedColumns=new Set(["member_count","device_count","anchor_count","personal_role","policy_name","control_role_name"]);
     const sortableColumns=allCols.filter(([key])=>!computedColumns.has(key));
     const colgroup='<colgroup>'+visible.map(col=>'<col data-column="'+esc(col[0])+'" style="width:'+fittedWidths[desktopCols.indexOf(col)]+'px">').join("")+
@@ -1827,13 +1833,15 @@
       '<dt>'+esc(label)+'</dt><dd>'+colValue(row[key],key,row)+'</dd>').join("")+
       '</dl>'+(actions[index]?'<div class="mobile-actions">'+actions[index]+'</div>':"")+
       '</article>').join("");
-    const mobileSort='<div class="mobile-sort"><label for="mobile-sort-column">按列排序</label><select id="mobile-sort-column" aria-label="排序字段">'+
-      sortableColumns.map(([key,label])=>'<option value="'+esc(key)+'" '+((state.sort[activeKey()]?.key||sortableColumns[0][0])===key?"selected":"")+'>'+esc(label)+'</option>').join("")+
-      '</select><button type="button" class="btn btn-sm" data-action="mobile-sort-dir">'+(state.sort[activeKey()]?.dir===-1?"降序 ▼":"升序 ▲")+'</button></div>';
+    const hiddenDefault=defaultDescendingLogTables.has(activeKey())&&!state.sort[activeKey()]&&!sortableColumns.some(([key])=>key===order.key);
+    const hiddenDefaultOption=hiddenDefault?'<option value="" selected disabled>默认排序（编号降序）</option>':"";
+    const mobileSort='<div class="mobile-sort"><label for="mobile-sort-column">按列排序</label><select id="mobile-sort-column" aria-label="排序字段">'+hiddenDefaultOption+
+      sortableColumns.map(([key,label])=>'<option value="'+esc(key)+'" '+((order.key||sortableColumns[0][0])===key?"selected":"")+'>'+esc(label)+'</option>').join("")+
+      '</select><button type="button" class="btn btn-sm" data-action="mobile-sort-dir"'+(hiddenDefault?' disabled':"")+'>'+(order.dir===-1?"降序 ▼":"升序 ▲")+'</button></div>';
     const expandedActions=hidden.length?'<button type="button" class="btn btn-sm" data-action="table-columns">'+
       (state.showAllColumns[state.page]?"按窗口宽度显示":"显示全部列")+'</button>':state.showAllColumns[state.page]?
       '<button type="button" class="btn btn-sm" data-action="table-columns">按窗口宽度显示</button>':"";
-    const sortSelect=hidden.length?'<label class="table-sort-label">排序字段 <select id="table-sort-column" aria-label="排序字段">'+
+    const sortSelect=hidden.length?'<label class="table-sort-label">排序字段 <select id="table-sort-column" aria-label="排序字段">'+hiddenDefaultOption+
       sortableColumns.map(([key,label])=>'<option value="'+esc(key)+'" '+(order.key===key?"selected":"")+'>'+esc(label)+'</option>').join("")+'</select></label>':"";
     const hint='<div class="table-scroll-hint"><span>点击列标题排序，拖动标题右侧边缘调整列宽。双击边缘可自动适应内容。</span>'+
       '<button type="button" class="btn btn-sm" data-action="table-autofit">根据内容调整列宽</button>'+sortSelect+expandedActions+'</div>';
@@ -2050,7 +2058,8 @@
     const addLabel=state.page==="devices"?"设备":state.page==="addressbooks"&&state.bookTab==="entries"?"设备条目":p.name;
     const add=p.readonly||p.noCreate||state.page==="devices"&&!canPageAction("devices","create")||
       (p.admin&&!canPageAction(state.page,"create"))?"":'<button class="btn btn-primary" data-action="create">'+icon("plus",16)+'新增'+esc(addLabel)+'</button>';
-    const search='<div class="table-toolbar"><div class="search">'+icon("search",16)+'<input id="table-search" aria-label="搜索" placeholder="'+(p.search?"按关键词搜索…":"筛选本页内容…")+'" value="'+esc(state.query)+'"></div><span class="toolbar-meta">共 '+state.total+' 项</span></div>';
+    const logReadFailed=state.error&&dateFilteredLogs.has(state.page);
+    const search='<div class="table-toolbar"><div class="search">'+icon("search",16)+'<input id="table-search" aria-label="搜索" placeholder="'+(p.search?"按关键词搜索…":"筛选本页内容…")+'" value="'+esc(state.query)+'"></div><span class="toolbar-meta">'+(logReadFailed?"记录总数暂不可用":"共 "+state.total+" 项")+'</span></div>';
     const rows=p.search?state.rows:state.rows.filter(row=>!state.query||JSON.stringify(row).toLowerCase().includes(state.query.toLowerCase()));
     const isBook = state.page==="addressbooks";
     const tabs = isBook?'<div style="display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap"><button class="btn '+(state.bookTab==="entries"?"btn-primary":"")+'" data-action="book-entries">设备条目</button><button class="btn '+(state.bookTab==="collections"?"btn-primary":"")+'" data-action="book-collections">地址簿分类</button></div>':"";
@@ -2078,7 +2087,7 @@
     const sharingBatchActions=state.page==="myRules"?
       '<button type="button" class="btn" data-action="rules-batch-share">批量共享地址簿</button>'+
       '<button type="button" class="btn" data-action="rules-batch-revoke">批量撤销共享</button>':"";
-    return pageHeading(isBook?"地址簿":p.name,description,add+exportBtn+csvActions+trashBatchActions+deploymentBatchActions+sharingBatchActions)+tabs+'<section class="panel">'+search+logDateForm(state.page)+table(p,rows)+pagination()+'</section>';
+    return pageHeading(isBook?"地址簿":p.name,description,add+exportBtn+csvActions+trashBatchActions+deploymentBatchActions+sharingBatchActions)+tabs+'<section class="panel">'+search+logDateForm(state.page)+table(p,rows)+(logReadFailed?"":pagination())+'</section>';
   }
   function contacts(){
     const v=state.contacts||{outgoing:[],incoming:[]};
@@ -3227,7 +3236,9 @@
         '<p class="entity-related-empty">当前没有设备。</p>')+
       (Number(relations.device_total)>devices.length?'<p class="entity-related-empty">此处展示最近 '+devices.length+' 台设备，其余设备可在设备管理页面查看。</p>':"")+
       '</section>':"";
-    const memberCards=m.entityType==="group"&&Array.isArray(m.members)?
+    const memberCards=m.entityType==="group"&&m.membersFailed?
+      '<section class="entity-related-section"><h3>分组成员</h3><p class="entity-related-empty" role="status">成员详情暂不可用。可关闭后重新打开查看。</p></section>':
+      m.entityType==="group"&&Array.isArray(m.members)?
       '<section class="entity-related-section"><h3>分组成员 <span>'+m.members.length+' 人</span></h3>'+
       (m.members.length?'<div class="entity-related-list">'+m.members.map(item=>
         '<div class="entity-related-item">'+entityLink("user",item.id,item.nickname||item.username||item.id,false,"@"+(item.username||item.id),{url:item.avatar})+
@@ -3292,8 +3303,9 @@
           if(type==="group"){
             try{
               const members=await request("/group/members?group_id="+encodeURIComponent(id));
-              m.members=Array.isArray(members?.users)?members.users:[];
-            }catch{m.members=[];}
+              if(Array.isArray(members?.users))m.members=members.users;
+              else m.membersFailed=true;
+            }catch{m.membersFailed=true;}
           }
         }else{
           data={id,name:m.label};
@@ -4187,7 +4199,8 @@
       render();return;
     }
     if(a==="mobile-sort-dir"){
-      const order=state.sort[activeKey()]||{};
+      const order=tableSortOrder(activeKey());
+      if(defaultDescendingLogTables.has(activeKey())&&!state.sort[activeKey()]&&!pages[activeKey()]?.columns?.some(([key])=>key===order.key))return;
       state.sort[activeKey()]={key:order.key||pages[activeKey()]?.columns?.[0]?.[0],dir:order.dir===-1?1:-1};
       state.pageNo=1;await load();return;
     }
