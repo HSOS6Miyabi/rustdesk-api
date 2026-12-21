@@ -3,24 +3,47 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
 <title>{{.Heading}}</title>
+<style>
+:root { color-scheme: light dark; supported-color-schemes: light dark; }
+@media only screen and (max-width: 420px) {
+  .outer-spacing { padding: 16px 10px !important; }
+  .brand { padding: 16px 18px !important; }
+  .content { padding: 20px 18px 22px !important; }
+  .heading { font-size: 23px !important; }
+}
+@media (prefers-color-scheme: dark) {
+  .page { background-color: #101a27 !important; color: #e6edf5 !important; }
+  .card { background-color: #172536 !important; border-color: #344961 !important; }
+  .brand { background-color: #223c5b !important; color: #f2f6fb !important; }
+  .content, .heading { color: #e6edf5 !important; }
+  .muted { color: #aec1d8 !important; }
+  .code-box { background-color: #1c344c !important; border-color: #3a5a7b !important; }
+  .code-text, .link-text { color: #b9d9ff !important; }
+  .action-cell, .action-link { background-color: #82b8fa !important; border-color: #82b8fa !important; color: #132438 !important; text-underline-color: #132438 !important; }
+  .fallback { background-color: #1a2d42 !important; border-color: #344961 !important; }
+  .note { border-color: #344961 !important; color: #aec1d8 !important; }
+}
+</style>
 </head>
-<body style="margin:0;padding:0;background-color:#edf2f8;color:#182b42;font-family:Arial,'Microsoft YaHei',sans-serif;">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#edf2f8" style="width:100%;background-color:#edf2f8;">
-<tr><td align="center" style="padding:26px 12px;">
+<body class="page" style="margin:0;padding:0;background-color:#edf2f8;color:#182b42;font-family:Arial,'Microsoft YaHei',sans-serif;">
+<table class="page" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#edf2f8" style="width:100%;background-color:#edf2f8;">
+<tr><td class="outer-spacing" align="center" style="padding:26px 12px;">
 <!--[if mso]><table role="presentation" align="center" width="560" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:560px;table-layout:fixed;background-color:#ffffff;border:1px solid #dbe4ef;border-radius:14px;">
-<tr><td bgcolor="#152d49" style="background-color:#152d49;color:#ffffff;padding:18px 22px;border-radius:13px 13px 0 0;font-size:16px;line-height:1.4;font-weight:bold;overflow-wrap:anywhere;word-break:break-word;">{{.Brand}}</td></tr>
-<tr><td style="padding:23px 22px 24px;color:#182b42;font-size:15px;line-height:1.65;overflow-wrap:anywhere;word-break:break-word;">
-<p style="margin:0 0 5px;color:#355473;font-size:13px;font-weight:bold;">{{.Category}}</p>
-<h1 style="margin:0 0 15px;color:#182b42;font-size:25px;line-height:1.3;">{{.Heading}}</h1>
+<table class="card" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:560px;table-layout:fixed;background-color:#ffffff;border:1px solid #dbe4ef;border-radius:14px;">
+<tr><td class="brand" bgcolor="#152d49" style="background-color:#152d49;color:#ffffff;padding:18px 22px;border-radius:13px 13px 0 0;font-size:16px;line-height:1.4;font-weight:bold;overflow-wrap:anywhere;word-break:break-word;">{{.Brand}}</td></tr>
+<tr><td class="content" style="padding:23px 22px 24px;color:#182b42;font-size:15px;line-height:1.7;overflow-wrap:anywhere;word-break:break-word;">
+<p class="muted" style="margin:0 0 5px;color:#355473;font-size:13px;font-weight:bold;">{{.Category}}</p>
+<h1 class="heading" style="margin:0 0 15px;color:#182b42;font-size:25px;line-height:1.3;">{{.Heading}}</h1>
 {{if .Intro}}<p style="margin:0 0 15px;">{{.Intro}}</p>{{end}}
 {{range .Paragraphs}}<p style="margin:0 0 12px;">{{range $i, $line := .}}{{if $i}}<br>{{end}}{{$line}}{{end}}</p>{{end}}
-{{if .Code}}<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#edf5ff" style="margin:0 0 12px;background-color:#edf5ff;border:1px solid #c9dff8;border-radius:10px;"><tr><td align="center" style="padding:15px 8px;color:#16447a;font-family:Consolas,'Courier New',monospace;font-size:27px;line-height:1.25;font-weight:bold;letter-spacing:3px;font-variant-numeric:tabular-nums;">{{.Code}}</td></tr></table>{{end}}
-{{if .ActionURL}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 12px;"><tr><td bgcolor="#1855a2" style="background-color:#1855a2;border-radius:7px;"><a href="{{.ActionURL}}" style="display:inline-block;border:1px solid #1855a2;border-radius:7px;padding:10px 17px;color:#ffffff;font-size:15px;line-height:22px;font-weight:bold;text-decoration:none;mso-padding-alt:0;text-underline-color:#1855a2;">{{.ActionLabel}}</a></td></tr></table>{{end}}
-{{if .Detail}}<p style="margin:0 0 12px;color:#355473;font-size:14px;">{{.Detail}}</p>{{end}}
-{{if .ActionURL}}<p style="margin:0 0 12px;color:#355473;font-size:13px;">如果按钮无法打开，可复制此地址到浏览器：<br><span style="color:#16447a;overflow-wrap:anywhere;word-break:break-all;">{{.ActionURL}}</span></p>{{end}}
-{{if .Note}}<p style="margin:16px 0 0;border-top:1px solid #dbe4ef;padding-top:12px;color:#475f79;font-size:13px;">{{.Note}}</p>{{end}}
+{{if .Code}}<table class="code-box" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#edf5ff" style="width:100%;margin:0 0 12px;background-color:#edf5ff;border:1px solid #c9dff8;border-radius:10px;"><tr><td class="code-text" align="center" style="padding:15px 8px;color:#16447a;font-family:Consolas,'Courier New',monospace;font-size:27px;line-height:1.25;font-weight:bold;letter-spacing:3px;font-variant-numeric:tabular-nums;">{{.Code}}</td></tr></table>{{end}}
+{{if .ActionURL}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 14px;"><tr><td class="action-cell" bgcolor="#1855a2" style="background-color:#1855a2;border-radius:8px;"><a class="action-link" href="{{.ActionURL}}" style="display:inline-block;border:1px solid #1855a2;border-radius:8px;padding:12px 20px;color:#ffffff;font-size:15px;line-height:22px;font-weight:bold;text-decoration:none;mso-padding-alt:0;text-underline-color:#1855a2;">{{.ActionLabel}}</a></td></tr></table>{{end}}
+{{if .Detail}}<p class="muted" style="margin:0 0 12px;color:#355473;font-size:14px;">{{.Detail}}</p>{{end}}
+{{if .ActionURL}}<table class="fallback" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f4f7fb" style="width:100%;table-layout:fixed;margin:0 0 12px;background-color:#f4f7fb;border:1px solid #dbe4ef;border-radius:8px;"><tr><td style="padding:12px;font-size:13px;line-height:1.55;overflow-wrap:anywhere;word-break:break-word;"><p class="muted" style="margin:0 0 6px;color:#355473;">如果按钮无法打开，可复制此地址到浏览器：</p><span class="link-text" style="color:#16447a;overflow-wrap:anywhere;word-break:break-all;">{{.ActionURL}}</span></td></tr></table>{{end}}
+{{if .Note}}<p class="note" style="margin:16px 0 0;border-top:1px solid #dbe4ef;padding-top:12px;color:#475f79;font-size:13px;">{{.Note}}</p>{{end}}
 </td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->

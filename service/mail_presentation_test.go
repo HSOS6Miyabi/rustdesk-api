@@ -22,6 +22,7 @@ func TestOutboundMailAlternatives(t *testing.T) {
 		{"enroll", emailCodePresentation("enroll", "314159", 10), "验证你的邮箱", "314159", ""},
 		{"login", emailCodePresentation("login", "314159", 10), "确认你的登录", "314159", ""},
 		{"change", emailCodePresentation("change", "314159", 10), "确认你的新邮箱", "314159", ""},
+		{"address confirm", mailPresentation{Category: "账户安全", Heading: "确认邮箱", Intro: "请在 24 小时内使用原账户确认此操作。", ActionLabel: "确认邮箱", ActionURL: strings.Replace(link, "invite", "email-address", 1), Note: "如果不是你发起的，请忽略。"}, "确认邮箱", "24 小时", "确认邮箱"},
 		{"reset", passwordResetPresentation(strings.Replace(link, "invite", "password-reset", 1), 15), "重设你的密码", "15 分钟", "重设密码"},
 		{"invite", invitationPresentation(link, 2), "加入你的 RustDesk 团队", "2 天", "接受邀请"},
 		{"admin notice", noticePresentation("管理员通知", "部署审批", "第一行\n第二行\n\n> 剩余信息"), "部署审批", "第一行<br>第二行", ""},
@@ -45,7 +46,7 @@ func TestOutboundMailAlternatives(t *testing.T) {
 			if normalizeMailNewlines(v.Plain) != body || v.Subject != "原有主题" {
 				t.Fatal("plain alternative or subject changed")
 			}
-			for _, want := range []string{tt.heading, tt.detail, html.EscapeString(brand), `lang="zh-CN"`, `meta name="viewport"`, `role="presentation"`} {
+			for _, want := range []string{tt.heading, tt.detail, html.EscapeString(brand), `lang="zh-CN"`, `meta name="viewport"`, `role="presentation"`, `meta name="color-scheme" content="light dark"`, `@media (prefers-color-scheme: dark)`, `bgcolor="#ffffff"`} {
 				if !strings.Contains(v.HTML, want) {
 					t.Fatalf("HTML did not include %q", want)
 				}
