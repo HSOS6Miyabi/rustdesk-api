@@ -878,6 +878,37 @@ test("account profile uses all desktop space with Passkey management",async()=>{
   assert.doesNotMatch(app.root.innerHTML,/max-width:650px/);
 });
 
+test("ordinary passkey management keeps unused ordering and manual guidance",async()=>{
+  const app=createConsole(false);
+  app.fixtures["/passkey/list"]={list:[
+    {id:11,name:"Recent-workstation",created_at:"2026-06-01 09:00:00",last_used_at:1797580800},
+    {id:12,name:"Old-laptop",created_at:"2024-10-01 09:00:00",last_used_at:1735689600},
+    {id:13,name:"Middle-tablet",created_at:"2025-12-01 09:00:00",last_used_at:1780272000},
+    {id:14,name:"Never-old",created_at:"2024-11-01 09:00:00",last_used_at:0},
+    {id:15,name:"Never-new",created_at:"2026-11-01 09:00:00",last_used_at:0},
+    {id:16,name:"Never-unknown",created_at:"",last_used_at:0}
+  ],total:6,default_name:"Windows · Chrome 通行密钥"};
+  await app.settle();await app.open("profile");
+  const ordered=names=>{
+    const html=app.root.innerHTML;
+    const indices=names.map(name=>html.indexOf("<strong>"+name+"</strong>"));
+    assert.ok(indices.every((x,i)=>x>=0&&(i===0||x>indices[i-1])),indices.join(", "));
+  };
+  const select=async value=>app.events.change({target:{id:"passkey-sort",value}});
+  ordered(["Recent-workstation","Middle-tablet","Old-laptop","Never-unknown","Never-new","Never-old"]);
+  await select("oldest");
+  ordered(["Old-laptop","Middle-tablet","Recent-workstation","Never-unknown","Never-new","Never-old"]);
+  await select("unused");
+  ordered(["Never-old","Never-new","Never-unknown","Old-laptop","Middle-tablet","Recent-workstation"]);
+  assert.match(app.root.innerHTML,/value="unused" selected/);
+  assert.match(app.root.innerHTML,/每个访问域名下最后一把不能移除/);
+  assert.match(app.root.innerHTML,/不会自动移除/);
+  assert.match(app.root.innerHTML,/Windows · Chrome 通行密钥/);
+  await select("recent");
+  ordered(["Recent-workstation","Middle-tablet","Old-laptop","Never-unknown","Never-new","Never-old"]);
+  assert.equal(app.calls.filter(x=>x.endpoint==="/passkey/revoke"||x.endpoint.startsWith("/passkey/register")).length,0);
+});
+
 test("SSO and LDAP accounts can set a local password without an existing password",async()=>{
   const external=createConsole(false);
   external.fixtures["/user/current"].has_local_password=false;
