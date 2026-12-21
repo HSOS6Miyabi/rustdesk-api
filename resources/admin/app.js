@@ -1347,11 +1347,23 @@
   function passkeyMessage(err){
     return String(err?.message||"通行密钥操作失败，请重试").replace(/\bpasskeys?\b/gi,"通行密钥");
   }
+  function passkeyAddedTime(item){
+    const value=item?.created_at;
+    if(typeof value==="number")return Number.isFinite(value)&&value>0?(value<1e12?value*1000:value):Infinity;
+    if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/.test(value))return Infinity;
+    const time=Date.parse(value.replace(" ","T"));
+    return Number.isFinite(time)?time:Infinity;
+  }
   function orderedPasskeys(list){
     return [...list].sort((a,b)=>{
       const x=Number(a.last_used_at)||0,y=Number(b.last_used_at)||0;
-      if(Boolean(x)!==Boolean(y))return x?-1:1;
-      return (state.passkeySort==="oldest"?x-y:y-x)||Number(b.id)-Number(a.id);
+      const unused=state.passkeySort==="unused";
+      if(Boolean(x)!==Boolean(y))return unused?(x?1:-1):(x?-1:1);
+      if(unused&&!x&&!y){
+        const addedA=passkeyAddedTime(a),addedB=passkeyAddedTime(b);
+        if(addedA!==addedB)return addedA<addedB?-1:1;
+      }
+      return ((state.passkeySort==="oldest"||unused)?x-y:y-x)||Number(b.id)-Number(a.id);
     });
   }
   function closePasskeyRename(){
@@ -2686,9 +2698,11 @@
       '<input id="passkey-name" maxlength="80" placeholder="例如：工作电脑或手机" value="'+esc(state.passkeyDraft??state.passkeyDefaultName)+'"></div>'+
       '<button class="btn btn-primary" type="button" data-action="passkey-register"'+(capped?' disabled aria-describedby="passkey-limit"':'')+'>添加通行密钥</button></div>'+
       (capped?'<p id="passkey-limit" class="warning">已达到 25 把通行密钥上限，请先手动移除一把。</p>':"")+
-      '<div class="field"><label for="passkey-sort">按最后成功使用时间排序</label><select id="passkey-sort">'+
+      '<div class="field"><label for="passkey-sort">按使用情况排序</label><select id="passkey-sort" aria-describedby="passkey-sort-hint">'+
       '<option value="recent"'+(state.passkeySort==="recent"?" selected":"")+'>最近使用优先</option>'+
-      '<option value="oldest"'+(state.passkeySort==="oldest"?" selected":"")+'>最早使用优先</option></select></div>'+
+      '<option value="oldest"'+(state.passkeySort==="oldest"?" selected":"")+'>最早使用优先</option>'+
+      '<option value="unused"'+(state.passkeySort==="unused"?" selected":"")+'>从未使用优先</option></select>'+
+      '<small id="passkey-sort-hint">最近/最早按成功使用时间，未用项放末尾；从未使用优先按添加时间由早到晚，其余按最早使用。长期不用可手动移除，请先确认有其他可用通行密钥；每个访问域名下最后一把不能移除。不会自动移除。</small></div>'+
       (state.passkeysError?'<p class="warning">'+esc(state.passkeysError)+'</p>':"")+
       '<div class="passkey-list">'+passkeyRows+'</div></div></section>';
     const hasLocalPassword=account.has_local_password!==false;
@@ -5185,7 +5199,7 @@
   document.addEventListener("change",async event=>{
     const el=event.target;
     if(el.id==="passkey-sort"){
-      state.passkeySort=el.value==="oldest"?"oldest":"recent";
+      state.passkeySort=["oldest","unused"].includes(el.value)?el.value:"recent";
       render();document.getElementById("passkey-sort")?.focus?.();return;
     }
     if(el.id==='client-local-file'){
