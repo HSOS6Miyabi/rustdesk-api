@@ -2051,7 +2051,8 @@
     const addLabel=state.page==="devices"?"设备":state.page==="addressbooks"&&state.bookTab==="entries"?"设备条目":p.name;
     const add=p.readonly||p.noCreate||state.page==="devices"&&!canPageAction("devices","create")||
       (p.admin&&!canPageAction(state.page,"create"))?"":'<button class="btn btn-primary" data-action="create">'+icon("plus",16)+'新增'+esc(addLabel)+'</button>';
-    const search='<div class="table-toolbar"><div class="search">'+icon("search",16)+'<input id="table-search" aria-label="搜索" placeholder="'+(p.search?"按关键词搜索…":"筛选本页内容…")+'" value="'+esc(state.query)+'"></div><span class="toolbar-meta">共 '+state.total+' 项</span></div>';
+    const logReadFailed=state.error&&dateFilteredLogs.has(state.page);
+    const search='<div class="table-toolbar"><div class="search">'+icon("search",16)+'<input id="table-search" aria-label="搜索" placeholder="'+(p.search?"按关键词搜索…":"筛选本页内容…")+'" value="'+esc(state.query)+'"></div><span class="toolbar-meta">'+(logReadFailed?"记录总数暂不可用":"共 "+state.total+" 项")+'</span></div>';
     const rows=p.search?state.rows:state.rows.filter(row=>!state.query||JSON.stringify(row).toLowerCase().includes(state.query.toLowerCase()));
     const isBook = state.page==="addressbooks";
     const tabs = isBook?'<div style="display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap"><button class="btn '+(state.bookTab==="entries"?"btn-primary":"")+'" data-action="book-entries">设备条目</button><button class="btn '+(state.bookTab==="collections"?"btn-primary":"")+'" data-action="book-collections">地址簿分类</button></div>':"";
@@ -2079,7 +2080,7 @@
     const sharingBatchActions=state.page==="myRules"?
       '<button type="button" class="btn" data-action="rules-batch-share">批量共享地址簿</button>'+
       '<button type="button" class="btn" data-action="rules-batch-revoke">批量撤销共享</button>':"";
-    return pageHeading(isBook?"地址簿":p.name,description,add+exportBtn+csvActions+trashBatchActions+deploymentBatchActions+sharingBatchActions)+tabs+'<section class="panel">'+search+logDateForm(state.page)+table(p,rows)+pagination()+'</section>';
+    return pageHeading(isBook?"地址簿":p.name,description,add+exportBtn+csvActions+trashBatchActions+deploymentBatchActions+sharingBatchActions)+tabs+'<section class="panel">'+search+logDateForm(state.page)+table(p,rows)+(logReadFailed?"":pagination())+'</section>';
   }
   function contacts(){
     const v=state.contacts||{outgoing:[],incoming:[]};
@@ -3228,7 +3229,9 @@
         '<p class="entity-related-empty">当前没有设备。</p>')+
       (Number(relations.device_total)>devices.length?'<p class="entity-related-empty">此处展示最近 '+devices.length+' 台设备，其余设备可在设备管理页面查看。</p>':"")+
       '</section>':"";
-    const memberCards=m.entityType==="group"&&Array.isArray(m.members)?
+    const memberCards=m.entityType==="group"&&m.membersFailed?
+      '<section class="entity-related-section"><h3>分组成员</h3><p class="entity-related-empty" role="status">成员详情暂不可用。可关闭后重新打开查看。</p></section>':
+      m.entityType==="group"&&Array.isArray(m.members)?
       '<section class="entity-related-section"><h3>分组成员 <span>'+m.members.length+' 人</span></h3>'+
       (m.members.length?'<div class="entity-related-list">'+m.members.map(item=>
         '<div class="entity-related-item">'+entityLink("user",item.id,item.nickname||item.username||item.id,false,"@"+(item.username||item.id),{url:item.avatar})+
@@ -3293,8 +3296,9 @@
           if(type==="group"){
             try{
               const members=await request("/group/members?group_id="+encodeURIComponent(id));
-              m.members=Array.isArray(members?.users)?members.users:[];
-            }catch{m.members=[];}
+              if(Array.isArray(members?.users))m.members=members.users;
+              else m.membersFailed=true;
+            }catch{m.membersFailed=true;}
           }
         }else{
           data={id,name:m.label};

@@ -3106,6 +3106,79 @@ test("client builder distinguishes auxiliary source errors from empty data",asyn
   assert.match(app.root.innerHTML,/value="synthetic.example.test"/);
   assert.doesNotMatch(app.root.innerHTML,/服务器配置读取失败/);
 });
+
+test("group entity members distinguish unavailable details from a genuinely empty group",async()=>{
+  let failed=true;
+  const app=createConsole(true,{}, {},{beforeRequest(route){
+    if(route==="/group/members"&&failed)throw Error("Synthetic private diagnostic");
+  }});
+  app.fixtures["/group/detail/3"]={id:3,name:"技术支持",type:2,owner_user_id:17};
+  app.fixtures["/group/members"]={user_ids:[],users:[]};
+  await app.settle();
+  const open=()=>app.events.click({target:{closest:()=>({dataset:{action:"entity-detail",entityType:"group",entityId:"3",entityLabel:"技术支持"}})}});
+  const close=()=>app.events.click({target:{closest:()=>({dataset:{action:"entity-back"}})}});
+  const count=()=>app.calls.filter(call=>["/group/detail/3","/group/members"].includes(call.endpoint)).length;
+  const before=count();
+  await open();
+  assert.equal(count(),before+2);
+  assert.match(app.root.innerHTML,/成员详情暂不可用/);
+  assert.match(app.root.innerHTML,/技术支持/);
+  assert.doesNotMatch(app.root.innerHTML,/分组成员 <span>0 人|没有关联成员|Synthetic private diagnostic/);
+  await app.settle();await app.settle();assert.equal(count(),before+2);
+  await close();
+  assert.equal(app.hooks.state.modal,null);
+  failed=false;
+  await open();
+  assert.equal(count(),before+4);
+  assert.match(app.root.innerHTML,/分组成员 <span>0 人/);
+  assert.match(app.root.innerHTML,/没有关联成员/);
+  assert.doesNotMatch(app.root.innerHTML,/成员详情暂不可用/);
+  await close();
+  app.fixtures["/group/members"]={user_ids:[]};
+  await open();
+  assert.equal(count(),before+6);
+  assert.match(app.root.innerHTML,/成员详情暂不可用/);
+  assert.doesNotMatch(app.root.innerHTML,/没有关联成员/);
+  await close();
+  app.fixtures["/group/members"]={user_ids:[17],users:[{id:17,username:"helper",nickname:"支持人员"}]};
+  await open();
+  assert.equal(count(),before+8);
+  assert.match(app.root.innerHTML,/分组成员 <span>1 人/);
+  assert.match(app.root.innerHTML,/支持人员/);
+  assert.doesNotMatch(app.root.innerHTML,/成员详情暂不可用|没有关联成员/);
+});
+
+test("log read failures do not show a zero-record pager and retain date filters",async()=>{
+  let failed=true;
+  const app=createConsole(true,{}, {},{beforeRequest(route){
+    if(route==="/audit_conn/list"&&failed)throw Error("读取日志失败，请重试");
+  }});
+  await app.settle();
+  app.hooks.state.logRanges.connections={from_date:"2026-12-15",to_date:"2026-12-15"};
+  app.hooks.state.sort.connections={key:"id",dir:-1};
+  await app.open("connections");
+  assert.match(app.root.innerHTML,/读取数据失败/);
+  assert.equal(app.root.innerHTML.includes("共 0 项"),false,"pager should not show zero");
+  assert.match(app.root.innerHTML,/记录总数暂不可用/);
+  assert.equal(app.root.innerHTML.includes("<h3>暂无记录</h3>"),false,"error must not look empty");
+  assert.match(app.root.innerHTML,/data-log-date-form/);
+  assert.match(app.root.innerHTML,/value="2026-12-15"/);
+  const reads=()=>app.calls.filter(x=>x.endpoint==="/audit_conn/list");
+  const n=reads().length;
+  await app.settle();await app.settle();assert.equal(reads().length,n);
+  failed=false;
+  app.fixtures["/audit_conn/list"]={list:[],total:0};
+  await app.hooks.load();
+  assert.equal(reads().length,n+1);
+  const query=new URLSearchParams(reads().at(-1).query);
+  assert.equal(query.get("from_date"),"2026-12-15");
+  assert.equal(query.get("to_date"),"2026-12-15");
+  assert.equal(query.get("sort_by"),"id");
+  assert.equal(query.get("sort_dir"),"desc");
+  assert.match(app.root.innerHTML,/暂无记录/);
+  assert.match(app.root.innerHTML,/共 0 项/);
+  assert.doesNotMatch(app.root.innerHTML,/读取数据失败/);
+});
 test("ordinary log default mobile and desktop order reflect descending server rows and compose with dates",async()=>{
   const app=createConsole(true);
   await app.settle();

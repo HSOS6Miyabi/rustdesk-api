@@ -4117,6 +4117,51 @@ test("client builder discloses auxiliary read errors without losing manual input
   }
 });
 
+test("group detail separates unavailable members from empty and preserves nested back at three widths",async()=>{
+  for(const [width,height] of [[320,720],[390,844],[1440,900]]){
+    let mode="failed",calls=0;
+    const {context,page}=await pageForViewport(width,height,true,async page=>{
+      await page.route(url=>["/api/admin/group/detail/2","/api/admin/group/members"].includes(url.pathname),route=>{
+        calls++;
+        if(new URL(route.request().url()).pathname.endsWith("/detail/2"))return route.continue();
+        if(mode==="failed")return route.fulfill({status:503,json:{code:101,message:"Synthetic private diagnostic"}});
+        const data=mode==="empty"?{user_ids:[],users:[]}:{user_ids:[17],users:[{id:17,username:"synthetic_member",nickname:"合成成员"}]};
+        return route.fulfill({json:{code:0,data}});
+      });
+    });
+    try{
+      if(width<600)await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav.side-scroll button[data-view="users"]').click();
+      await page.locator('[data-action="entity-detail"][data-entity-type="user"]:visible').first().click();
+      const drawer=page.locator(".drawer"),group=drawer.locator('[data-action="entity-detail"][data-entity-type="group"][data-entity-id="2"]');
+      await drawer.getByText("名下设备",{exact:false}).waitFor();
+      await group.click();
+      await drawer.getByText("成员详情暂不可用。可关闭后重新打开查看。",{exact:true}).waitFor();
+      assert.equal(await drawer.getByText("没有关联成员。",{exact:true}).count(),0);
+      assert.doesNotMatch(await drawer.innerText(),/Synthetic private diagnostic/);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      assert.equal(await drawer.locator('[role=status]').evaluate(x=>x.scrollWidth<=x.clientWidth+1),true);
+      assert.equal(calls,2);
+      await page.waitForTimeout(350);
+      assert.equal(calls,2);
+      await drawer.locator('[data-action="entity-back"]').click();
+      await drawer.getByText("名下设备",{exact:false}).waitFor();
+      mode="empty";await group.click();
+      await drawer.getByText("没有关联成员。",{exact:true}).waitFor();
+      assert.equal(await drawer.getByText("0 人",{exact:true}).count(),1);
+      assert.equal(calls,4);
+      await drawer.locator('[data-action="entity-back"]').click();
+      mode="ok";await group.click();
+      await drawer.getByText("合成成员",{exact:true}).waitFor();
+      assert.equal(await drawer.getByText("1 人",{exact:true}).count(),1);
+      await page.waitForTimeout(350);
+      assert.equal(calls,6);
+      await drawer.locator('[data-action="entity-back"]').click();
+      await drawer.getByText("名下设备",{exact:false}).waitFor();
+    }finally{await context.close();}
+  }
+});
+
 test("ordinary log default and keyboard sorting compose with date and pagination at three widths",async()=>{
   for(const [width,height] of [[320,720],[390,844],[1440,900]]){
     const queries=[];
