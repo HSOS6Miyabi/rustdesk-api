@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"io"
 	"net/http/httptest"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -192,5 +195,62 @@ func TestRuntimeTimescalePersonalTagAuditAtomic(t *testing.T) {
 	if list.Code != 200 || env.Code != 0 || env.Data.Total != 3 || len(env.Data.List) != 3 || env.Data.List[0].Id != rows[3].Id || env.Data.List[1].Id != rows[2].Id || env.Data.List[2].Id != rows[0].Id {
 		t.Fatal("real date/user/method audit list changed")
 	}
+	// Cross-product fixture: export the exact canonical outcomes written above,
+	// using the real ordinary administrator CSV handler and a synthetic recorder.
+	// Operation exports support date and exclusive ID filters, not user/action
+	// filters from the separate operations list. No production auth is altered.
+	router.GET("/fixture/operations-export", (&admin.AuditManagement{}).Export)
+	export := func(fromDate, toDate, cursor string) [][]string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		path := "/fixture/operations-export?kind=audit_operation&from_date=" + fromDate + "&to_date=" + toDate
+		if cursor != "" {
+			path += "&from_id=" + cursor
+		}
+		router.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/csv") {
+			t.Fatal("ordinary operation export did not return CSV")
+		}
+		csvRows, err := csv.NewReader(rec.Body).ReadAll()
+		must(err)
+		header := []string{"id", "user_id", "account", "method", "path", "client_ip", "user_agent", "http_status", "success", "created_at"}
+		if len(csvRows) == 0 || !reflect.DeepEqual(csvRows[0], header) {
+			t.Fatal("ordinary operation export columns changed")
+		}
+		return csvRows[1:]
+	}
+	checkExport := func(got [][]string, indexes ...int) {
+		t.Helper()
+		if len(got) != len(indexes) {
+			t.Fatalf("operation export count: got %d, want %d", len(got), len(indexes))
+		}
+		for n, i := range indexes {
+			record, want := got[n], rows[i]
+			if record[0] != strconv.FormatUint(uint64(want.Id), 10) ||
+				record[1] != strconv.FormatUint(uint64(want.UserId), 10) ||
+				record[2] != want.Account || record[3] != want.Method || record[4] != want.Path ||
+				record[6] != want.UserAgent || record[7] != strconv.Itoa(want.HttpStatus) ||
+				record[8] != strconv.FormatBool(want.Success) ||
+				!strings.HasPrefix(record[9], time.Time(want.CreatedAt).Format("2006-01-02")) {
+				t.Fatalf("canonical audit export outcome mismatch at position %d", n)
+			}
+		}
+	}
+	firstCSV := export(from, to, "")
+	checkExport(firstCSV, 3, 2, 1, 0)
+	checkExport(export(from, to, strconv.FormatUint(uint64(rows[2].Id), 10)), 1, 0)
+	checkExport(export(from, to, strconv.FormatUint(uint64(rows[0].Id), 10)))
+	previousDay := time.Time(rows[0].CreatedAt).AddDate(0, 0, -1).Format("2006-01-02")
+	checkExport(export(previousDay, previousDay, ""))
+	if repeatedCSV := export(from, to, ""); !reflect.DeepEqual(repeatedCSV, firstCSV) {
+		t.Fatal("repeated ordinary export changed canonical outcomes")
+	}
+	var finalCount, finalSuccess int64
+	must(db.Model(&model.AuditOperation{}).Count(&finalCount).Error)
+	must(db.Model(&model.AuditOperation{}).Where("success = ?", true).Count(&finalSuccess).Error)
+	if finalCount != 4 || finalSuccess != 2 {
+		t.Fatal("ordinary export duplicated or lost canonical audit records")
+	}
+	t.Log("combined ordinary tag audit -> CSV: four exact canonical outcomes; exclusive middle cursor 2, final 0, outside date 0, repeat unchanged; exactly two successful and two failed rows")
 	t.Log("normal accepted route: same GORM transaction and one canonical audit INSERT; DB rejection rolled back tag and persisted one rejection; validation and non-adopted route preserved; four exact metadata outcomes")
 }
