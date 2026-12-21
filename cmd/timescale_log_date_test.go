@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/controller/admin"
 	"github.com/lejianwen/rustdesk-api/v2/internal/logrange"
 	"github.com/lejianwen/rustdesk-api/v2/model"
+	"github.com/lejianwen/rustdesk-api/v2/model/custom_types"
 	"github.com/lejianwen/rustdesk-api/v2/service"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
@@ -134,6 +137,7 @@ func TestRuntimeTimescaleLogDateRangeHTTPAndQueryCost(t *testing.T) {
 		float64(first.Microseconds())/1000, float64(warm[39].Microseconds())/1000, float64(warm[75].Microseconds())/1000,
 		statsAfter.Calls-statsBefore.Calls, statsAfter.Exec-statsBefore.Exec, statsAfter.Hit-statsBefore.Hit, statsAfter.Read-statsBefore.Read,
 		shape[0].Plan.NodeType, shape[0].Plan.SharedHit, shape[0].Plan.SharedRead)
+	t.Run("settings_cursor_same_day", func(st *testing.T) { testSettingsLogCursorNative(st, db) })
 }
 
 type auditLogQueryStats struct {
@@ -150,4 +154,111 @@ func nativeAuditLogStats(t *testing.T, db *gorm.DB) (result auditLogQueryStats) 
 		t.Fatal("isolated pg_stat_statements query failed")
 	}
 	return
+}
+
+// The existing disposable Timescale gate also verifies the small settings log
+// keyset dataset under its non-UTC PostgreSQL session; no production DB is used.
+func testSettingsLogCursorNative(t *testing.T, db *gorm.DB) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(db.AutoMigrate(&model.SystemSettingHistory{}, &model.PushEventOutbox{}, &model.NotificationEventOutbox{}))
+	from := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	to := from.AddDate(0, 0, 1)
+	mid := from.Add(12 * time.Hour)
+	bounds, err := logrange.Parse("2026-12-15", "2026-12-15")
+	must(err)
+	var wide uint64 = 9007199254741000
+	base := uint(wide)
+	if uint64(base) != wide {
+		base = 100
+	}
+	for i := uint(1); i <= 18; i++ {
+		when := mid
+		if i == 1 {
+			when = from
+		} else if i == 18 {
+			when = to.Add(-time.Second)
+		}
+		must(db.Create(&model.SystemSettingHistory{ID: base + i, ActorID: 1, SettingKey: "fixture", Storage: "application", ChangedAt: when}).Error)
+	}
+	for i, when := range []time.Time{from.Add(-time.Second), to} {
+		must(db.Create(&model.SystemSettingHistory{ID: base + 100 + uint(i), ActorID: 1, SettingKey: "outside", Storage: "application", ChangedAt: when}).Error)
+	}
+	for i := uint(1); i <= 33; i++ {
+		when := mid
+		if i == 1 {
+			when = from
+		} else if i == 33 {
+			when = to.Add(-time.Second)
+		}
+		row := model.PushEventOutbox{IdModel: model.IdModel{Id: base + i}, Status: "failed", Payload: "fixture private field", LastError: "synthetic", TimeModel: model.TimeModel{CreatedAt: custom_types.AutoTime(when)}}
+		must(db.Create(&row).Error)
+	}
+	must(db.Create(&model.PushEventOutbox{IdModel: model.IdModel{Id: base + 200}, Status: "pending", Payload: "fixture", TimeModel: model.TimeModel{CreatedAt: custom_types.AutoTime(mid)}}).Error)
+	for i, when := range []time.Time{from.Add(-time.Second), to} {
+		must(db.Create(&model.PushEventOutbox{IdModel: model.IdModel{Id: base + 210 + uint(i)}, Status: "failed", Payload: "outside", TimeModel: model.TimeModel{CreatedAt: custom_types.AutoTime(when)}}).Error)
+	}
+	for i := uint(1); i <= 2; i++ {
+		must(db.Create(&model.NotificationEventOutbox{IdModel: model.IdModel{Id: base + i}, Status: "failed", Event: "fixture", Reference: "fixture internal context", Description: "fixture internal context", TimeModel: model.TimeModel{CreatedAt: custom_types.AutoTime(mid)}}).Error)
+	}
+	ctx := context.Background()
+	full, err := service.ListSettingHistoryInRange(100, bounds)
+	must(err)
+	if len(full) != 18 {
+		t.Fatalf("existing stored date history range expected 18 got %d", len(full))
+	}
+	first, err := service.ListSettingHistoryCursor(ctx, logrange.CursorPage{Size: 15}, bounds)
+	must(err)
+	if first.Total != 18 || len(first.List) != 15 || !first.HasMore || first.NextBeforeID != strconv.FormatUint(uint64(base+4), 10) {
+		t.Fatalf("bad history page: %+v", first)
+	}
+	before, err := strconv.ParseUint(first.NextBeforeID, 10, 63)
+	must(err)
+	last, err := service.ListSettingHistoryCursor(ctx, logrange.CursorPage{Size: 15, BeforeID: before}, bounds)
+	must(err)
+	if last.Total != 18 || len(last.List) != 3 || last.HasMore || last.NextBeforeID != "" {
+		t.Fatalf("bad history last page: %+v", last)
+	}
+	for i, row := range append(first.List, last.List...) {
+		if row.ID != full[i].ID {
+			t.Fatalf("history cursor changed legacy order/coverage: %v", row.ID)
+		}
+	}
+	fullOut, err := service.FailedOutboxEntriesInRange("push", 100, bounds)
+	must(err)
+	legacy := fullOut.([]model.PushEventOutbox)
+	if len(legacy) != 33 {
+		t.Fatalf("legacy filtered outbox expected 33 got %d", len(legacy))
+	}
+	read := func(before uint64) service.SettingsLogCursorPage[model.PushEventOutbox] {
+		v, err := service.FailedOutboxEntriesCursor(ctx, "push", logrange.CursorPage{Size: 30, BeforeID: before}, bounds)
+		must(err)
+		return v.(service.SettingsLogCursorPage[model.PushEventOutbox])
+	}
+	a := read(0)
+	if a.Total != 33 || len(a.List) != 30 || !a.HasMore || a.NextBeforeID != strconv.FormatUint(uint64(base+4), 10) {
+		t.Fatalf("bad first outbox page: %+v", a)
+	}
+	before, err = strconv.ParseUint(a.NextBeforeID, 10, 63)
+	must(err)
+	b := read(before)
+	if b.Total != 33 || len(b.List) != 3 || b.HasMore || b.NextBeforeID != "" {
+		t.Fatalf("bad last outbox page: %+v", b)
+	}
+	for i, row := range append(a.List, b.List...) {
+		if row.Id != legacy[i].Id || row.Status != "failed" || row.Payload != "" {
+			t.Fatalf("outbox coverage or projection changed: %v", row.Id)
+		}
+	}
+	nv, err := service.FailedOutboxEntriesCursor(ctx, "notification", logrange.CursorPage{Size: 30}, bounds)
+	must(err)
+	notification := nv.(service.SettingsLogCursorPage[model.NotificationEventOutbox])
+	if notification.Total != 2 || len(notification.List) != 2 || notification.List[0].Reference != "" || notification.List[0].Description != "" || notification.HasMore {
+		t.Fatalf("notification category bleed: %+v", notification)
+	}
+	t.Log("isolated native PostgreSQL: history 18 and failed outbox 33 same stored day fully traversed, exact total, stable order and string cursor, legacy range parity, no internal fields exposed")
 }

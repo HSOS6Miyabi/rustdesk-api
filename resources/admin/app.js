@@ -584,7 +584,7 @@
       Number(localStorage.getItem("rustdesk.console.page-size")):100,rows:[],total:0,loading:false,error:"",
     sort:{},logRanges:{},navScroll:0,navCollapsed:storedPreferences("rustdesk.console.nav-collapsed"),
     query:"",sourceType:"all",sourceId:"0",contacts:{outgoing:[],incoming:[]},
-    groups:[],sharedSourcesError:"",sharedSourcesLoading:false,referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverPendingCommand:"",serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeySort:"recent",passkeyDefaultName:"通行密钥",passkeyDraft:null,passkeyRename:null,passkeyRenameDraft:null,passkeyBusy:false,passkeysError:"",
+    groups:[],sharedSourcesError:"",sharedSourcesLoading:false,referenceNames:{},referenceLoaded:{},referenceRows:{},showAllColumns:{},tableWidths:storedPreferences("rustdesk.console.table-widths"),server:{},serverTab:"overview",serverCategory:"",serverResults:{},serverError:"",serverBusy:false,serverPendingCommand:"",serverResultPage:1,commands:[],commandSelected:"id-relay-read",commandOutput:"",pickerDialog:null,modal:null,mobile:false,metrics:null,settings:null,settingsOverview:null,settingsHistory:[],settingsFailed:[],settingsLogCursors:{settings:{stack:[""],total:null,next:""},settingsOutbox:{stack:[""],total:null,next:""}},settingsFailedCategory:"push",settingsSearch:"",settingsTab:"general",settingsCategory:"",retention:null,cleanupPreview:null,cleanupRequest:{kind:"all",mode:"retention",days:30},mail:null,notifications:null,pushChannels:[],pushEvents:[],pushHistory:[],pushTotal:0,pushEditing:null,pushStreamKeys:[],pushStreamSecret:"",geoLocations:{},devicePresence:{},deviceNames:{},clientProfiles:[],clientTasks:[],clientProfilesTotal:0,clientTasksTotal:0,clientProfilePageNo:1,clientTaskPageNo:1,clientEditing:null,mfa:null,emailVerification:null,passkeys:[],passkeySort:"recent",passkeyDefaultName:"通行密钥",passkeyDraft:null,passkeyRename:null,passkeyRenameDraft:null,passkeyBusy:false,passkeysError:"",
     options:{ops:[],need_captcha:false},captcha:null,config:{},
     theme:localStorage.getItem("rustdesk.console.theme")==="dark"?"dark":"light"
   };}
@@ -824,6 +824,30 @@
     return '<p class="settings-section-intro settings-preview-limit" role="status">按记录编号降序，最多显示 '+limit+' 条。'+
       (count>=limit?"已达到显示上限，可能还有其他匹配记录未显示。可缩小日期范围；同日超限仍会截断。":"")+'</p>';
   }
+  function resetSettingsLogCursor(key){state.settingsLogCursors[key]={stack:[""],total:null,next:""};}
+  function settingsLogCursorParams(key){
+    const query=new URLSearchParams(key==="settings"?{limit:settingsHistoryPreviewLimit,page_size:settingsHistoryPreviewLimit}:{category:state.settingsFailedCategory,page_size:settingsOutboxPreviewLimit});
+    const before=state.settingsLogCursors[key].stack.at(-1);if(before)query.set("before_id",before);
+    return addLogDates(query,key).toString();
+  }
+  function settingsLogCursorResult(key,data){
+    const current=state.settingsLogCursors[key];
+    const total=Number.isSafeInteger(data?.total)&&data.total>=0?data.total:null;
+    const cursor=data?.next_before_id;
+    const valid=typeof cursor==="string"&&/^[1-9][0-9]{0,18}$/.test(cursor)&&(cursor.length<19||cursor<="9223372036854775807");
+    return {...current,total,next:total!==null&&data.has_more===true&&valid&&!current.stack.includes(cursor)?cursor:""};
+  }
+  function settingsLogPageNote(key,count,limit){
+    const page=state.settingsLogCursors[key];
+    if(page.total===null)return settingsPreviewNote(count,limit);
+    const label=key==="settings"?"设置修改记录分页":"失败事件分页";
+    const button=(text,direction,disabled)=>'<button type="button" class="btn btn-sm" data-action="settings-log-page" data-key="'+key+'" data-direction="'+direction+'"'+(disabled?' disabled':'')+'>'+text+'</button>';
+    return '<p class="settings-section-intro" role="status">日期范围共 '+page.total+' 条 · 第 '+page.stack.length+' 批，本批显示 '+count+' 条</p>'+
+      '<div class="settings-outbox-actions" role="group" aria-label="'+label+'">'+button("上一批","previous",page.stack.length<=1)+button("下一批","next",!page.next)+'</div>';
+  }
+  function settingsLogEmptyText(key,fallback){
+    const p=state.settingsLogCursors[key];return p.total>0&&p.stack.length>1?"本批暂无记录，可返回上一批或调整日期范围。":fallback;
+  }
   function settingsPreviewLoading(){
     return '<p class="settings-section-intro settings-preview-loading" role="status">正在读取记录…</p>';
   }
@@ -836,7 +860,7 @@
     return {from_date:day(now-29*86400000),to_date:day(now)};
   }
   function logDateKeyInPage(key){return key===state.page||(state.page==="settings"&&key==="settingsOutbox");}
-  function logDatePageReset(key){if(key==="clientBuilder")state.clientTaskPageNo=1;else state.pageNo=1;}
+  function logDatePageReset(key){if(key==="clientBuilder")state.clientTaskPageNo=1;else state.pageNo=1;if(key==="settings"||key==="settingsOutbox")resetSettingsLogCursor(key);}
   function addLogDates(query,key){
     for(const [field,value] of Object.entries(dateBoundsForLog(key)))if(value)query.set(field,value);
     return query;
@@ -1589,10 +1613,10 @@
       }else if(k==="settings"){
         const [settings,overview,history,failed]=await Promise.all([
           request("/settings/effective"),request("/settings/overview"),
-          request("/settings/history?"+addLogDates(new URLSearchParams({limit:settingsHistoryPreviewLimit}),k).toString()),request("/settings/outbox?"+addLogDates(new URLSearchParams({category:state.settingsFailedCategory}),"settingsOutbox"))
+          request("/settings/history?"+settingsLogCursorParams("settings")),request("/settings/outbox?"+settingsLogCursorParams("settingsOutbox"))
         ]);
         next.settings=settings;next.settingsOverview=overview;
-        next.settingsHistory=history.list||[];next.settingsFailed=failed.list||[];
+        next.settingsHistory=history.list||[];next.settingsFailed=failed.list||[];next.settingsLogCursors={settings:settingsLogCursorResult("settings",history),settingsOutbox:settingsLogCursorResult("settingsOutbox",failed)};
       }else if(k==="server"){
         next.server=await request("/config/server");
       }else if(p.endpoint){
@@ -2991,11 +3015,11 @@
       '" data-action="settings-outbox-category" data-category="push">个人推送的失败事件</button>'+
       '<button type="button" class="btn btn-sm '+(state.settingsFailedCategory==="notification"?"btn-primary":"")+
       '" data-action="settings-outbox-category" data-category="notification">管理员邮件的失败事件</button></div>'+
-      logDateForm("settingsOutbox")+(state.loading?settingsPreviewLoading():settingsPreviewNote(state.settingsFailed.length,settingsOutboxPreviewLimit)+(failure?'<div class="settings-failed-list">'+failure+'</div>':'<p class="settings-section-intro">此类别暂无处理失败的事件。</p>'))+
+      logDateForm("settingsOutbox")+(state.loading?settingsPreviewLoading():settingsLogPageNote("settingsOutbox",state.settingsFailed.length,settingsOutboxPreviewLimit)+(failure?'<div class="settings-failed-list">'+failure+'</div>':'<p class="settings-section-intro">'+esc(settingsLogEmptyText("settingsOutbox","此类别暂无处理失败的事件。"))+'</p>'))+
       '</div></section>'+runtimeStatus;
     return pageHeading("设置中心","按类别管理各项配置，查看当前运行值、来源与修改记录。")+tabs+subTabs+
       (selected.key==="overview"?overview+
-        '<section class="panel settings-section settings-history"><div class="panel-header"><h2 class="panel-title">设置修改记录</h2></div>'+logDateForm("settings")+'<div class="settings-section-body">'+(state.loading?settingsPreviewLoading():settingsPreviewNote(state.settingsHistory.length,settingsHistoryPreviewLimit)+(history||'<p>此日期范围内没有设置修改记录。</p>'))+'</div></section>':
+        '<section class="panel settings-section settings-history"><div class="panel-header"><h2 class="panel-title">设置修改记录</h2></div>'+logDateForm("settings")+'<div class="settings-section-body">'+(state.loading?settingsPreviewLoading():settingsLogPageNote("settings",state.settingsHistory.length,settingsHistoryPreviewLimit)+(history||'<p>'+esc(settingsLogEmptyText("settings","此日期范围内没有设置修改记录。"))+'</p>'))+'</div></section>':
       catalog);
   }
   function renderPage(){
@@ -4347,9 +4371,16 @@
       }catch(e){toast(e.message,true);}
       return;
     }
+    if(a==="settings-log-page"){
+      const key=el.dataset.key;if(state.page!=="settings"||state.loading||!["settings","settingsOutbox"].includes(key))return;
+      const current=state.settingsLogCursors[key];
+      if(el.dataset.direction==="next"&&current.next&&!current.stack.includes(current.next))current.stack.push(current.next);
+      else if(el.dataset.direction==="previous"&&current.stack.length>1)current.stack.pop();else return;
+      current.next="";await load();return;
+    }
     if(a==="settings-outbox-category"){
       if(!["push","notification"].includes(el.dataset.category))return;
-      state.settingsFailedCategory=el.dataset.category;
+      if(state.settingsFailedCategory!==el.dataset.category)resetSettingsLogCursor("settingsOutbox");state.settingsFailedCategory=el.dataset.category;
       await load();
       return;
     }
@@ -4357,7 +4388,7 @@
       if(!window.confirm("确定重新处理此通知事件吗？"))return;
       try{await request("/settings/outbox/retry","POST",
         {category:el.dataset.category,id:Number(el.dataset.id)});
-        toast("已重新提交事件");await load();
+        toast("已重新提交事件");resetSettingsLogCursor("settingsOutbox");await load();
       }catch(e){toast(e.message,true);}
       return;
     }

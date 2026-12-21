@@ -3371,3 +3371,38 @@ test("log page-only keyword filter distinguishes match counts and empty date ran
     assert.doesNotMatch(app.root.innerHTML,/创建新的记录|本页无匹配记录/);
   }
 });
+test("settings date history cursors traverse same-day overflow independently",async()=>{
+  const history=Array.from({length:18},(_,i)=>({id:18-i,setting_key:"cursor_history_"+(18-i),changed_at:"2026-12-15 12:00:00",enabled:true,storage:"application"}));
+  const failed=Array.from({length:33},(_,i)=>({id:33-i,status:"failed",attempts:1,last_error:"fixture",created_at:"2026-12-15 12:00:00"}));
+  const app=createConsole(true,{}, {},{beforeRequest(route,_opts,url){
+    if(!["/settings/history","/settings/outbox"].includes(route))return;
+    const isHistory=route==="/settings/history",q=url.searchParams;
+    const rows=q.get("from_date")!=="2026-12-15"?[]:isHistory?history:q.get("category")==="push"?failed:failed.slice(0,2);
+    if(!q.has("page_size"))return {ok:true,status:200,async json(){return {code:0,data:{list:rows.slice(0,isHistory?Number(q.get("limit")):30)}};}};
+    const limit=Number(q.get("page_size")),before=q.get("before_id");
+    const remain=before?rows.filter(x=>x.id<Number(before)):rows;
+    const list=remain.slice(0,limit),has_more=remain.length>limit,next_before_id=has_more?String(list.at(-1).id):"";
+    return {ok:true,status:200,async json(){return {code:0,data:{list,total:rows.length,has_more,next_before_id}};}};
+  }});
+  await app.settle();
+  app.hooks.state.logRanges.settings={from_date:"2026-12-15",to_date:"2026-12-15"};
+  app.hooks.state.logRanges.settingsOutbox={from_date:"2026-12-15",to_date:"2026-12-15"};
+  await app.open("settings");
+  await app.events.click({target:{closest:()=>({dataset:{action:"settings-tab",tab:"overview"}})}});
+  const q=route=>new URLSearchParams(app.calls.filter(x=>x.endpoint===route).at(-1).query);
+  assert.equal(q("/settings/history").get("page_size"),"15");assert.equal(q("/settings/outbox").get("page_size"),"30");
+  assert.match(app.root.innerHTML,/日期范围共 18 条/);assert.match(app.root.innerHTML,/日期范围共 33 条/);
+  const firstHist=app.hooks.state.settingsHistory.map(x=>x.id),firstFail=app.hooks.state.settingsFailed.map(x=>x.id);
+  const nav=(key,direction)=>app.events.click({target:{closest:()=>({dataset:{action:"settings-log-page",key,direction}})}});
+  await nav("settings","next");assert.equal(q("/settings/history").get("before_id"),"4");assert.equal(q("/settings/outbox").has("before_id"),false);
+  assert.deepEqual([...firstHist,...app.hooks.state.settingsHistory.map(x=>x.id)],history.map(x=>x.id));
+  await nav("settingsOutbox","next");assert.equal(q("/settings/outbox").get("before_id"),"4");assert.equal(q("/settings/history").get("before_id"),"4");
+  assert.deepEqual([...firstFail,...app.hooks.state.settingsFailed.map(x=>x.id)],failed.map(x=>x.id));
+  let count=app.calls.length;await nav("settingsOutbox","next");assert.equal(app.calls.length,count,"last batch should not request another");
+  await nav("settings","previous");assert.equal(q("/settings/history").has("before_id"),false);assert.equal(q("/settings/outbox").get("before_id"),"4");
+  await app.events.click({target:{closest:()=>({dataset:{action:"settings-outbox-category",category:"notification"}})}});
+  assert.equal(q("/settings/outbox").get("category"),"notification");assert.equal(q("/settings/outbox").has("before_id"),false);assert.equal(app.hooks.state.settingsFailed.length,2);
+  await nav("settings","next");
+  await app.events.submit({target:{getAttribute:()=>"log-date-form",dataset:{logDateForm:"true",logKey:"settings"},elements:{from_date:{value:"2026-12-16"},to_date:{value:"2026-12-16"}}},preventDefault(){}});
+  assert.equal(q("/settings/history").has("before_id"),false);assert.equal(q("/settings/outbox").get("from_date"),"2026-12-15");assert.match(app.root.innerHTML,/日期范围共 0 条/);
+});
