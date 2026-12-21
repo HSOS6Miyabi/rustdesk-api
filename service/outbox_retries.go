@@ -74,16 +74,21 @@ type OutboxStatus struct {
     OldestPendingAt *time.Time `json:"oldest_pending_at"`
 }
 
+const outboxStatusSelect = "SELECT (?) AS pending, (?) AS failed, (?) AS oldest_pending_at"
+
+func outboxStatusSubqueries(table interface{}) []interface{} {
+    pending := DB.Model(table).Select("COUNT(*)").Where("status IN ?", []string{"pending", "retry"})
+    failed := DB.Model(table).Select("COUNT(*)").Where("status = ?", "failed")
+    oldest := DB.Model(table).Select("created_at").Where("status IN ? AND created_at IS NOT NULL", []string{"pending", "retry"}).Order("created_at ASC").Limit(1)
+    return []interface{}{pending, failed, oldest}
+}
+
 func ReadOutboxStatus(table interface{}) (OutboxStatus, error) {
+    // A single read snapshot keeps counts and the oldest pending event consistent.
+    // Separate subqueries preserve the existing filters and independent index plans.
     var stats OutboxStatus
-    if err := DB.Model(table).Where("status IN ?", []string{"pending", "retry"}).Count(&stats.Pending).Error; err != nil { return stats, err }
-    if err := DB.Model(table).Where("status = ?", "failed").Count(&stats.Failed).Error; err != nil { return stats, err }
-    if stats.Pending>0 {
-        var oldest struct {CreatedAt *time.Time `gorm:"column:created_at"`}
-        if err:=DB.Model(table).Select("created_at").Where("status IN ? AND created_at IS NOT NULL",[]string{"pending","retry"}).Order("created_at ASC").Limit(1).Scan(&oldest).Error;err!=nil{return stats,err}
-        stats.OldestPendingAt=oldest.CreatedAt
-    }
-    return stats,nil
+    err := DB.Raw(outboxStatusSelect, outboxStatusSubqueries(table)...).Scan(&stats).Error
+    return stats, err
 }
 
 func FailedOutboxEntries(category string, limit int) (interface{}, error) {
