@@ -1,0 +1,34 @@
+name: Independent native batch wake comparison
+on:
+  push:
+    branches: [dot/verify-rd79-batch-wake-6b103033]
+permissions:
+  contents: read
+jobs:
+  native-batch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Real isolated Timescale batch and commit wake comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid=""
+          cleanup() { if [[ -n "$cid" ]]; then docker rm -fv "$cid" >/dev/null; fi; }
+          trap cleanup EXIT
+          cid="$(docker run -d --cpus=4 --memory=8g -p 127.0.0.1::5432             -e POSTGRES_USER=rustdesk -e POSTGRES_DB=rustdesk_gate_batch_wake             -e POSTGRES_PASSWORD=synthetic-rd79-batch-fixture-only             timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0             -c shared_preload_libraries=timescaledb,pg_stat_statements)"
+          port="$(docker port "$cid" 5432/tcp | awk -F: '/^127[.]0[.]0[.]1:/ {print $2}')"
+          [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]
+          for attempt in {1..45}; do
+            if docker exec "$cid" pg_isready -U rustdesk -d rustdesk_gate_batch_wake >/dev/null; then break; fi
+            if [[ "$attempt" == 45 ]]; then exit 1; fi
+            sleep 1
+          done
+          docker exec "$cid" psql -U rustdesk -d rustdesk_gate_batch_wake -v ON_ERROR_STOP=1             -c 'CREATE EXTENSION IF NOT EXISTS timescaledb'             -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+          RUSTDESK_TEST_BATCH_WAKE_DSN="postgresql://rustdesk:synthetic-rd79-batch-fixture-only@127.0.0.1:$port/rustdesk_gate_batch_wake?sslmode=disable"             go test -mod=readonly ./service -run '^TestNativeBatchCommitWakeComparison$' -count=1 -v
