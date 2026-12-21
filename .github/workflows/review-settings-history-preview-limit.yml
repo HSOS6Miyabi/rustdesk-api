@@ -1,0 +1,32 @@
+name: Review settings history preview limits
+on:
+  push:
+    branches: ['review/settings-history-preview-limit']
+    paths:
+      - '.github/workflows/review-settings-history-preview-limit.yml'
+      - 'resources/admin/app.js'
+      - 'resources/admin/app.test.cjs'
+      - 'resources/admin/browser.e2e.cjs'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check resources/admin/app.js
+          node --test resources/admin/app.test.cjs
+      - name: Install existing browser test framework
+        run: |
+          npm --prefix resources/admin install --no-save --no-package-lock --no-audit --no-fund playwright@1.56.0
+          bash scripts/ci_ubuntu_apt.sh resources/admin/node_modules/.bin/playwright install-deps chromium
+          PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=120000 resources/admin/node_modules/.bin/playwright install chromium
+      - name: Verify ordinary same-day bounded history previews at three widths
+        run: node --test --test-name-pattern='settings bounded same-day previews' resources/admin/browser.e2e.cjs
