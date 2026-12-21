@@ -4254,6 +4254,7 @@ test("settings bounded same-day previews state their caps without changing exist
         const response=page.waitForResponse(r=>new URL(r.url()).pathname===paths[2]);
         await form.getByRole("button",{name:"应用日期",exact:true}).click();
         await response;
+        await notes.first().waitFor();
       }
       assert.equal(calls.length,12);
       assert.match(await notes.filter({hasText:"最多显示 15 条"}).innerText(),/已达到显示上限/);
@@ -4282,5 +4283,60 @@ test("settings bounded same-day previews state their caps without changing exist
       assert.equal(calls.length,20);
       assert.equal(await page.locator(".settings-failed-list .status-row").count(),2);
     }finally{await context.close();}
+  }
+});
+
+test("settings preview loading hides unconfirmed rows and limits during ordinary delayed reads",async()=>{
+  const histories=Array.from({length:15},(_,i)=>({id:15-i,setting_key:"synthetic_setting_"+i,storage:"application",enabled:true}));
+  const push=Array.from({length:30},(_,i)=>({id:30-i,status:"failed",last_error:"synthetic push event"}));
+  const paths=["/api/admin/settings/effective","/api/admin/settings/overview","/api/admin/settings/history","/api/admin/settings/outbox"];
+  for(const [width,height] of [[320,720],[390,844],[1440,900]]){
+    const held=[],calls=[],mutations=[];let empty=false,fail=false;
+    const {context,page}=await pageForViewport(width,height,true,async page=>{
+      await page.route(url=>url.pathname==="/api/admin/settings/outbox/retry",route=>{mutations.push(route.request().method());return route.abort();});
+      await page.route(url=>paths.includes(url.pathname),async route=>{
+        const u=new URL(route.request().url());calls.push({path:u.pathname,q:u.searchParams,method:route.request().method()});
+        if(u.pathname===paths[0])return route.continue();
+        if(u.pathname===paths[1])return route.fulfill({json:{code:0,data:{summary:{},outbox:{push:{pending:0,failed:30},notification:{pending:0,failed:1}}}}});
+        await new Promise(resolve=>held.push(resolve));
+        if(fail)return route.fulfill({json:{code:101,message:"synthetic status unavailable"}});
+        const list=empty?[]:u.pathname===paths[2]?histories:u.searchParams.get("category")==="push"?push:[{id:65,status:"failed",last_error:"synthetic email event"}];
+        return route.fulfill({json:{code:0,data:{list}}});
+      });
+    });
+    const release=()=>held.splice(0).forEach(resolve=>resolve());
+    const pending=async()=>{
+      await page.locator('.settings-preview-loading').first().waitFor();
+      assert.equal(await page.locator('.settings-preview-loading').count(),2);
+      for(const selector of ['.settings-preview-limit','.settings-history .status-row','.settings-failed-list .status-row','[data-action="settings-outbox-retry"]'])assert.equal(await page.locator(selector).count(),0,selector);
+      assert.equal(await page.getByText('此日期范围内没有设置修改记录。',{exact:true}).count(),0);
+      assert.equal(await page.getByText('此类别暂无处理失败的事件。',{exact:true}).count(),0);
+      const geometry=await page.evaluate(()=>({doc:document.documentElement.scrollWidth,loaders:[...document.querySelectorAll('.settings-preview-loading')].map(x=>({left:x.getBoundingClientRect().left,right:x.getBoundingClientRect().right,scroll:x.scrollWidth,client:x.clientWidth}))}));
+      assert.equal(geometry.doc,width);assert.ok(geometry.loaders.length===2&&geometry.loaders.every(r=>r.left>=0&&r.right<=width+1&&r.scroll<=r.client+1),JSON.stringify(geometry));
+      // Wait for both intentionally-held reads to reach the fixture without sending another request.
+      for(let i=0;i<60&&held.length!==2;i++)await new Promise(resolve=>setTimeout(resolve,20));assert.equal(held.length,2);
+    };
+    try{
+      if(width<600)await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav.side-scroll button[data-view="settings"]').click();
+      await page.locator('button[data-action="settings-tab"][data-tab="overview"]').click();
+      await pending();release();await page.locator('.settings-preview-limit').first().waitFor();
+      assert.equal(await page.locator('.settings-history .status-row').count(),15);assert.equal(await page.locator('.settings-failed-list .status-row').count(),30);
+      for(const key of ["settings","settingsOutbox"]){
+        const form=page.locator('[data-log-date-form][data-log-key="'+key+'"]');
+        await form.locator('[name="from_date"]').fill('2026-12-15');await form.locator('[name="to_date"]').fill('2026-12-15');
+        await form.getByRole('button',{name:'应用日期',exact:true}).click();await pending();release();await page.locator('.settings-preview-limit').first().waitFor();
+      }
+      await page.locator('[data-action="settings-outbox-category"][data-category="notification"]').click();await pending();release();await page.getByText('synthetic email event',{exact:false}).waitFor();
+      assert.equal(await page.locator('.settings-failed-list .status-row').count(),1);assert.equal(await page.locator('.settings-preview-limit').filter({hasText:'已达到显示上限'}).count(),1);
+      empty=true;await page.locator('button[data-action="refresh"]').first().click();await pending();release();await page.getByText('此类别暂无处理失败的事件。',{exact:true}).waitFor();assert.equal(await page.getByText('此日期范围内没有设置修改记录。',{exact:true}).count(),1);assert.equal(await page.locator('.settings-preview-limit').filter({hasText:'已达到显示上限'}).count(),0);
+      fail=true;await page.locator('button[data-action="refresh"]').first().click();await pending();release();await page.getByText('读取数据失败',{exact:true}).waitFor();assert.equal(await page.locator('.settings-preview-limit').count(),0);assert.equal(await page.locator('[data-action="settings-outbox-retry"]').count(),0);
+      empty=false;fail=false;await page.getByRole('button',{name:'重试',exact:true}).click();await pending();release();await page.getByText('synthetic email event',{exact:false}).waitFor();
+      assert.equal(calls.length,28);assert.ok(calls.every(c=>c.method==='GET'));assert.deepEqual(mutations,[]);
+      for(const path of paths.slice(2)){
+        const q=calls.filter(c=>c.path===path).at(-1).q;assert.equal(q.get('from_date'),'2026-12-15');assert.equal(q.get('to_date'),'2026-12-15');assert.equal(q.get(path===paths[2]?'limit':'category'),path===paths[2]?'15':'notification');
+      }
+      await page.waitForTimeout(350);assert.equal(calls.length,28);assert.deepEqual(mutations,[]);
+    }finally{release();await context.close();}
   }
 });

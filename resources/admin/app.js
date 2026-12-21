@@ -823,6 +823,9 @@
     return '<p class="settings-section-intro settings-preview-limit" role="status">按记录编号降序，最多显示 '+limit+' 条。'+
       (count>=limit?"已达到显示上限，可能还有其他匹配记录未显示。可缩小日期范围；同日超限仍会截断。":"")+'</p>';
   }
+  function settingsPreviewLoading(){
+    return '<p class="settings-section-intro settings-preview-loading" role="status">正在读取记录…</p>';
+  }
   function dateBoundsForLog(key){
     if(!dateFilteredLogs.has(key))return {};
     if(Object.hasOwn(state.logRanges,key))return state.logRanges[key];
@@ -2932,11 +2935,11 @@
       '" data-action="settings-outbox-category" data-category="push">个人推送的失败事件</button>'+
       '<button type="button" class="btn btn-sm '+(state.settingsFailedCategory==="notification"?"btn-primary":"")+
       '" data-action="settings-outbox-category" data-category="notification">管理员邮件的失败事件</button></div>'+
-      logDateForm("settingsOutbox")+settingsPreviewNote(state.settingsFailed.length,settingsOutboxPreviewLimit)+(failure?'<div class="settings-failed-list">'+failure+'</div>':'<p class="settings-section-intro">此类别暂无处理失败的事件。</p>')+
+      logDateForm("settingsOutbox")+(state.loading?settingsPreviewLoading():settingsPreviewNote(state.settingsFailed.length,settingsOutboxPreviewLimit)+(failure?'<div class="settings-failed-list">'+failure+'</div>':'<p class="settings-section-intro">此类别暂无处理失败的事件。</p>'))+
       '</div></section>'+runtimeStatus;
     return pageHeading("设置中心","按类别管理各项配置，查看当前运行值、来源与修改记录。")+tabs+subTabs+
       (selected.key==="overview"?overview+
-        '<section class="panel settings-section settings-history"><div class="panel-header"><h2 class="panel-title">设置修改记录</h2></div>'+logDateForm("settings")+'<div class="settings-section-body">'+settingsPreviewNote(state.settingsHistory.length,settingsHistoryPreviewLimit)+(history||'<p>此日期范围内没有设置修改记录。</p>')+'</div></section>':
+        '<section class="panel settings-section settings-history"><div class="panel-header"><h2 class="panel-title">设置修改记录</h2></div>'+logDateForm("settings")+'<div class="settings-section-body">'+(state.loading?settingsPreviewLoading():settingsPreviewNote(state.settingsHistory.length,settingsHistoryPreviewLimit)+(history||'<p>此日期范围内没有设置修改记录。</p>'))+'</div></section>':
       catalog);
   }
   function renderPage(){
