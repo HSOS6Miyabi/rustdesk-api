@@ -3873,7 +3873,22 @@ test("operation messages stay inside login forms without covering retry controls
         const r=button.getBoundingClientRect(),m=messages.getBoundingClientRect();
         return r.top>=0&&r.bottom<=innerHeight&&m.top>=0&&m.bottom<=innerHeight;
       },null,{timeout:5000});
-      await assertMessageRegionAndButton(page,region,submit);
+      // Read both rectangles and pointer hit from a single layout frame. Separate
+      // boundingBox calls can sample different positions during mobile scrolling.
+      const geometry=await page.evaluate(()=>{
+        const button=document.querySelector("#login-form .login-submit");
+        const messages=document.querySelector("#login-form > .toast-wrap");
+        if(!button||!messages)return null;
+        const r=button.getBoundingClientRect(),m=messages.getBoundingClientRect();
+        const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+        return {message:{x:m.x,y:m.y,width:m.width,height:m.height},control:{x:r.x,y:r.y,width:r.width,height:r.height},
+          overlapX:Math.min(m.right,r.right)-Math.max(m.left,r.left),
+          overlapY:Math.min(m.bottom,r.bottom)-Math.max(m.top,r.top),hit:!!hit&&button.contains(hit)};
+      });
+      assert.ok(geometry&&geometry.message.width>0&&geometry.message.height>0&&geometry.control.width>0&&geometry.control.height>0,
+        "message and operation button must be visible");
+      assert.ok(geometry.overlapX<=0||geometry.overlapY<=0,JSON.stringify(geometry));
+      assert.equal(geometry.hit,true,"operation button must receive pointer events");
       assert.equal(await page.locator("#username").inputValue(),"test-user");
       assert.equal(await page.locator("#password").inputValue(),"test-password");
       await submit.click();
@@ -4011,5 +4026,40 @@ test("log dates combine with current filters and stay usable on desktop and phon
       assert.equal(await page.locator("#audit-filter-from_date").inputValue(),"2024-03-01");
       assert.equal(await page.locator("#audit-filter-to_date").inputValue(),"2024-03-19");
     }finally{await context.close();}
+  }
+});
+
+test("overview distinguishes partial reads and retries only on demand at three widths",async()=>{
+  for(const admin of [true,false]){
+    for(const [width,height] of [[320,720],[390,844],[1440,900]]){
+      const paths=admin?["/api/admin/peer/list","/api/admin/user/list","/api/admin/group/list"]:["/api/admin/my/peer/list","/api/admin/my/address_book/list","/api/admin/contact/list"];
+      let failing=true,calls=0;
+      const {context,page}=await pageForViewport(width,height,admin,async page=>{
+        for(const [index,endpoint] of paths.entries())await page.route(url=>url.pathname===endpoint,route=>{
+          calls++;
+          if(failing&&index!==1)return route.fulfill({status:503,json:{code:101,message:"Synthetic internal details"}});
+          const data=index===0?{list:[],total:0}:index===1?{list:[],total:7}:admin?{list:[],total:3}:{incoming:[{user_id:1}],outgoing:[{user_id:1},{user_id:2}]};
+          return route.fulfill({json:{code:0,data}});
+        });
+      });
+      try{
+        await page.getByText("设备读取失败，请手动重试。",{exact:true}).waitFor();
+        assert.equal(await page.getByText("暂无设备",{exact:true}).count(),0);
+        assert.deepEqual(await page.locator(".metric-value").allTextContents().then(values=>values.slice(0,3)),["读取失败","7","读取失败"]);
+        assert.doesNotMatch(await page.locator(".content").innerText(),/Synthetic internal details/);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+        assert.equal(await page.evaluate(()=>[...document.querySelectorAll(".metric-value")].every(el=>el.scrollWidth<=el.clientWidth+1)),true);
+        assert.equal(calls,3);
+        await page.waitForTimeout(350);
+        assert.equal(calls,3);
+        failing=false;
+        await page.getByRole("button",{name:"重试",exact:true}).click();
+        await page.getByText("暂无设备",{exact:true}).waitFor();
+        assert.deepEqual(await page.locator(".metric-value").allTextContents().then(values=>values.slice(0,3)),["0","7",admin?"3":"2"]);
+        assert.equal(await page.getByRole("button",{name:"重试",exact:true}).count(),0);
+        await page.waitForTimeout(350);
+        assert.equal(calls,6);
+      }finally{await context.close();}
+    }
   }
 });
