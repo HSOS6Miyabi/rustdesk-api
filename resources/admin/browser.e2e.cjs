@@ -4224,3 +4224,63 @@ test("ordinary log default and keyboard sorting compose with date and pagination
     }finally{await context.close();}
   }
 });
+
+test("settings bounded same-day previews state their caps without changing existing refreshes",async()=>{
+  const histories=Array.from({length:18},(_,i)=>({id:18-i,setting_key:"synthetic_setting_"+(18-i),storage:"application",enabled:true,changed_at:"2026-12-15 12:00:00"}));
+  const failures=Array.from({length:33},(_,i)=>({id:33-i,status:"failed",attempts:1,last_error:"synthetic failure",created_at:"2026-12-15 12:00:00"}));
+  const paths=["/api/admin/settings/effective","/api/admin/settings/overview","/api/admin/settings/history","/api/admin/settings/outbox"];
+  for(const [width,height] of [[320,720],[390,844],[1440,900]]){
+    const calls=[];
+    const {context,page}=await pageForViewport(width,height,true,async page=>{
+      await page.route(url=>paths.includes(url.pathname),route=>{
+        const u=new URL(route.request().url());calls.push({path:u.pathname,q:u.searchParams});
+        if(u.pathname===paths[0])return route.continue();
+        const data=u.pathname===paths[1]?{summary:{},outbox:{push:{pending:0,failed:33},notification:{pending:0,failed:2}}}:u.pathname===paths[2]?{list:histories.slice(0,Number(u.searchParams.get("limit")))}:{list:failures.slice(0,u.searchParams.get("category")==="push"?30:2)};
+        return route.fulfill({json:{code:0,data}});
+      });
+    });
+    try{
+      if(width<600)await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav.side-scroll button[data-view="settings"]').click();
+      await page.locator('button[data-action="settings-tab"][data-tab="overview"]').click();
+      const notes=page.locator(".settings-preview-limit");
+      await notes.first().waitFor();
+      assert.equal(await notes.count(),2);
+      assert.equal(calls.length,4);
+      for(const key of ["settings","settingsOutbox"]){
+        const form=page.locator('[data-log-date-form][data-log-key="'+key+'"]');
+        await form.locator('[name="from_date"]').fill("2026-12-15");
+        await form.locator('[name="to_date"]').fill("2026-12-15");
+        const response=page.waitForResponse(r=>new URL(r.url()).pathname===paths[2]);
+        await form.getByRole("button",{name:"应用日期",exact:true}).click();
+        await response;
+      }
+      assert.equal(calls.length,12);
+      assert.match(await notes.filter({hasText:"最多显示 15 条"}).innerText(),/已达到显示上限/);
+      assert.match(await notes.filter({hasText:"最多显示 30 条"}).innerText(),/已达到显示上限/);
+      assert.equal(await page.locator(".settings-history .status-row").count(),15);
+      assert.equal(await page.locator(".settings-failed-list .status-row").count(),30);
+      const geometry=await page.evaluate(()=>({doc:document.documentElement.scrollWidth,notes:[...document.querySelectorAll(".settings-preview-limit")].map(el=>({left:el.getBoundingClientRect().left,right:el.getBoundingClientRect().right,scroll:el.scrollWidth,client:el.clientWidth}))}));
+      assert.equal(geometry.doc,width,JSON.stringify(geometry));
+      assert.ok(geometry.notes.length===2&&geometry.notes.every(r=>r.left>=0&&r.right<=width+1&&r.scroll<=r.client+1),JSON.stringify(geometry));
+      await page.waitForTimeout(350);
+      assert.equal(calls.length,12);
+      await page.locator('[data-action="settings-outbox-category"][data-category="notification"]').click();
+      await page.waitForFunction(()=>document.querySelectorAll(".settings-failed-list .status-row").length===2);
+      assert.equal(calls.length,16);
+      assert.doesNotMatch(await notes.filter({hasText:"最多显示 30 条"}).innerText(),/已达到显示上限/);
+      assert.match(await notes.filter({hasText:"最多显示 15 条"}).innerText(),/已达到显示上限/);
+      for(const path of paths.slice(2)){
+        const q=calls.filter(x=>x.path===path).at(-1).q;
+        assert.equal(q.get("from_date"),"2026-12-15");
+        assert.equal(q.get("to_date"),"2026-12-15");
+        if(path===paths[2])assert.equal(q.get("limit"),"15");
+        else{assert.equal(q.get("category"),"notification");assert.equal(q.has("limit"),false);}
+      }
+      await page.locator('button[data-action="refresh"]').first().click();
+      await page.waitForTimeout(350);
+      assert.equal(calls.length,20);
+      assert.equal(await page.locator(".settings-failed-list .status-row").count(),2);
+    }finally{await context.close();}
+  }
+});

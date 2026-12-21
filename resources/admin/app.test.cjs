@@ -3218,3 +3218,44 @@ test("ordinary log default mobile and desktop order reflect descending server ro
   assert.equal(new URLSearchParams(disconnects().at(-1).query).get("sort_by"),"created_at");
   assert.doesNotMatch(app.root.innerHTML,/data-action="mobile-sort-dir" disabled/);
 });
+test("settings historical previews explicitly disclose bounded limits while retaining dates and category",async()=>{
+  const histories=Array.from({length:18},(_,i)=>({id:18-i,setting_key:"synthetic_setting_"+(18-i),storage:"application",enabled:true,changed_at:"2026-12-15 12:00:00"}));
+  const failures=Array.from({length:33},(_,i)=>({id:33-i,status:"failed",attempts:1,last_error:"synthetic",created_at:"2026-12-15 12:00:00"}));
+  const app=createConsole(true,{}, {},{beforeRequest(route,_opts,url){
+    let list=null;
+    if(route==="/settings/history")list=url.searchParams.get("from_date")==="2026-12-15"?histories.slice(0,Number(url.searchParams.get("limit"))):[];
+    if(route==="/settings/outbox")list=url.searchParams.get("from_date")==="2026-12-15"?(url.searchParams.get("category")==="push"?failures.slice(0,30):failures.slice(0,2)):[];
+    if(list)return {ok:true,status:200,async json(){return {code:0,data:{list}};}};
+  }});
+  await app.settle();
+  app.hooks.state.logRanges.settings={from_date:"2026-12-15",to_date:"2026-12-15"};
+  app.hooks.state.logRanges.settingsOutbox={from_date:"2026-12-15",to_date:"2026-12-15"};
+  const tracked=()=>app.calls.filter(x=>["/settings/effective","/settings/overview","/settings/history","/settings/outbox"].includes(x.endpoint));
+  const before=tracked().length;
+  await app.open("settings");
+  assert.equal(tracked().length,before+4);
+  await app.events.click({target:{closest:()=>({dataset:{action:"settings-tab",tab:"overview"}})}});
+  assert.equal(tracked().length,before+4);
+  assert.match(app.root.innerHTML,/最多显示 15 条/);
+  assert.match(app.root.innerHTML,/最多显示 30 条/);
+  assert.equal((app.root.innerHTML.match(/已达到显示上限/g)||[]).length,2);
+  assert.equal(app.hooks.state.settingsHistory.length,15);
+  assert.equal(app.hooks.state.settingsFailed.length,30);
+  assert.doesNotMatch(app.root.innerHTML,/>synthetic_setting_3<|事件 #3<\/strong>/);
+  await app.settle();await app.settle();assert.equal(tracked().length,before+4);
+  await app.events.click({target:{closest:()=>({dataset:{action:"settings-outbox-category",category:"notification"}})}});
+  assert.equal(tracked().length,before+8);
+  assert.equal(app.hooks.state.settingsFailed.length,2);
+  assert.match(app.root.innerHTML,/最多显示 30 条/);
+  assert.equal((app.root.innerHTML.match(/已达到显示上限/g)||[]).length,1);
+  const latest=tracked().slice(-4);
+  const historyQuery=new URLSearchParams(latest.find(x=>x.endpoint==="/settings/history").query);
+  const outboxQuery=new URLSearchParams(latest.find(x=>x.endpoint==="/settings/outbox").query);
+  assert.equal(historyQuery.get("limit"),"15");
+  assert.equal(outboxQuery.get("category"),"notification");
+  for(const q of [historyQuery,outboxQuery]){assert.equal(q.get("from_date"),"2026-12-15");assert.equal(q.get("to_date"),"2026-12-15");}
+  await app.hooks.load();
+  assert.equal(tracked().length,before+12);
+  assert.equal(app.hooks.state.settingsFailed.length,2);
+  assert.equal((app.root.innerHTML.match(/已达到显示上限/g)||[]).length,1);
+});
