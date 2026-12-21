@@ -1,0 +1,32 @@
+name: Review overview partial reads
+on:
+  push:
+    branches: ['review/overview-partial-read-state']
+    paths:
+      - '.github/workflows/review-overview-partial-read-state.yml'
+      - 'resources/admin/app.js'
+      - 'resources/admin/app.test.cjs'
+      - 'resources/admin/browser.e2e.cjs'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check resources/admin/app.js
+          node --test resources/admin/app.test.cjs
+      - name: Install existing browser test framework
+        run: |
+          npm --prefix resources/admin install --no-save --no-package-lock --no-audit --no-fund playwright@1.56.0
+          bash scripts/ci_ubuntu_apt.sh resources/admin/node_modules/.bin/playwright install-deps chromium
+          PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=120000 resources/admin/node_modules/.bin/playwright install chromium
+      - name: Check ordinary partial reads and manual retry at three widths
+        run: node --test --test-name-pattern='overview distinguishes partial reads' resources/admin/browser.e2e.cjs

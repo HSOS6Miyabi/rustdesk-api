@@ -4013,3 +4013,38 @@ test("log dates combine with current filters and stay usable on desktop and phon
     }finally{await context.close();}
   }
 });
+
+test("overview distinguishes partial reads and retries only on demand at three widths",async()=>{
+  for(const admin of [true,false]){
+    for(const [width,height] of [[320,720],[390,844],[1440,900]]){
+      const paths=admin?["/api/admin/peer/list","/api/admin/user/list","/api/admin/group/list"]:["/api/admin/my/peer/list","/api/admin/my/address_book/list","/api/admin/contact/list"];
+      let failing=true,calls=0;
+      const {context,page}=await pageForViewport(width,height,admin,async page=>{
+        for(const [index,endpoint] of paths.entries())await page.route(url=>url.pathname===endpoint,route=>{
+          calls++;
+          if(failing&&index!==1)return route.fulfill({status:503,json:{code:101,message:"Synthetic internal details"}});
+          const data=index===0?{list:[],total:0}:index===1?{list:[],total:7}:admin?{list:[],total:3}:{incoming:[{user_id:1}],outgoing:[{user_id:1},{user_id:2}]};
+          return route.fulfill({json:{code:0,data}});
+        });
+      });
+      try{
+        await page.getByText("设备读取失败，请手动重试。",{exact:true}).waitFor();
+        assert.equal(await page.getByText("暂无设备",{exact:true}).count(),0);
+        assert.deepEqual(await page.locator(".metric-value").allTextContents().then(values=>values.slice(0,3)),["读取失败","7","读取失败"]);
+        assert.doesNotMatch(await page.locator(".content").innerText(),/Synthetic internal details/);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+        assert.equal(await page.evaluate(()=>[...document.querySelectorAll(".metric-value")].every(el=>el.scrollWidth<=el.clientWidth+1)),true);
+        assert.equal(calls,3);
+        await page.waitForTimeout(350);
+        assert.equal(calls,3);
+        failing=false;
+        await page.getByRole("button",{name:"重试",exact:true}).click();
+        await page.getByText("暂无设备",{exact:true}).waitFor();
+        assert.deepEqual(await page.locator(".metric-value").allTextContents().then(values=>values.slice(0,3)),["0","7",admin?"3":"2"]);
+        assert.equal(await page.getByRole("button",{name:"重试",exact:true}).count(),0);
+        await page.waitForTimeout(350);
+        assert.equal(calls,6);
+      }finally{await context.close();}
+    }
+  }
+});

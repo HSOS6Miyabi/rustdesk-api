@@ -1455,7 +1455,7 @@
         const contacts=val(2);
         const people=out[2].status==="fulfilled"&&!state.isAdmin?
           new Set([...(contacts.incoming||[]),...(contacts.outgoing||[])].map(user=>user.user_id)).size:undefined;
-        next.metrics={devices:val(0).total,users:val(1).total,groups:state.isAdmin?val(2).total:people,recent:val(0).list||[]};
+        next.metrics={devices:val(0).total,users:val(1).total,groups:state.isAdmin?val(2).total:people,recent:val(0).list||[],failed:{devices:out[0].status==="rejected",users:out[1].status==="rejected",groups:out[2].status==="rejected"}};
       }else if(k==="contacts"){
         next.contacts=await request("/contact/list");
       }else if(k==="shared"){
@@ -1572,10 +1572,15 @@
     const m=state.metrics||{};
     const shortcuts=["mydevices","shared","contacts",state.isAdmin?"devices":"mygroups"];
     const quick=shortcuts.map(k=>'<button type="button" data-view="'+k+'" class="quick-card"><span class="quick-icon">'+icon(pages[k].icon,21)+'</span><strong class="quick-label">'+esc(pages[k].name)+'</strong><span class="quick-arrow">'+icon("arrow",17)+'</span></button>').join("");
+    const failed=m.failed||{};
+    const hasFailure=Object.values(failed).some(Boolean);
+    const reading=state.loading||state.metrics===null;
+    const value=key=>reading?"…":failed[key]?"读取失败":m[key];
     const recent=(m.recent||[]).map(x=>'<div class="status-row recent-device-row"><div class="recent-device-identity">'+entityLink("device",x.id,[x.alias,x.hostname].map(v=>String(v||"").trim()).find(v=>v&&v!==x.id)||"未设置设备名称",true,x.id)+'</div><span class="pill muted recent-device-time">'+date(x.last_online_time)+'</span></div>').join("")||'<div class="empty">暂无设备</div>';
-    return pageHeading("控制台概览","一个统一的空间，用于管理远程设备与共享关系。")+
-      '<div class="metric-grid">'+metric("设备数量",state.loading?"…":m.devices,"monitor")+metric(state.isAdmin?"用户数量":"地址簿条目",state.loading?"…":m.users,"users")+metric(state.isAdmin?"用户分组":"联系人数量",state.loading?"…":m.groups,"layers")+metric("当前账户",state.user.username,"shield",userAvatar(state.user.id||state.user.username,state.user.username,"",{url:state.user.avatar,byName:!state.user.id}))+'</div>'+
-      '<div class="two-cols"><section class="panel"><div class="panel-header"><div><h2 class="panel-title">快速访问</h2><p class="panel-sub">常用管理功能</p></div></div><div class="quick-grid">'+quick+'</div></section><section class="panel"><div class="panel-header"><div><h2 class="panel-title">最近出现的设备</h2><p class="panel-sub">按最后活动时间显示</p></div><button data-view="'+(state.isAdmin?"devices":"mydevices")+'" class="btn btn-sm">查看全部</button></div><div class="tips">'+recent+'</div></section></div>';
+    const recentStatus=reading?'<div class="empty" role="status">正在读取设备…</div>':failed.devices?'<div class="empty" role="status">设备读取失败，请手动重试。</div>':recent;
+    return pageHeading("控制台概览","一个统一的空间，用于管理远程设备与共享关系。",hasFailure&&!reading?button("重试","refresh",true):"")+
+      '<div class="metric-grid">'+metric("设备数量",value("devices"),"monitor")+metric(state.isAdmin?"用户数量":"地址簿条目",value("users"),"users")+metric(state.isAdmin?"用户分组":"联系人数量",value("groups"),"layers")+metric("当前账户",state.user.username,"shield",userAvatar(state.user.id||state.user.username,state.user.username,"",{url:state.user.avatar,byName:!state.user.id}))+'</div>'+
+      '<div class="two-cols"><section class="panel"><div class="panel-header"><div><h2 class="panel-title">快速访问</h2><p class="panel-sub">常用管理功能</p></div></div><div class="quick-grid">'+quick+'</div></section><section class="panel"><div class="panel-header"><div><h2 class="panel-title">最近出现的设备</h2><p class="panel-sub">按最后活动时间显示</p></div><button data-view="'+(state.isAdmin?"devices":"mydevices")+'" class="btn btn-sm">查看全部</button></div><div class="tips">'+recentStatus+'</div></section></div>';
   }
   function rowIdentifier(row){return String(row.row_id===undefined?row.id:row.row_id);}
   function rowActions(row){
