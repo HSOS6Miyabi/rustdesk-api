@@ -3027,6 +3027,42 @@ test("log date controls keep personal scope and existing column sort", async () 
   const cleared=new URLSearchParams(get().query);
   assert.ok(!cleared.has("from_date")&&!cleared.has("to_date"));
 });
+test("overview distinguishes partial failures from confirmed empty and retries only on demand",async()=>{
+  for(const isAdmin of [true,false]){
+    const endpoints=isAdmin?["/peer/list","/user/list","/group/list"]:["/my/peer/list","/my/address_book/list","/contact/list"];
+    let failed=new Set([endpoints[0],endpoints[2]]);
+    const app=createConsole(isAdmin,{}, {},{beforeRequest(route){
+      if(failed.has(route))throw Error("Synthetic diagnostic details must not be shown");
+    }});
+    await app.settle();await app.settle();
+    assert.doesNotMatch(app.root.innerHTML,/暂无设备|Synthetic diagnostic/);
+    assert.match(app.root.innerHTML,/设备读取失败，请手动重试/);
+    assert.match(app.root.innerHTML,/data-action="refresh"/);
+    assert.equal(app.hooks.state.metrics.users,0);
+    assert.equal(app.hooks.state.metrics.failed.users,false);
+    assert.equal(app.hooks.state.metrics.failed.devices,true);
+    assert.equal(app.hooks.state.metrics.failed.groups,true);
+    const count=()=>app.calls.filter(call=>endpoints.includes(call.endpoint)).length;
+    const initial=count();
+    await app.settle();await app.settle();assert.equal(count(),initial);
+    failed=new Set([endpoints[1]]);
+    await app.hooks.load();
+    assert.equal(count(),initial+3);
+    assert.match(app.root.innerHTML,/暂无设备/);
+    assert.doesNotMatch(app.root.innerHTML,/设备读取失败/);
+    assert.equal(app.hooks.state.metrics.failed.users,true);
+    assert.equal(app.hooks.state.metrics.failed.groups,false);
+    assert.equal(app.hooks.state.metrics.groups,isAdmin?1:0);
+    failed.clear();
+    await app.hooks.load();
+    assert.equal(count(),initial+6);
+    assert.match(app.root.innerHTML,/暂无设备/);
+    assert.doesNotMatch(app.root.innerHTML,/读取失败/);
+    assert.equal(app.hooks.state.metrics.devices,0);
+    assert.equal(app.hooks.state.metrics.users,0);
+  }
+});
+
 test("client builder distinguishes auxiliary source errors from empty data",async()=>{
   let failed=new Set(["/client_builder/versions","/config/server"]);
   const app=createConsole(true,{}, {},{beforeRequest(route){
