@@ -11,6 +11,7 @@ import (
     "github.com/lejianwen/rustdesk-api/v2/model"
     "github.com/lejianwen/rustdesk-api/v2/service"
     "github.com/lejianwen/rustdesk-api/v2/config"
+    apilog "github.com/lejianwen/rustdesk-api/v2/lib/logger"
 )
 
 type Settings struct{}
@@ -74,6 +75,17 @@ func (s Settings) History(c *gin.Context) {
     if err!=nil{c.JSON(http.StatusInternalServerError,gin.H{"error":"无法读取设置修改记录"});return}
     response.Success(c,gin.H{"list":rows})
 }
+// Runtime counters are process-local diagnostics, not log contents or durable
+// audit rows; obtaining them does not execute SQL or wait on any sink.
+func settingsRuntimeCounters() gin.H {
+    push,notification:=service.RejectedEventCounts()
+    return gin.H{
+        "diagnostics":apilog.DiagnosticSnapshot(),
+        "push_rejected":strconv.FormatInt(push,10),
+        "notification_rejected":strconv.FormatInt(notification,10),
+    }
+}
+
 func (s Settings) Overview(c *gin.Context) {
     if _,ok:=s.requireAdministrator(c);!ok{return}
     summary,err:=service.SpecializedSettingsSummary()
@@ -82,7 +94,7 @@ func (s Settings) Overview(c *gin.Context) {
     if err!=nil{c.JSON(http.StatusInternalServerError,gin.H{"error":"无法读取推送任务状态"});return}
     notification,err:=service.ReadOutboxStatus(&model.NotificationEventOutbox{})
     if err!=nil{c.JSON(http.StatusInternalServerError,gin.H{"error":"无法读取邮件任务状态"});return}
-    response.Success(c,gin.H{"summary":summary,"outbox":gin.H{"push":push,"notification":notification}})
+    response.Success(c,gin.H{"summary":summary,"outbox":gin.H{"push":push,"notification":notification},"runtime_counters":settingsRuntimeCounters()})
 }
 func (s Settings) FailedOutbox(c *gin.Context) {
     if _,ok:=s.requireAdministrator(c);!ok{return}
