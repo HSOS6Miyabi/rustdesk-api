@@ -4434,3 +4434,35 @@ test("avatar policy settings use normal administrator revision save and no resta
     await page.screenshot({path:path.join(__dirname,"test-screenshots","avatar-policy-settings.png"),animations:"disabled"});
   }finally{await context.close();}
 });
+
+
+test("avatar policy unknown read shows ordinary retry and restores required",async()=>{
+  fs.mkdirSync(path.join(__dirname,"test-screenshots"),{recursive:true});
+  for(const width of [320,390,1440])for(const failure of ["db","transport"]){
+    let attempts=0;
+    const {context,page}=await pageForViewport(width,900,false,async p=>{
+      await p.addInitScript(theme=>localStorage.setItem("rustdesk.console.theme",theme),failure==="db"?"light":"dark");
+      await p.route("**/api/admin/config/admin*",r=>{
+        const opt=new URL(r.request().url()).searchParams.get("avatar_policy")==="1";
+        if(!opt)return r.fulfill({json:{code:0,data:{title:"Synthetic",avatar_policy:"none"}}});
+        attempts++;
+        if(attempts===1){if(failure==="transport")return r.abort("failed");return r.fulfill({json:{code:0,data:{title:"Synthetic",avatar_policy:""}}});}
+        return r.fulfill({json:{code:0,data:{title:"Synthetic",avatar_policy:"required"}}});
+      });
+      await p.route("**/api/admin/user/current",r=>r.fulfill({json:{code:0,data:{id:3,username:"fixture",avatar:"",route_names:[],token:"user-token"}}}));
+    });
+    try{
+      const notice=page.locator(".avatar-policy-notice"),prompt=page.getByRole("dialog",{name:"设置个人头像",exact:true});
+      await notice.waitFor();assert.equal(attempts,1);assert.equal(await prompt.count(),0);
+      assert.match(await notice.innerText(),/暂时无法读取头像策略/);
+      assert.equal(await page.locator(".login-shell").count(),0);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+      const retry=notice.getByRole("button",{name:"重试读取头像策略"});assert.ok((await retry.boundingBox()).height>=44);
+      await page.locator('[data-action="theme"]').click();assert.equal(attempts,1,"render does not silently retry");
+      await page.screenshot({path:path.join(__dirname,"test-screenshots","avatar-policy-unknown-"+failure+"-"+width+".png"),animations:"disabled"});
+      await retry.click();await prompt.waitFor();await notice.waitFor({state:"detached"});
+      assert.equal(attempts,2);assert.equal(await prompt.locator('[data-action="close-modal"]').count(),0);
+      assert.equal(await page.locator(".login-shell").count(),0);
+    }finally{await context.close();}
+  }
+});

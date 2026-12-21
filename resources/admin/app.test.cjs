@@ -3324,3 +3324,19 @@ test("avatar policy is only a normal console prompt and does not change native c
   const unknown=createConsole(false,{},{},{fixtures:{...fixtures,"/user/current":{id:12,username:"demo-user",route_names:[],token:"example-session"}}});
   await unknown.settle();await unknown.settle();assert.doesNotMatch(unknown.root.innerHTML,/设置个人头像/);
 });
+
+
+test("avatar policy read failure stays unknown until explicit normal console retry",async()=>{
+  const current={id:12,username:"demo-user",nickname:"Demo",avatar:"",route_names:[],token:"example-session"};
+  const app=createConsole(false,{},{},{fixtures:{"/config/admin":{title:"RustDesk",avatar_policy:""},"/user/current":current}});
+  await app.settle();await app.settle();
+  assert.match(app.root.innerHTML,/暂时无法读取头像策略/);
+  assert.equal(app.hooks.state.avatarPolicyUnavailable,true);
+  assert.equal(app.hooks.state.modal,null);
+  const count=()=>app.calls.filter(r=>r.endpoint==="/config/admin"&&r.query.includes("avatar_policy=1")).length;
+  assert.equal(count(),1);await app.open("profile");assert.equal(count(),1,"normal rendering never retries silently");
+  app.fixtures["/config/admin"]={title:"RustDesk",avatar_policy:"required"};
+  await app.action("avatar-policy-retry");assert.equal(count(),2);
+  assert.equal(app.hooks.state.avatarPolicyUnavailable,false);assert.equal(app.hooks.state.modal.kind,"avatar-policy");
+  assert.equal(app.hooks.state.modal.required,true);
+});

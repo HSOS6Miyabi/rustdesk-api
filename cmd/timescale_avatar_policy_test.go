@@ -87,6 +87,18 @@ func TestRuntimeTimescaleConsoleAvatarPolicy(t *testing.T) {
 	if w.Code != 200 || response.Code != 0 || response.Data.AvatarPolicy != "none" {
 		t.Fatal("anonymous config response changed authentication semantics")
 	}
+	// While required is genuinely durable, an unavailable DB read is unknown,
+	// not a confirmed optional preference. Removing the synthetic callback
+	// recovers the real required value without a restart or policy mutation.
+	const failure = "fixture:avatar_policy_read_failure"
+	must(second.Callback().Query().Before("gorm:query").Register(failure, func(tx *gorm.DB) { tx.AddError(errors.New("synthetic unavailable")) }))
+	if service.ConsoleAvatarPolicy() != "" {
+		t.Fatal("unavailable preference was misreported as a known value")
+	}
+	must(second.Callback().Query().Remove(failure))
+	if service.ConsoleAvatarPolicy() != "required" {
+		t.Fatal("real required preference did not recover after read failure")
+	}
 	must(service.ResetSettingChanges(1, service.SettingsRevisionInput{DatabaseVersion: 5, Changes: []service.SettingsChange{{Key: "admin.avatar-policy"}}}))
 	if service.ConsoleAvatarPolicy() != "none" {
 		t.Fatal("reset did not restore default")
@@ -96,12 +108,5 @@ func TestRuntimeTimescaleConsoleAvatarPolicy(t *testing.T) {
 	if history != 5 {
 		t.Fatalf("unexpected committed history: %d", history)
 	}
-	// Any read failure is a presentation-only default, not an auth/session failure.
-	const failure = "fixture:avatar_policy_read_failure"
-	must(second.Callback().Query().Before("gorm:query").Register(failure, func(tx *gorm.DB) { tx.AddError(errors.New("synthetic unavailable")) }))
-	if service.ConsoleAvatarPolicy() != "none" {
-		t.Fatal("unavailable presentation setting must not gate the user")
-	}
-	must(second.Callback().Query().Remove(failure))
 	t.Log("native avatar policy: default, three modes, rejected invalid/stale save, reopen, anonymous config, reset and read failure passed")
 }

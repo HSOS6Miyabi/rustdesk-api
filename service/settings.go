@@ -62,15 +62,15 @@ func LoadConfiguredSettings(target *config.Config) error {
 // Read the committed override on demand so changes/reset do not require a service restart.
 func avatarPolicySetting(active config.SettingOverride) config.SettingRunningValue {
     value,source:=config.BaseConfigSnapshot().Admin.AvatarPolicy,"基础配置"
-    if active.Enabled {value,source=active.Value,"网页设置"}
-    if config.ValidateSettingValue("admin.avatar-policy",value)!=nil {value="none"}
+    if active.Enabled {value,source=active.Value,"网页设置"} else if value=="" {value="none"}
+    if config.ValidateSettingValue("admin.avatar-policy",value)!=nil {value=""}
     return config.SettingRunningValue{Value:value,Source:source}
 }
 func ConsoleAvatarPolicy() string {
-    if DB==nil {return "none"}
+    if DB==nil {return ""}
     var row model.SystemSettingOverride
     err:=DB.Select("enabled","value").Where("key = ?","admin.avatar-policy").Limit(1).Find(&row).Error
-    if err!=nil {return "none"}
+    if err!=nil {return ""}
     return avatarPolicySetting(config.SettingOverride{Enabled:row.Enabled,Value:row.Value}).Value
 }
 func settingsRevision() (int64,error) {
