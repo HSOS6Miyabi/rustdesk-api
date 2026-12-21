@@ -36,7 +36,7 @@ func (a *Audit) ConnList(c *gin.Context) {
 	}
 	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
 	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
-	res := service.AllService.AuditService.AuditConnList(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AuditService.AuditConnList(query.Page, query.PageSize, func(tx *gorm.DB) {
 		service.ApplyLogDateRange(tx, bounds)
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
@@ -46,8 +46,11 @@ func (a *Audit) ConnList(c *gin.Context) {
 		}
 		tx.Order("id desc")
 	},query.SortBy,query.SortDir)
+	if err != nil {
+		response.Fail(c, 101, "读取日志失败，请重试"); return
+	}
 	if err := service.AllService.AuditService.EnrichConnections(res.AuditConns, 0); err != nil {
-		response.Fail(c, 101, err.Error()); return
+		response.Fail(c, 101, "读取日志失败，请重试"); return
 	}
 	response.Success(c, res)
 }
@@ -141,7 +144,7 @@ func (a *Audit) FileList(c *gin.Context) {
 	}
 	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
 	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
-	res := service.AllService.AuditService.AuditFileList(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AuditService.AuditFileList(query.Page, query.PageSize, func(tx *gorm.DB) {
 		service.ApplyLogDateRange(tx, bounds)
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
@@ -151,8 +154,11 @@ func (a *Audit) FileList(c *gin.Context) {
 		}
 		tx.Order("id desc")
 	},query.SortBy,query.SortDir)
+	if err != nil {
+		response.Fail(c, 101, "读取日志失败，请重试"); return
+	}
 	if err := service.AllService.AuditService.EnrichFiles(res.AuditFiles, 0); err != nil {
-		response.Fail(c, 101, err.Error()); return
+		response.Fail(c, 101, "读取日志失败，请重试"); return
 	}
 	response.Success(c, res)
 }

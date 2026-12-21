@@ -2041,7 +2041,8 @@
     const addLabel=state.page==="devices"?"设备":state.page==="addressbooks"&&state.bookTab==="entries"?"设备条目":p.name;
     const add=p.readonly||p.noCreate||state.page==="devices"&&!canPageAction("devices","create")||
       (p.admin&&!canPageAction(state.page,"create"))?"":'<button class="btn btn-primary" data-action="create">'+icon("plus",16)+'新增'+esc(addLabel)+'</button>';
-    const search='<div class="table-toolbar"><div class="search">'+icon("search",16)+'<input id="table-search" aria-label="搜索" placeholder="'+(p.search?"按关键词搜索…":"筛选本页内容…")+'" value="'+esc(state.query)+'"></div><span class="toolbar-meta">共 '+state.total+' 项</span></div>';
+    const logReadFailed=state.error&&dateFilteredLogs.has(state.page);
+    const search='<div class="table-toolbar"><div class="search">'+icon("search",16)+'<input id="table-search" aria-label="搜索" placeholder="'+(p.search?"按关键词搜索…":"筛选本页内容…")+'" value="'+esc(state.query)+'"></div><span class="toolbar-meta">'+(logReadFailed?"记录总数暂不可用":"共 "+state.total+" 项")+'</span></div>';
     const rows=p.search?state.rows:state.rows.filter(row=>!state.query||JSON.stringify(row).toLowerCase().includes(state.query.toLowerCase()));
     const isBook = state.page==="addressbooks";
     const tabs = isBook?'<div style="display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap"><button class="btn '+(state.bookTab==="entries"?"btn-primary":"")+'" data-action="book-entries">设备条目</button><button class="btn '+(state.bookTab==="collections"?"btn-primary":"")+'" data-action="book-collections">地址簿分类</button></div>':"";
@@ -2069,7 +2070,7 @@
     const sharingBatchActions=state.page==="myRules"?
       '<button type="button" class="btn" data-action="rules-batch-share">批量共享地址簿</button>'+
       '<button type="button" class="btn" data-action="rules-batch-revoke">批量撤销共享</button>':"";
-    return pageHeading(isBook?"地址簿":p.name,description,add+exportBtn+csvActions+trashBatchActions+deploymentBatchActions+sharingBatchActions)+tabs+'<section class="panel">'+search+logDateForm(state.page)+table(p,rows)+pagination()+'</section>';
+    return pageHeading(isBook?"地址簿":p.name,description,add+exportBtn+csvActions+trashBatchActions+deploymentBatchActions+sharingBatchActions)+tabs+'<section class="panel">'+search+logDateForm(state.page)+table(p,rows)+(logReadFailed?"":pagination())+'</section>';
   }
   function contacts(){
     const v=state.contacts||{outgoing:[],incoming:[]};

@@ -3062,3 +3062,34 @@ test("overview distinguishes partial failures from confirmed empty and retries o
     assert.equal(app.hooks.state.metrics.users,0);
   }
 });
+test("log read failures do not show a zero-record pager and retain date filters",async()=>{
+  let failed=true;
+  const app=createConsole(true,{}, {},{beforeRequest(route){
+    if(route==="/audit_conn/list"&&failed)throw Error("读取日志失败，请重试");
+  }});
+  await app.settle();
+  app.hooks.state.logRanges.connections={from_date:"2026-12-15",to_date:"2026-12-15"};
+  app.hooks.state.sort.connections={key:"id",dir:-1};
+  await app.open("connections");
+  assert.match(app.root.innerHTML,/读取数据失败/);
+  assert.equal(app.root.innerHTML.includes("共 0 项"),false,"pager should not show zero");
+  assert.match(app.root.innerHTML,/记录总数暂不可用/);
+  assert.equal(app.root.innerHTML.includes("<h3>暂无记录</h3>"),false,"error must not look empty");
+  assert.match(app.root.innerHTML,/data-log-date-form/);
+  assert.match(app.root.innerHTML,/value="2026-12-15"/);
+  const reads=()=>app.calls.filter(x=>x.endpoint==="/audit_conn/list");
+  const n=reads().length;
+  await app.settle();await app.settle();assert.equal(reads().length,n);
+  failed=false;
+  app.fixtures["/audit_conn/list"]={list:[],total:0};
+  await app.hooks.load();
+  assert.equal(reads().length,n+1);
+  const query=new URLSearchParams(reads().at(-1).query);
+  assert.equal(query.get("from_date"),"2026-12-15");
+  assert.equal(query.get("to_date"),"2026-12-15");
+  assert.equal(query.get("sort_by"),"id");
+  assert.equal(query.get("sort_dir"),"desc");
+  assert.match(app.root.innerHTML,/暂无记录/);
+  assert.match(app.root.innerHTML,/共 0 项/);
+  assert.doesNotMatch(app.root.innerHTML,/读取数据失败/);
+});
