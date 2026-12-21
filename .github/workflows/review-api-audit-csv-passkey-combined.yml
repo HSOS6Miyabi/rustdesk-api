@@ -12,6 +12,7 @@ on:
       - 'http/middleware/operation_audit_atomic_test.go'
       - 'resources/admin/app.js'
       - 'resources/admin/app.test.cjs'
+      - 'resources/admin/passkey.integration.cjs'
       - 'service/tag.go'
 
 permissions:

@@ -214,7 +214,10 @@ test("two authenticators, friendly default, owner rename and used-time ordering"
     assert.match(uaName,/Chrome 通行密钥$/);
     await b.page.locator('[data-action="passkey-register"]').click();
     await b.page.getByText("通行密钥已添加").waitFor({timeout:16000});
-    assert.equal(await b.page.getByText("从未使用").count(),2);
+    assert.equal(await b.page.locator(".passkey-item").count(),2);
+    assert.equal(await b.page.locator(".passkey-item-info").getByText("从未使用").count(),2);
+    const usageSort=b.page.getByLabel("按使用情况排序",{exact:true});
+    assert.deepEqual(await usageSort.locator("option").allTextContents(),["最近使用优先","最早使用优先","从未使用优先"]);
     const rename=b.page.getByRole("button",{name:"修改通行密钥名称：测试钥匙甲",exact:true});
     await rename.click();
     const name=b.page.getByLabel("新名称",{exact:true});
@@ -229,7 +232,9 @@ test("two authenticators, friendly default, owner rename and used-time ordering"
     await b.page.waitForFunction(()=>document.querySelectorAll(".passkey-item").length===2&&
       [...document.querySelectorAll(".passkey-item")].every(e=>e.textContent.includes("最后成功使用")));
     assert.deepEqual(await rows(b.page).allTextContents(),[uaName,"测试钥匙甲改名"]);
-    await b.page.getByLabel("按最后成功使用时间排序").selectOption("oldest");
+    await b.page.getByLabel("按使用情况排序",{exact:true}).selectOption("oldest");
+    assert.deepEqual(await rows(b.page).allTextContents(),["测试钥匙甲改名",uaName]);
+    await b.page.getByLabel("按使用情况排序",{exact:true}).selectOption("unused");
     assert.deepEqual(await rows(b.page).allTextContents(),["测试钥匙甲改名",uaName]);
     b.page.once("dialog",dialog=>dialog.accept());
     await b.page.getByRole("button",{name:"移除通行密钥：测试钥匙甲改名",exact:true}).click();
