@@ -1,0 +1,49 @@
+name: Review outbox status scalar snapshot
+on:
+  push:
+    branches: ['review/outbox-status-scalar-snapshot']
+    paths:
+      - '.github/workflows/review-outbox-status-scalar-snapshot.yml'
+      - 'service/outbox_status_scalar_native_test.go'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Isolated native normal status snapshot comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid=''
+          cleanup() {
+            if [[ "$cid" =~ ^[a-f0-9]{64}$ ]]; then
+              docker rm -fv "$cid" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup EXIT
+          cid="$(docker run -d -p 127.0.0.1::5432 \
+            -e POSTGRES_USER=rustdesk -e POSTGRES_DB=rustdesk_gate_outbox_scalar \
+            -e POSTGRES_PASSWORD=test-only-password -e TIMESCALEDB_TELEMETRY=off \
+            timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0 \
+            -c shared_preload_libraries=timescaledb,pg_stat_statements)"
+          [[ "$cid" =~ ^[a-f0-9]{64}$ ]]
+          port="$(docker port "$cid" 5432/tcp | awk -F: '/^127[.]0[.]0[.]1:/ {print $2}')"
+          [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]
+          (( port <= 65535 ))
+          for attempt in {1..60}; do
+            if docker exec "$cid" pg_isready -h 127.0.0.1 -p 5432 -U rustdesk -d rustdesk_gate_outbox_scalar >/dev/null; then break; fi
+            if [[ "$attempt" == 60 ]]; then exit 1; fi
+            sleep 1
+          done
+          docker exec -e PGPASSWORD=test-only-password "$cid" psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U rustdesk -d rustdesk_gate_outbox_scalar \
+            -c 'CREATE EXTENSION IF NOT EXISTS timescaledb' -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+          RUSTDESK_TEST_OUTBOX_SCALAR_DSN="postgres://rustdesk:test-only-password@127.0.0.1:$port/rustdesk_gate_outbox_scalar?sslmode=disable" \
+            go test -mod=readonly ./service -run '^TestOutboxStatusScalarSnapshotNative$' -count=1 -v
