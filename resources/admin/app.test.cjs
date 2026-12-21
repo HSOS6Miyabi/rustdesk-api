@@ -2380,10 +2380,11 @@ test("audit CSV export retains filters, prevents duplicate requests and permits 
   const app=createConsole(true);await app.settle();await app.open("connections");
   await app.action("audit-export","audit_conn");
   const from={value:"2026-01-01",disabled:false},to={value:"2026-01-31",disabled:false};
+  const cursor={value:"9007199254740993",disabled:false};
   const button={disabled:false},close={disabled:false},unavailable={disabled:true};
   const messages=()=>Array.from(app.hooks.toastMessages.get(app.hooks.toastScope())||[],entry=>entry.message);
   const get=app.document.getElementById.bind(app.document);
-  app.document.getElementById=id=>id==="audit-filter-from_date"?from:id==="audit-filter-to_date"?to:id==="modal-overlay"?{querySelectorAll:()=>[from,to,close,unavailable]}:get(id);
+  app.document.getElementById=id=>id==="audit-filter-from_date"?from:id==="audit-filter-to_date"?to:id==="audit-filter-from_id"?cursor:id==="modal-overlay"?{querySelectorAll:()=>[from,to,cursor,close,unavailable]}:get(id);
   app.document.querySelector=selector=>selector==='[data-action="audit-export-submit"]'?button:null;
   let finish,started;
   const waiting=new Promise(resolve=>{started=resolve;});
@@ -2393,6 +2394,7 @@ test("audit CSV export retains filters, prevents duplicate requests and permits 
   const modal=app.hooks.state.modal,pending=app.action("audit-export-submit");await waiting;
   assert.equal(button.disabled,true);
   assert.equal(from.disabled,true);
+  assert.equal(cursor.disabled,true);
   assert.equal(close.disabled,true);
   await app.action("audit-export-submit");
   await app.action("close-modal");
@@ -2406,6 +2408,8 @@ test("audit CSV export retains filters, prevents duplicate requests and permits 
   assert.equal(modal.saving,false);
   assert.equal(button.disabled,false);
   assert.equal(from.disabled,false);
+  assert.equal(cursor.disabled,false);
+  assert.equal(cursor.value,"9007199254740993");
   assert.equal(unavailable.disabled,true);
   assert.equal(from.value,"2026-01-01");
   assert.equal(to.value,"2026-01-31");
@@ -2413,14 +2417,22 @@ test("audit CSV export retains filters, prevents duplicate requests and permits 
   const call=app.calls.find(c=>c.endpoint==="/audit/export");
   assert.equal(new URLSearchParams(call.query).get("from_date"),from.value);
   assert.equal(new URLSearchParams(call.query).get("to_date"),to.value);
+  assert.equal(new URLSearchParams(call.query).get("from_id"),"9007199254740993");
   to.value="2025-12-31";
   await app.action("audit-export-submit");
   assert.equal(app.calls.filter(c=>c.endpoint==="/audit/export").length,1);
   assert.ok(messages().includes("开始日期不能晚于结束日期"));
   to.value="2026-02-01";
+  for(const invalid of ["0","9223372036854775808","not-a-number"]){
+    cursor.value=invalid;await app.action("audit-export-submit");
+    assert.equal(app.calls.filter(c=>c.endpoint==="/audit/export").length,1);
+    assert.ok(messages().includes("续页 ID 必须是有效的正整数记录编号"));
+  }
+  cursor.value="9223372036854775807";
   app.behavior.beforeRequest=route=>route==="/audit/export"?{ok:false,status:503,headers:{get:()=>"text/html"},async blob(){throw Error("Non-CSV response must not be downloaded");}}:undefined;
   await app.action("audit-export-submit");
   assert.equal(app.calls.filter(c=>c.endpoint==="/audit/export").length,2);
+  assert.equal(new URLSearchParams(app.calls.filter(c=>c.endpoint==="/audit/export")[1].query).get("from_id"),"9223372036854775807");
   assert.equal(app.hooks.state.modal,modal);
   assert.equal(button.disabled,false);
 });

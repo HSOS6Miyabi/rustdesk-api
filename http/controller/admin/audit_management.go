@@ -166,8 +166,8 @@ func (a *AuditManagement) Export(c *gin.Context){
 	if err!=nil{response.Fail(c,101,err.Error());return}
 	query:=service.DB.Model(modelType).Select(strings.Join(columns,",")).Order("id DESC").Limit(10000)
 	if from:=c.Query("from_id");from!="" {
-		id,err:=strconv.ParseUint(from,10,64)
-		if err!=nil{response.Fail(c,101,"无效的起始记录编号");return}
+		id,err:=strconv.ParseUint(from,10,63)
+		if err!=nil||id==0{response.Fail(c,101,"无效的起始记录编号");return}
 		query=query.Where("id < ?",id)
 	}
 	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))

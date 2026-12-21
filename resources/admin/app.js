@@ -3436,8 +3436,11 @@
         (m.kindName==="audit_conn"?'<div class="field"><label for="audit-filter-action">连接事件</label>'+
            '<select id="audit-filter-action"><option value="">全部</option><option value="new">连接建立</option>'+
            '<option value="close">连接结束</option></select></div>':"")+
+        '<div class="field full"><label for="audit-filter-from_id">续页起始 ID（可选）</label>'+
+          '<input id="audit-filter-from_id" type="text" inputmode="numeric" maxlength="19" pattern="[0-9]{1,19}" autocomplete="off" placeholder="上一批 CSV 最后一条记录的 ID">'+
+          '<small>仅导出 ID 小于此编号的记录；日期及其他筛选请保持一致。</small></div>'+
         '</div>';
-      return modal("筛选并导出审计记录","最多导出最近的 10000 条匹配记录。",body,
+      return modal("筛选并导出审计记录","每批最多导出 10000 条匹配记录（从新到旧）。",body,
         '<button class="btn" data-action="close-modal">取消</button>'+
         '<button type="button" class="btn btn-primary" data-action="audit-export-submit"'+(m.saving?' disabled':'')+'>'+(m.saving?"正在生成…":"下载 CSV")+'</button>');
     }
@@ -4736,12 +4739,16 @@
       const m=state.modal,epoch=accountEpoch;
       if(m?.kind!=="audit-export"||m.saving)return;
       const filters={};
-      for(const name of ["from_date","to_date","peer_id","from_peer","action"]){
+      for(const name of ["from_date","to_date","peer_id","from_peer","action","from_id"]){
         const value=document.getElementById("audit-filter-"+name)?.value?.trim();
         if(value)filters[name]=value;
       }
       if(filters.from_date&&filters.to_date&&filters.from_date>filters.to_date){
         toast("开始日期不能晚于结束日期",true);return;
+      }
+      if(filters.from_id && (!/^[0-9]{1,19}$/.test(filters.from_id) || /^0+$/.test(filters.from_id) ||
+          (filters.from_id.length===19 && filters.from_id>"9223372036854775807"))){
+        toast("续页 ID 必须是有效的正整数记录编号",true);return;
       }
       const current=()=>epoch===accountEpoch&&state.modal===m;
       const controls=Array.from(document.getElementById("modal-overlay")?.querySelectorAll('[data-action="close-modal"],.drawer-body input,.drawer-body select,.drawer-body button')||[],control=>[control,control.disabled]);
