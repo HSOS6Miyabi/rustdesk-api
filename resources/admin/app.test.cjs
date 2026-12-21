@@ -3259,3 +3259,44 @@ test("settings historical previews explicitly disclose bounded limits while reta
   assert.equal(app.hooks.state.settingsFailed.length,2);
   assert.equal((app.root.innerHTML.match(/已达到显示上限/g)||[]).length,1);
 });
+
+test("settings preview loading does not show unconfirmed empty or stale bounded results",async()=>{
+  const held=[];let hold=true,empty=false,failed=false;
+  const histories=Array.from({length:15},(_,i)=>({id:15-i,setting_key:"synthetic_setting_"+i,storage:"application",enabled:true}));
+  const failures=Array.from({length:30},(_,i)=>({id:30-i,status:"failed",attempts:1,last_error:"synthetic push event"}));
+  const app=createConsole(true,{}, {},{async beforeRequest(route,_opts,url){
+    if(!["/settings/history","/settings/outbox"].includes(route))return;
+    if(hold)await new Promise(resolve=>held.push(resolve));
+    if(failed)throw Error("synthetic status unavailable");
+    const list=empty?[]:route==="/settings/history"?histories:url.searchParams.get("category")==="push"?failures:[{id:66,status:"failed",last_error:"synthetic email event"}];
+    return {ok:true,status:200,async json(){return {code:0,data:{list}};}};
+  }});
+  const tracked=()=>app.calls.filter(x=>["/settings/effective","/settings/overview","/settings/history","/settings/outbox"].includes(x.endpoint));
+  const pending=()=>{
+    assert.equal(held.length,2);
+    assert.equal((app.root.innerHTML.match(/class="settings-section-intro settings-preview-loading"/g)||[]).length,2);
+    assert.doesNotMatch(app.root.innerHTML,/settings-preview-limit|synthetic_setting_|synthetic push event|settings-outbox-retry|此日期范围内没有设置修改记录|此类别暂无处理失败/);
+  };
+  const release=()=>held.splice(0).forEach(resolve=>resolve());
+  await app.settle();await app.open("settings");
+  await app.events.click({target:{closest:()=>({dataset:{action:"settings-tab",tab:"overview"}})}});
+  pending();release();await app.settle();
+  assert.equal((app.root.innerHTML.match(/已达到显示上限/g)||[]).length,2);
+  app.hooks.state.logRanges.settings={from_date:"2026-12-15",to_date:"2026-12-15"};
+  app.hooks.state.logRanges.settingsOutbox={from_date:"2026-12-15",to_date:"2026-12-15"};
+  const switching=app.events.click({target:{closest:()=>({dataset:{action:"settings-outbox-category",category:"notification"}})}});
+  await app.settle();pending();release();await switching;
+  assert.match(app.root.innerHTML,/synthetic email event/);assert.doesNotMatch(app.root.innerHTML,/synthetic push event/);
+  assert.equal((app.root.innerHTML.match(/已达到显示上限/g)||[]).length,1);
+  empty=true;const clear=app.hooks.load();await app.settle();pending();release();await clear;
+  assert.match(app.root.innerHTML,/此日期范围内没有设置修改记录/);assert.match(app.root.innerHTML,/此类别暂无处理失败/);assert.doesNotMatch(app.root.innerHTML,/已达到显示上限/);
+  failed=true;const unavailable=app.hooks.load();await app.settle();pending();release();await unavailable;
+  assert.match(app.root.innerHTML,/读取数据失败/);assert.doesNotMatch(app.root.innerHTML,/settings-preview-limit|此类别暂无处理失败/);
+  empty=false;failed=false;const repaired=app.hooks.load();await app.settle();pending();release();await repaired;
+  assert.match(app.root.innerHTML,/synthetic email event/);assert.equal(tracked().length,20);
+  for(const call of tracked().slice(-4).filter(x=>x.endpoint==="/settings/history"||x.endpoint==="/settings/outbox")){
+    const q=new URLSearchParams(call.query);assert.equal(q.get("from_date"),"2026-12-15");assert.equal(q.get("to_date"),"2026-12-15");
+    assert.equal(q.get(call.endpoint==="/settings/history"?"limit":"category"),call.endpoint==="/settings/history"?"15":"notification");
+  }
+  await app.settle();assert.equal(tracked().length,20);assert.equal(app.calls.filter(x=>x.endpoint==="/settings/outbox/retry").length,0);
+});
