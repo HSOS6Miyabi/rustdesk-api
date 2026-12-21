@@ -1498,11 +1498,12 @@
       }else if(k==="mail"){
         next.mail=await request("/mail/settings");
       }else if(k==="clientBuilder"){
+        let versionsFailed=false,serverConfigFailed=false;
         const [profiles,tasks,versions,serverConfig]=await Promise.all([
           request("/client_builder/profiles?"+new URLSearchParams({page:state.clientProfilePageNo,page_size:state.pageSize})),
           request("/client_builder/tasks?"+addLogDates(new URLSearchParams({page:state.clientTaskPageNo,page_size:state.pageSize}),k)),
-          request("/client_builder/versions").catch(()=>({list:[]})),
-          request("/config/server").catch(()=>({}))
+          request("/client_builder/versions").catch(()=>{versionsFailed=true;return {list:[]};}),
+          request("/config/server").catch(()=>{serverConfigFailed=true;return {};})
         ]);
         next.clientServerDefaults={
           host:String(serverConfig.id_server||"").trim(),
@@ -1513,6 +1514,7 @@
         next.clientProfiles=profiles.list||[];next.clientProfilesTotal=profiles.total||0;
         next.clientTasks=tasks.list||[];next.clientTasksTotal=tasks.total||0;
         next.clientVersions=Array.isArray(versions.list)?versions.list:[];
+        next.clientVersionsFailed=versionsFailed;next.clientServerDefaultsFailed=serverConfigFailed;
       }else if(k==="notifications"){
         const [config,history]=await Promise.all([
           request("/notification/settings"),
@@ -2445,14 +2447,16 @@
     const platform=current.platform||"windows-x64";
     const suggested=knownVersions.find(item=>Array.isArray(item.platforms)&&item.platforms.includes(platform));
     const selectedVersion=current.version||(suggested?.version||"");
+    const versionHint=state.loading?"正在读取官方版本列表…":state.clientVersionsFailed?"官方版本列表读取失败。可以手动填写有效版本，或使用页面刷新重试。":!knownVersions.length?"暂无可选官方版本。可以手动填写有效版本。":"可以选择最近发布的官方版本，也可以手动填写较早版本。";
     const versionField='<div class="field"><label for="client-version">RustDesk 官方版本</label>'+
       '<input type="text" id="client-version" name="version" required maxlength="30" '+
       'pattern="[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,4}" '+
       'list="client-version-options" placeholder="例如 1.5.3" value="'+esc(selectedVersion)+'">'+
       '<datalist id="client-version-options">'+knownVersions.map(item=>
         '<option value="'+esc(item.version)+'">'+esc(item.version)+'</option>').join("")+
-      '</datalist><small>可以选择最近发布的官方版本，也可以手动填写较早版本。系统会检查所选版本是否提供对应平台的安装文件。</small></div>';
+      '</datalist><small role="status">'+esc(versionHint)+'系统会检查所选版本是否提供对应平台的安装文件。</small></div>';
     const defaults=state.clientServerDefaults||{};
+    const defaultsHint=state.loading?"正在读取服务器默认配置…":state.clientServerDefaultsFailed?"服务器配置读取失败。请手动确认地址和公钥，或使用页面刷新重试。":!defaults.host||!defaults.public_key?"服务器当前未提供完整的默认地址和公钥，请手动填写缺少的字段。":"新建配置时自动填写本 API 服务器的地址和公钥。可根据客户端使用的网络环境修改这些字段。";
     const fieldValue=name=>Object.prototype.hasOwnProperty.call(current,name)?
       String(current[name]??""):String(defaults[name]??"");
     const textField=(name,title,required=false)=>
@@ -2472,7 +2476,7 @@
       textField("public_key","服务器公钥（Base64，32 字节）",true)+
       textField("api_server","API 地址（可留空）")+
       textField("relay_server","中继服务器地址（可留空）")+
-      '</div><p class="client-builder-defaults-note">新建配置时自动填写本 API 服务器的地址和公钥。可根据客户端使用的网络环境修改这些字段。</p>'+
+      '</div><p class="client-builder-defaults-note" role="status">'+esc(defaultsHint)+'</p>'+
       '<div class="head-actions"><button class="btn btn-primary" type="button" data-action="client-save">保存配置</button>'+
       '<button class="btn" type="button" data-action="client-new">新建配置</button></div></form>';
     const profileList=profiles.map(profile=>'<div class="status-row client-profile-row"><span><strong>'+esc(profile.name)+'</strong>'+

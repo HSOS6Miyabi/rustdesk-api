@@ -3062,6 +3062,51 @@ test("overview distinguishes partial failures from confirmed empty and retries o
     assert.equal(app.hooks.state.metrics.users,0);
   }
 });
+
+test("client builder distinguishes auxiliary source errors from empty data",async()=>{
+  let failed=new Set(["/client_builder/versions","/config/server"]);
+  const app=createConsole(true,{}, {},{beforeRequest(route){
+    if(failed.has(route))throw Error("Synthetic private diagnostic");
+  }});
+  await app.settle();
+  const counted=["/client_builder/profiles","/client_builder/tasks","/client_builder/versions","/config/server"];
+  const count=()=>app.calls.filter(call=>counted.includes(call.endpoint)).length;
+  const before=count();
+  await app.open("clientBuilder");
+  assert.equal(count(),before+4);
+  assert.match(app.root.innerHTML,/官方版本列表读取失败/);
+  assert.match(app.root.innerHTML,/服务器配置读取失败/);
+  assert.doesNotMatch(app.root.innerHTML,/Synthetic private diagnostic|暂无可选官方版本/);
+  assert.match(app.root.innerHTML,/Office installer/);
+  assert.match(app.root.innerHTML,/安装包已准备好/);
+  assert.match(app.root.innerHTML,/id="client-version" name="version" required/);
+  assert.match(app.root.innerHTML,/id="client-host" name="host" value="" required/);
+  assert.match(app.root.innerHTML,/id="client-public_key" name="public_key" value="" required/);
+  await app.settle();await app.settle();assert.equal(count(),before+4);
+  failed.clear();
+  app.fixtures["/client_builder/versions"]={list:[]};
+  app.fixtures["/config/server"]={};
+  await app.hooks.load();
+  assert.equal(count(),before+8);
+  assert.match(app.root.innerHTML,/暂无可选官方版本/);
+  assert.match(app.root.innerHTML,/服务器当前未提供完整的默认地址和公钥/);
+  assert.doesNotMatch(app.root.innerHTML,/列表读取失败|服务器配置读取失败/);
+  app.fixtures["/client_builder/versions"]={list:[{version:"1.5.3",platforms:["windows-x64"]}]};
+  app.fixtures["/config/server"]={id_server:"synthetic.example.test",key:"AA=="};
+  await app.hooks.load();
+  assert.equal(count(),before+12);
+  assert.match(app.root.innerHTML,/value="1.5.3"/);
+  assert.match(app.root.innerHTML,/新建配置时自动填写本 API 服务器的地址和公钥/);
+  assert.match(app.root.innerHTML,/value="synthetic.example.test"/);
+  assert.doesNotMatch(app.root.innerHTML,/读取失败|暂无可选官方版本/);
+  failed.add("/client_builder/versions");
+  await app.hooks.load();
+  assert.equal(count(),before+16);
+  assert.match(app.root.innerHTML,/官方版本列表读取失败/);
+  assert.match(app.root.innerHTML,/value="synthetic.example.test"/);
+  assert.doesNotMatch(app.root.innerHTML,/服务器配置读取失败/);
+});
+
 test("log read failures do not show a zero-record pager and retain date filters",async()=>{
   let failed=true;
   const app=createConsole(true,{}, {},{beforeRequest(route){
