@@ -36,11 +36,12 @@ func (ct *LoginLog) List(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	bounds, rangeErr := logrange.Parse(c.Query("from_date"), c.Query("to_date"))
 	if rangeErr != nil { response.Fail(c,101,rangeErr.Error()); return }
-	res := service.AllService.LoginLogService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.LoginLogService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
 		service.ApplyLogDateRange(tx, bounds)
 		tx.Where("user_id = ? and is_deleted = ?", u.Id, model.IsDeletedNo)
 		tx.Order("id desc")
 	},query.SortBy,query.SortDir)
+	if err != nil { response.Fail(c, 101, "读取日志失败，请重试"); return }
 	response.Success(c, res)
 }
 

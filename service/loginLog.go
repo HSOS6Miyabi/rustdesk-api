@@ -15,7 +15,7 @@ func (us *LoginLogService) InfoById(id uint) *model.LoginLog {
 	return u
 }
 
-func (us *LoginLogService) List(page, pageSize uint, where func(tx *gorm.DB),sort ...string) (res *model.LoginLogList) {
+func (us *LoginLogService) List(page, pageSize uint, where func(tx *gorm.DB),sort ...string) (res *model.LoginLogList, err error) {
 	res = &model.LoginLogList{}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
@@ -23,10 +23,13 @@ func (us *LoginLogService) List(page, pageSize uint, where func(tx *gorm.DB),sor
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page,pageSize),SortScope(sort...))
-	tx.Find(&res.LoginLogs)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Scopes(Paginate(page,pageSize),SortScope(sort...)).Find(&res.LoginLogs).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // Create 创建
