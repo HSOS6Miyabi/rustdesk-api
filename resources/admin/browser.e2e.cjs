@@ -4162,9 +4162,18 @@ test("ordinary log default and keyboard sorting compose with date and pagination
       assert.equal(last().get("sort_dir"),"asc");
       assert.equal(last().get("from_date"),"2026-12-15");
       assert.equal(last().get("to_date"),"2026-12-15");
-      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
-      const bounds=await selector.boundingBox();
-      assert.ok(bounds&&bounds.width>24&&bounds.x>=0&&bounds.x+bounds.width<=width+1);
+      // Existing reference/presence hydration may replace the table after the
+      // main list response. Sample the live sort control and document together,
+      // without relaxing the no-overflow assertion.
+      const geometry=await (await page.waitForFunction(selector=>{
+        const control=document.querySelector(selector);
+        if(!control?.isConnected)return false;
+        const r=control.getBoundingClientRect();
+        if(r.width<=0||r.height<=0)return false;
+        return {doc:document.documentElement.scrollWidth,viewport:innerWidth,width:r.width,left:r.left,right:r.right};
+      },width<600?"#mobile-sort-column":"#table-sort-column")).jsonValue();
+      assert.equal(geometry.doc,width,JSON.stringify(geometry));
+      assert.ok(geometry.width>24&&geometry.left>=0&&geometry.right<=width+1,JSON.stringify({width,geometry}));
       await page.waitForTimeout(350);
       assert.equal(queries.length,5);
     }finally{await context.close();}
