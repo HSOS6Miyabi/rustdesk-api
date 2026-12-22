@@ -145,3 +145,18 @@ body.webclient-page-fullscreen{overflow:hidden}
 .webclient-user-link{display:inline-flex;align-items:center;gap:2px;vertical-align:middle}
 
 .shared-pager{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;font-size:12px}.shared-pager[hidden]{display:none}.shared-pager button:disabled{opacity:.5;cursor:default}
+
+
+/* Reduce the track footprint without hiding the desktop scrollbar. */
+.aside{scrollbar-width:thin;scrollbar-color:#9eafc1 transparent;overscroll-behavior-y:contain}
+.aside::-webkit-scrollbar{width:6px}
+.aside::-webkit-scrollbar-track{background:transparent}
+.aside::-webkit-scrollbar-thumb{background:#9eafc1;border-radius:8px}
+.aside:hover::-webkit-scrollbar-thumb{background:#758ba1}
+.layout[data-connection-panel="collapsed"]{grid-template-columns:minmax(0,1fr)}
+.connection-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.connection-panel-toggle{flex:none;min-height:36px;padding:5px 9px;border:1px solid #cdd9e5;border-radius:7px;background:#fff;color:#24475d;font-size:12px;font-weight:650}
+.connection-panel-toggle:hover{background:#eef4fa}
+.connection-panel-toggle:focus-visible{outline:2px solid #3268d1;outline-offset:2px}
+.webclient-page-fullscreen #v2-connection-toggle,.stage:fullscreen #v2-connection-toggle{display:none}
+@media(max-width:760px){.connection-panel-toggle{min-height:44px}.workspace-switcher{gap:5px}}

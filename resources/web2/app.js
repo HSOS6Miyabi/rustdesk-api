@@ -1,6 +1,29 @@
 "use strict";
 (() => {
   const el = id => document.getElementById(id);
+  // Presentation only. Keep all connection fields and the active frame mounted.
+  const layout=el("v2-layout"), connectionPanel=el("v2-connection-panel");
+  const connectionToggle=el("v2-connection-toggle");
+  if(layout&&connectionPanel&&connectionToggle){
+    function setConnectionPanelExpanded(expanded){
+      connectionPanel.hidden=!expanded;
+      layout.dataset.connectionPanel=expanded?"expanded":"collapsed";
+      connectionToggle.setAttribute("aria-expanded",String(expanded));
+      connectionToggle.textContent=expanded?"收起连接面板":"展开连接面板";
+    }
+    connectionToggle.addEventListener("click",()=>{
+      const expanded=connectionPanel.hidden;
+      setConnectionPanelExpanded(expanded);
+      if(expanded&&window.matchMedia("(max-width: 760px)").matches){
+        el("v2-connection-heading")?.focus({preventScroll:true});
+        connectionPanel.scrollIntoView({block:"start"});
+      }
+    });
+    el("v2-close-connection-panel")?.addEventListener("click",()=>{
+      setConnectionPanelExpanded(false);
+      connectionToggle.focus();
+    });
+  }
   const store = (key, value) => localStorage.setItem(key, value);
   const read = key => localStorage.getItem(key)||"";
   const linkedDevice=new URLSearchParams(window.location.search||"");

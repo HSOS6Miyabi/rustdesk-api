@@ -25,10 +25,13 @@
   <a class="top-console-link" href="/_admin/#/shared">共享设备管理</a><a class="top-console-link" href="/_admin/">控制台</a>
  </div>
 </header>
-<main class="layout">
- <aside class="aside" aria-label="连接设置与共享设备">
+<main class="layout" id="v2-layout">
+ <aside id="v2-connection-panel" class="aside" aria-label="连接设置与共享设备">
   <div class="section-caption">REMOTE ACCESS</div>
-  <h1>远程连接</h1>
+  <div class="connection-panel-heading">
+   <h1 id="v2-connection-heading" tabindex="-1">远程连接</h1>
+   <button id="v2-close-connection-panel" class="connection-panel-toggle" type="button" aria-controls="v2-connection-panel">收起</button>
+  </div>
   <p class="helper">输入设备 ID 即可连接。输入框中的设置仅用于当前浏览器。</p>
   <form id="connect-form" novalidate>
    <details id="v2-server-settings" class="server-settings">
@@ -88,6 +91,7 @@
  </aside>
  <section class="stage" aria-label="RustDesk 远程桌面">
   <div class="workspace-switcher">
+   <button id="v2-connection-toggle" class="connection-panel-toggle" type="button" aria-controls="v2-connection-panel" aria-expanded="true">收起连接面板</button>
    <nav class="mode-tabs" role="tablist" aria-label="远程连接功能">
     <button type="button" id="v2-mode-desktop" role="tab" aria-selected="true">桌面</button>
     <button type="button" id="v2-mode-file" role="tab" aria-selected="false">文件</button>
