@@ -31,8 +31,8 @@ function reply(res,data){
  let browser;
  try{
   browser=await chromium.launch({headless:true,...(process.env.RD_CHROMIUM?{executablePath:process.env.RD_CHROMIUM}:{})});
-  for(const width of [1440,390,320]){
-   const p=await browser.newPage({viewport:{width,height:780},hasTouch:width<500,isMobile:width<500,serviceWorkers:"block"});
+  for(const width of [1440,720,390,320]){
+   const p=await browser.newPage({viewport:{width,height:width===720?450:780},hasTouch:width<500,isMobile:width<500,serviceWorkers:"block"});
    const prevented=[],errors=[];const start=requests.length;
    p.on("pageerror",e=>errors.push(e.message));
    await p.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():(prevented.push("non-loopback"),r.abort()));
@@ -68,14 +68,18 @@ function reply(res,data){
     assert(!await panel.isVisible());
     assert.equal(await p.getByRole("heading",{name:"远程连接",exact:true}).count(),0);
     const collapsedBounds=await frame.boundingBox();assert(collapsedBounds);
-    if(width===1440)assert(collapsedBounds.width>startBounds.width+250);
+    if(width>760)assert(collapsedBounds.width>startBounds.width+250);
     else assert(Math.abs(collapsedBounds.width-startBounds.width)<=1);
     assert.equal(await canvas.getAttribute("width"),"1920");
     assert.equal(await canvas.getAttribute("height"),"1080");
     if(width<500)await toggle.tap();else await toggle.press("Space");
     assert.equal(await toggle.getAttribute("aria-expanded"),"true");
     assert(await panel.isVisible());
-    if(width<500)assert(await p.locator("#v2-connection-heading").evaluate(e=>document.activeElement===e));
+    const heading=p.locator("#v2-connection-heading");
+    assert(await heading.evaluate(e=>document.activeElement===e),"reopening should move focus into the panel at "+width+"px");
+    assert(await heading.evaluate(e=>{const r=e.getBoundingClientRect(),a=e.closest("aside").getBoundingClientRect();return r.top>=Math.max(a.top,0)-1&&r.bottom<=Math.min(a.bottom,innerHeight)+1;}),"focused heading must not be clipped at "+width+"px");
+    await p.keyboard.press("Tab");
+    assert(await p.locator("#v2-close-connection-panel").evaluate(e=>document.activeElement===e),"Tab should reach the reopened panel action, not the unrelated mode tabs");
     assert.equal(await p.locator("#v2-message").textContent(),"合成：连接状态保留");
     assert.equal(await p.locator("#shared-info").textContent(),"合成：共享列表状态保留");
     assert(await frame.evaluate(e=>e===window.fixtureFrame));
