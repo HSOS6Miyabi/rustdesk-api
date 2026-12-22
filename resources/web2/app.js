@@ -763,6 +763,9 @@
     return data.data===undefined?data:data.data;
     }catch(error){if(error.name==="AbortError")throw Error("请求超时");throw error;}finally{if(timer!==null)window.clearTimeout(timer);}
   }
+  function gatewayStatus(error){
+    return [502,503,504].includes(error?.httpStatus)?"服务暂不可用（HTTP "+error.httpStatus+"），请稍后重试。":"";
+  }
   function ownerAvatar(peer){
     const span=document.createElement("span");span.className="webclient-user-avatar";span.setAttribute("aria-hidden","true");
     const initial=document.createElement("span");initial.textContent=Array.from(String(peer.owner_username||"U"))[0]?.toUpperCase()||"U";span.append(initial);
@@ -801,7 +804,8 @@
       }
     }catch(err){
       if(epoch!==accountEpoch)return;
-      message("无法自动读取服务器信息，请手动填写连接设置。");
+      const gateway=gatewayStatus(err);
+      message(gateway?"无法读取服务器信息："+gateway:"无法自动读取服务器信息，请手动填写连接设置。");
     }
     if(!initialDeviceId&&!config.host.value.trim())serverSettings.open=true;
   }
@@ -893,7 +897,7 @@
         info.textContent="登录已失效，请重新登录。";
         await Promise.allSettled([setupLoginOptions(),showCaptcha()]);return;
       }
-      if(current())info.textContent="读取共享设备失败："+e.message;
+      if(current())info.textContent="读取共享设备失败："+(gatewayStatus(e)||e.message);
     }finally{
       if(current()){sharedLoading=false;syncSharedPager();}
     }
@@ -1028,7 +1032,7 @@
       ]);
       if(sequence!==lookupSequence||token!==state.token)return;
       const failed=results.filter(result=>result.status==="rejected");
-      if(failed.length===results.length)throw failed[0].reason;
+      if(failed.length===results.length)throw (failed.find(result=>gatewayStatus(result.reason))||failed[0]).reason;
       const devices=new Map();
       for(const peer of results.flatMap(result=>result.status==="fulfilled"?result.value?.list||[]:[])){
         if(peer.id&&!devices.has(String(peer.id)))devices.set(String(peer.id),peer);
@@ -1039,7 +1043,7 @@
       if(failed.length){
         const warning=document.createElement("div");
         warning.setAttribute("role","status");
-        warning.textContent=results[0].status==="rejected"?"暂时无法搜索名下设备，以下为共享设备搜索结果。":"暂时无法搜索共享设备，以下为名下设备搜索结果。";
+        warning.textContent=(results[0].status==="rejected"?"暂时无法搜索名下设备，以下为共享设备搜索结果。":"暂时无法搜索共享设备，以下为名下设备搜索结果。")+(gatewayStatus(failed[0].reason)||"");
         target.append(warning);
       }
       if(!found.length){
@@ -1071,7 +1075,7 @@
       }
       await enrichDeviceStatuses(indicators,()=>sequence===lookupSequence&&token===state.token);
     }catch(error){
-      if(sequence===lookupSequence&&token===state.token)target.textContent="设备搜索失败："+error.message;
+      if(sequence===lookupSequence&&token===state.token)target.textContent="设备搜索失败："+(gatewayStatus(error)||error.message);
     }
   }
   el("v2-search-device").addEventListener("click",searchDevices);

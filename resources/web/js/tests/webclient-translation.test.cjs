@@ -61,12 +61,13 @@ test("English and other locales retain menu labels and cannot expose the raw adm
 });
 
 const extraDisplayLabels = {"Decrease": "缩小", "Increase": "放大", "True color (4:4:4)": "真彩模式（4:4:4）"};
+const androidNavigationLabels = {"Back": "回退", "Home": "主页", "Apps": "应用"};
 
 test("the rebuilt WebClient bundle contains the localized UI and readable English hint", () => {
   // Vite can emit literal Unicode or escape it during minification.
   const bundle = fs.readFileSync(path.join(__dirname, "../dist/index.js"), "utf8")
     .replace(/\\u([0-9a-f]{4})/gi, (_, value) => String.fromCharCode(parseInt(value, 16)));
-  for (const [key, value] of Object.entries({...labels, ...extraDisplayLabels})) {
+  for (const [key, value] of Object.entries({...labels, ...extraDisplayLabels, ...androidNavigationLabels})) {
     assert.ok(bundle.includes(value), "stale generated WebClient bundle, missing: " + key);
   }
   assert.ok(bundle.includes("Enter the username and password of an administrator on the remote device."));
@@ -82,4 +83,15 @@ test("WebClient display menu localizes scale controls and true-color label witho
   }
   assert.equal(translate("zh_TW", "Password"), "密碼");
   assert.equal(translate("zh_CN", "unknown-webclient-display-label"), "unknown-webclient-display-label");
+});
+
+
+test("WebClient uses upstream Chinese labels for Android navigation without changing fallbacks", () => {
+  const translate = translator();
+  for (const [key, value] of Object.entries(androidNavigationLabels)) {
+    assert.equal(translate("zh_CN", key), value);
+    assert.equal(translator("?lang=zh-Hans")("en_US", key), value);
+    assert.equal(translate("en_US", key), key);
+    assert.equal(translate("unknown_ZZ", key), key);
+  }
 });

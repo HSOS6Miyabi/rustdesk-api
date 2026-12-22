@@ -1760,7 +1760,11 @@
   }
   function table(p,rows,emptyHint=null){
     if(state.loading)return '<div class="loading-table"><span class="spinner"></span>正在读取数据…</div>';
-    if(state.error)return '<div class="empty">'+icon("info",32)+'<h3>读取数据失败</h3><p>'+esc(state.error)+'</p></div>';
+    if(state.error){
+      const isDateLog=p.readonly&&dateFilteredLogs.has(state.page);
+      return '<div class="empty"'+(isDateLog?' role="alert"':'')+'>'+icon("info",32)+'<h3>读取数据失败</h3><p>'+
+        esc(state.error)+'</p>'+(isDateLog?'<p>请重新应用日期范围，或选择全部日期后重试。</p>':'')+'</div>';
+    }
     if(!rows.length)return '<div class="empty">'+icon("info",32)+'<h3>'+esc(emptyHint?.[0]||"暂无记录")+'</h3><p>'+esc(emptyHint?.[1]||"请调整筛选条件或创建新的记录。")+'</p></div>';
     const allCols=p.columns||[];
     const pairCandidates={...deviceNamePairs};

@@ -31,7 +31,9 @@ function reply(res,data){
  let browser;
  try{
   browser=await chromium.launch({headless:true,...(process.env.RD_CHROMIUM?{executablePath:process.env.RD_CHROMIUM}:{})});
-  for(const width of [1440,720,390,320]){
+  const widths=[1440,720,390,320].filter(width=>!process.env.RD_PANEL_WIDTH||width===Number(process.env.RD_PANEL_WIDTH));
+  assert(widths.length,"No matching browser viewport");
+  for(const width of widths){
    const p=await browser.newPage({viewport:{width,height:width===720?450:780},hasTouch:width<500,isMobile:width<500,serviceWorkers:"block"});
    const prevented=[],errors=[];const start=requests.length;
    p.on("pageerror",e=>errors.push(e.message));
@@ -61,6 +63,15 @@ function reply(res,data){
      await panel.hover({position:{x:50,y:115}});await p.mouse.wheel(0,400);
      await p.waitForFunction(()=>document.querySelector("#v2-connection-panel").scrollTop>0);
     }
+    if(width<=760){
+     await panel.evaluate(e=>window.scrollTo(0,e.getBoundingClientRect().top+scrollY+185));
+     await p.waitForFunction(()=>document.querySelector("#v2-connection-panel").getBoundingClientRect().top<-120);
+    }
+    const closePanel=p.locator("#v2-close-connection-panel");
+    assert(await closePanel.evaluate(e=>{const r=e.getBoundingClientRect(),a=e.closest("aside").getBoundingClientRect();
+     const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+     return r.top>=Math.max(0,a.top)-1&&r.bottom<=Math.min(innerHeight,a.bottom)+1&&e.contains(hit);
+    }),"the collapse action must remain visible and clickable while the connection fields scroll at "+width+"px");
     const countBefore=requests.length;
     await toggle.focus();await p.keyboard.press("Enter");
     assert.equal(await toggle.getAttribute("aria-expanded"),"false");
