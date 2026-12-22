@@ -4572,3 +4572,38 @@ test("settings log cursor pages reach same-day overflow without clipping at thre
     }finally{await context.close();}
   }
 });
+const keyboardRoutes=[
+ {page:"notifications",path:"/api/admin/notification/list",row:{id:14,event_type:"audit.file",recipient:"keyboard-fixture@example.test",status:"sent"},text:"keyboard-fixture@example.test"},
+ {page:"push",path:"/api/admin/push/history",row:{id:14,title:"Keyboard fake push",status:"sent"},text:"Keyboard fake push"},
+ {page:"clientBuilder",path:"/api/admin/client_builder/tasks",row:{id:14,platform:"windows-x64",version:"1.5.3",status:"ready"},text:"任务 #14"}
+];
+for(const spec of keyboardRoutes)test("isolated history keyboard focus "+spec.page,async()=>{
+ const negative=[];
+ const {page,context}=await pageForViewport(1024,800,true,async p=>{
+  await p.route("**/*",async rt=>{
+   const req=rt.request(),u=new URL(req.url());
+   if(u.origin!==baseUrl){negative.push("outside");return rt.abort();}
+   if(req.method()!=="GET"){ if(u.pathname.match(/\/api\/admin\/(notification|push|client_builder)/))negative.push("mutation");return rt.abort();}
+   if(u.pathname!==spec.path)return rt.continue();
+   if(u.searchParams.get("from_date")==="2026-12-03")return rt.fulfill({status:503,contentType:"application/json",body:JSON.stringify({error:"synthetic focus read error"})});
+   return rt.fulfill({json:{code:0,data:{list:[spec.row],total:1}}});
+  });
+ });
+ try{
+  page.setDefaultTimeout(7000);
+  await page.evaluate(a=>{location.hash="#/"+a;},spec.page);
+  await page.getByText(spec.text).and(page.locator(":visible")).first().waitFor();
+  const toolbar=page.locator('[data-log-key="'+spec.page+'"]');
+  const start=toolbar.locator('[name="from_date"]'),end=toolbar.locator('[name="to_date"]');
+  const apply=toolbar.getByRole("button",{name:"应用日期"});
+  await start.fill("2026-12-03");await end.fill("2026-12-04");
+  await apply.focus();
+  assert(await apply.evaluate(b=>document.activeElement===b));
+  await page.keyboard.press("Enter");
+  await page.getByText(/synthetic focus read error/).and(page.locator(":visible")).first().waitFor();
+  assert(await apply.evaluate(b=>document.activeElement===b),"keyboard submit must keep focus at the replaced date toolbar");
+  await page.keyboard.press("Shift+Tab");
+  assert(await end.evaluate(b=>document.activeElement===b));
+  assert.deepEqual(negative,[]);
+ }finally{await context.close();}
+});

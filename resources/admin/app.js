@@ -874,10 +874,12 @@
   function logDateForm(key){
     if(!dateFilteredLogs.has(key))return "";
     const range=dateBoundsForLog(key);
+    // Stable per-history IDs let the ordinary render path restore keyboard focus.
+    const focusPrefix="log-date-"+esc(key)+"-";
     return '<form data-log-date-form="true" class="table-toolbar log-date-toolbar" data-log-key="'+esc(key)+'" aria-label="日志日期范围">'+
-      '<label class="field"><span>开始日期</span><input name="from_date" type="date" value="'+esc(range.from_date||"")+'"></label>'+
-      '<label class="field"><span>结束日期（含当日）</span><input name="to_date" type="date" value="'+esc(range.to_date||"")+'"></label>'+
-      '<button class="btn btn-primary" type="submit">应用日期</button><button class="btn" type="button" data-action="log-date-clear" data-key="'+esc(key)+'">全部日期</button>'+
+      '<label class="field"><span>开始日期</span><input name="from_date" type="date" value="'+esc(range.from_date||"")+'" id="'+focusPrefix+'from"></label>'+
+      '<label class="field"><span>结束日期（含当日）</span><input name="to_date" type="date" value="'+esc(range.to_date||"")+'" id="'+focusPrefix+'to"></label>'+
+      '<button class="btn btn-primary" type="submit" id="'+focusPrefix+'apply">应用日期</button><button class="btn" type="button" data-action="log-date-clear" data-key="'+esc(key)+'" id="'+focusPrefix+'clear">全部日期</button>'+
       '</form>';
   }
   function activeKey(){return state.page==="addressbooks"&&state.bookTab==="collections"?"collections":state.page;}
