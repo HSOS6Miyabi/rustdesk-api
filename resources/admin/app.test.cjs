@@ -3485,3 +3485,47 @@ test("personal push history preserves date scope across pages and distinguishes 
   assert.doesNotMatch(history(),/暂时无法读取发送记录|fixture-range-second/);
   assert.equal(last().get("page"),"1");
 });
+
+test("email event send history keeps its own date controls through a failed range",async()=>{
+  const success=(list,total)=>({ok:true,status:200,async json(){return {code:0,data:{list,total}};}});
+  let releaseFailure;
+  const app=createConsole(true,{}, {},{beforeRequest(route,opts,url){
+    if(route!=="/notification/list")return;
+    assert.equal(opts?.method||"GET","GET");
+    const q=url.searchParams,from=q.get("from_date");
+    if(from==="2026-12-03")return new Promise(resolve=>{releaseFailure=()=>resolve({ok:false,status:503,async json(){return {error:"synthetic history unavailable"};}});});
+    if(from==="2026-12-02")return success([],0);
+    return success([{id:49,event_type:"audit.file",recipient:q.get("page")==="2"?"synthetic-second@example.test":"synthetic-first@example.test",status:"sent",created_at:1710000000}],121);
+  }});
+  await app.settle();
+  await app.open("notifications");
+  const list=()=>app.calls.filter(x=>x.endpoint==="/notification/list");
+  const last=()=>new URLSearchParams(list().at(-1).query);
+  const submit=(from,to)=>app.events.submit({target:{getAttribute:()=>null,dataset:{logDateForm:"true",logKey:"notifications"},elements:{from_date:{value:from},to_date:{value:to}}},preventDefault(){}});
+  await submit("2026-12-01","2026-12-04");
+  await app.events.click({target:{closest:()=>({dataset:{action:"page-index",scope:"",page:"2"}})}});
+  assert.equal(last().get("page"),"2");
+  assert.equal(last().get("from_date"),"2026-12-01");
+  assert.equal(last().get("to_date"),"2026-12-04");
+  assert.match(app.root.innerHTML,/synthetic-second/);
+  const count=list().length;
+  await submit("2026-12-04","2026-12-01");
+  assert.equal(list().length,count);
+  assert.match(app.root.innerHTML,/synthetic-second/);
+  const failure=submit("2026-12-03","2026-12-04");
+  await app.settle();
+  assert.equal(typeof releaseFailure,"function");
+  assert.match(app.root.innerHTML,/正在读取邮件发送记录/);
+  assert.doesNotMatch(app.root.innerHTML,/synthetic-second|分页导航/);
+  releaseFailure();await failure;
+  assert.equal(last().get("page"),"1");
+  assert.match(app.root.innerHTML,/data-log-key="notifications"/);
+  assert.match(app.root.innerHTML,/name="from_date" type="date" value="2026-12-03"/);
+  assert.match(app.root.innerHTML,/name="to_date" type="date" value="2026-12-04"/);
+  assert.match(app.root.innerHTML,/暂时无法读取邮件发送记录/);
+  assert.doesNotMatch(app.root.innerHTML,/synthetic-second|分页导航|此日期范围内没有邮件发送记录|id="notification-form"/);
+  await submit("2026-12-02","2026-12-04");
+  assert.match(app.root.innerHTML,/此日期范围内没有邮件发送记录/);
+  assert.doesNotMatch(app.root.innerHTML,/暂时无法读取邮件发送记录|synthetic-second/);
+  assert.equal(last().get("page"),"1");
+});
