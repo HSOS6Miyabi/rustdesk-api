@@ -36,6 +36,16 @@ func noticePresentation(category, heading, body string) mailPresentation {
 	return p
 }
 
+func adminNoticePresentation(eventLabel, subject, body string) mailPresentation {
+	heading := strings.TrimPrefix(subject, "[RustDesk] ")
+	p := noticePresentation("管理员通知", heading, body)
+	// The administrative delivery queue prepends the event label in plaintext.
+	// HTML already displays that label as its heading, so do not repeat it.
+	if eventLabel != "" && subject == "[RustDesk] "+eventLabel && len(p.Paragraphs) > 1 && len(p.Paragraphs[0]) == 1 && p.Paragraphs[0][0] == eventLabel {
+		p.Paragraphs = p.Paragraphs[1:]
+	}
+	return p
+}
 func normalizeMailNewlines(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 }

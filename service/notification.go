@@ -203,7 +203,7 @@ func processNotificationQueueContext(ctx context.Context, limit int) (int, error
 			Updates(map[string]interface{}{"status":"sending", "locked_at":now})
 		if claim.Error != nil { return sent, claim.Error }
 		if claim.RowsAffected != 1 { continue }
-		sendErr := SendMail(row.Recipient, row.Subject, row.Body)
+		sendErr := SendMail(row.Recipient, row.Subject, row.Body, adminNoticePresentation(notificationEventNames[row.EventType], row.Subject, row.Body))
 		values := map[string]interface{}{"attempts": row.Attempts+1, "locked_at":int64(0)}
 		if sendErr == nil {
 			values["status"] = "sent"
