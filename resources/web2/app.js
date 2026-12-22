@@ -14,9 +14,13 @@
     connectionToggle.addEventListener("click",()=>{
       const expanded=connectionPanel.hidden;
       setConnectionPanelExpanded(expanded);
-      if(expanded&&window.matchMedia("(max-width: 760px)").matches){
-        el("v2-connection-heading")?.focus({preventScroll:true});
-        connectionPanel.scrollIntoView({block:"start"});
+      if(expanded){
+        const heading=el("v2-connection-heading");
+        heading?.focus({preventScroll:true});
+        if(window.matchMedia("(max-width: 760px)").matches){
+          connectionPanel.scrollIntoView({block:"start"});
+        }
+        heading?.scrollIntoView({block:"nearest",inline:"nearest"});
       }
     });
     el("v2-close-connection-panel")?.addEventListener("click",()=>{
