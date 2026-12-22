@@ -2737,6 +2737,11 @@
       '<button class="btn btn-sm" data-action="push-test" data-id="'+esc(x.id)+'" '+(x.enabled?'':'disabled')+'>测试</button>'+
       '<button class="btn btn-sm btn-danger" data-action="push-delete" data-id="'+esc(x.id)+'">删除</button></span></div>'
     ).join("")||'<p>尚未添加推送渠道。</p>';
+    const historyRange=dateBoundsForLog("push");
+    const filteredHistory=!!(historyRange.from_date||historyRange.to_date);
+    const historyReady=!state.loading&&!state.error;
+    const historySummary=state.loading?"正在读取发送记录…":
+      (filteredHistory?"此日期范围内共 ":"共 ")+state.pushTotal+" 条发送记录。失败后可以重试。";
     const statusNames={pending:"等待发送",sending:"正在发送",retry:"等待重试",paused:"暂停发送",sent:"发送成功",failed:"发送失败"};
     const history=(state.pushHistory||[]).map(x=>
       '<div class="status-row"><span><strong>'+esc(x.title)+'</strong>'+
@@ -2744,7 +2749,7 @@
       ' · 尝试 '+esc(x.attempts)+' 次 · '+date(x.created_at)+
       (x.last_error?' · '+esc(x.last_error):'')+'</span></span>'+
       (x.status==="failed"?'<button class="btn btn-sm" data-action="push-retry" data-id="'+esc(x.id)+'">重新发送</button>':'')+
-      '</div>').join("")||'<p>目前没有发送记录。</p>';
+      '</div>').join("")||'<p>'+(filteredHistory?"此日期范围内没有发送记录。":"目前没有发送记录。")+'</p>';
     const streamKeys=(state.pushStreamKeys||[]).map(x=>
       '<div class="status-row"><span><strong>'+esc(x.name)+'</strong><span class="cell-sub">'+esc(x.prefix)+
       ' · '+(x.revoked_at?'已撤销':x.expires_at&&Number(x.expires_at)*1000<Date.now()?'已过期':'可用')+
@@ -2768,8 +2773,8 @@
       '<button class="btn btn-sm" data-action="refresh">刷新</button></div><div class="tips">'+channels+'</div></section>'+
       '<div style="margin-top:16px">'+config+'</div>'+streamPanel+
       '<section class="panel" style="margin-top:16px"><div class="panel-header"><div><h2 class="panel-title">发送记录</h2>'+
-      '<p class="panel-sub">共 '+esc(state.pushTotal)+' 条发送记录。失败后可以重试。</p></div></div>'+
-      logDateForm("push")+'<div class="tips">'+history+'</div>'+pagination()+'</section>';
+      '<p class="panel-sub" role="'+(state.error?'alert':'status')+'">'+esc(historySummary)+'</p></div></div>'+
+      logDateForm("push")+(historyReady?'<div class="tips">'+history+'</div>'+pagination():"")+'</section>';
   }
 
   function profile(){
@@ -3031,7 +3036,8 @@
       catalog);
   }
   function renderPage(){
-    if(state.error&&["contacts","server","settings","retention","mail","notifications","clientBuilder","push","profile"].includes(state.page))return pageHeading(pages[state.page].name,"读取数据失败",button("重试","refresh",true))+'<div class="warning" role="alert">'+esc(state.error)+'</div>';
+    if(state.error&&state.page==="push")return pageHeading(pages.push.name,"读取数据失败",button("重试","refresh",true))+'<section class="panel">'+logDateForm("push")+'<div class="warning" role="alert">暂时无法读取发送记录。请重新应用日期或重试。 '+esc(state.error)+'</div></section>';
+    if(state.error&&["contacts","server","settings","retention","mail","notifications","clientBuilder","profile"].includes(state.page))return pageHeading(pages[state.page].name,"读取数据失败",button("重试","refresh",true))+'<div class="warning" role="alert">'+esc(state.error)+'</div>';
     if(state.page==="overview")return overview();
     if(state.page==="contacts")return contacts();
     if(state.page==="shared")return shared();
