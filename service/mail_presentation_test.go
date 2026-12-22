@@ -104,3 +104,43 @@ func TestOutboundMailTreatsDynamicValuesAsText(t *testing.T) {
 		t.Fatalf("wrong MIME type: %s", media)
 	}
 }
+
+func TestAdminNoticeOnlyRemovesQueueHeading(t *testing.T) {
+ cases:=[]struct{body string;n int}{
+ {"Title\n\nDescription",1},{"Title\r\n\r\nDescription",1},{"Title",1},
+ {"Title\nSecond line\n\nDescription",2},{"Other\n\nDescription",2},{"Title revised\n\nDescription",2},
+ }
+ for _,c:=range cases{
+ p:=adminNoticePresentation("Title","[RustDesk] Title",c.body)
+ if p.Heading!="Title"||len(p.Paragraphs)!=c.n{t.Fatalf("%q: %#v",c.body,p)}
+ if strings.Contains(c.body,"Description") && p.Paragraphs[len(p.Paragraphs)-1][0]!="Description"{t.Fatal("lost description")}
+ }
+ for _,p:=range []mailPresentation{
+ adminNoticePresentation("Previous label","[RustDesk] Title","Title\n\nDescription"),
+ adminNoticePresentation("Title","Title","Title\n\nDescription"),
+ adminNoticePresentation("","[RustDesk] Title","Title\n\nDescription"),
+ }{if len(p.Paragraphs)!=2{t.Fatal("unproven queue header was removed")}}
+}
+
+func TestAdminNoticePreservesExactQueueMailMIME(t *testing.T) {
+	const label = "登录异常"
+	const subject = "[RustDesk] " + label
+	const description = "来源设备 <测试>\n请核对。"
+	const plain = label + "\n\n" + description
+	p := adminNoticePresentation(label, subject, plain)
+	wire, err := composeOutboundMail("sender@example.test", "recipient@example.test", subject, plain, "合成团队", p, time.Unix(0, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mail := mailtest.Read(t, string(wire))
+	if normalizeMailNewlines(mail.Plain) != plain || mail.Subject != subject {
+		t.Fatal("configured subject or decoded plaintext changed")
+	}
+	if !strings.Contains(mail.HTML, ">"+label+"</h1>") || strings.Contains(mail.HTML, ">"+label+"</p>") || !strings.Contains(mail.HTML, "来源设备 &lt;测试&gt;<br>请核对。") {
+		t.Fatal("expected one visible event heading and intact HTML description")
+	}
+	unrecognized := adminNoticePresentation("", subject, plain)
+	if len(unrecognized.Paragraphs) != 2 || unrecognized.Paragraphs[0][0] != label {
+		t.Fatal("unrecognized event must retain all original paragraphs")
+	}
+}

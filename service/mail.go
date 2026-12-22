@@ -227,10 +227,10 @@ func sendSMTPWithTLS(settings *model.SMTPSetting,to,subject,body string,tlsOptio
 	return nil
 }
 
-func SendMail(to,subject,body string) error {
+func SendMail(to,subject,body string,presentation ...mailPresentation) error {
 	settings,err:=currentMailSettings()
 	if err!=nil{return err}
-	return sendSMTP(settings,to,subject,body)
+	return sendSMTP(settings,to,subject,body,presentation...)
 }
 
 func SendTestMail(to string) error {
