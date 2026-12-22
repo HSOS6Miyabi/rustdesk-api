@@ -3529,3 +3529,38 @@ test("email event send history keeps its own date controls through a failed rang
   assert.doesNotMatch(app.root.innerHTML,/暂时无法读取邮件发送记录|synthetic-second/);
   assert.equal(last().get("page"),"1");
 });
+
+test("installer build history can correct failed dates without acting on stale installer rows",async()=>{
+  const ok=(list,total)=>({ok:true,status:200,async json(){return {code:0,data:{list,total}};}});
+  const app=createConsole(true,{}, {},{beforeRequest(route,_opts,url){
+    if(route!=="/client_builder/tasks")return;
+    const q=url.searchParams,from=q.get("from_date");
+    if(from==="2026-12-03")return {ok:false,status:503,async json(){return {error:"synthetic installer history unavailable"};}};
+    if(from==="2026-12-02")return ok([],0);
+    return ok([{id:q.get("page")==="2"?82:81,platform:"windows-x64",version:"1.5.3",status:"ready"}],121);
+  }});
+  await app.settle();
+  await app.open("clientBuilder");
+  const taskCalls=()=>app.calls.filter(x=>x.endpoint==="/client_builder/tasks");
+  const last=()=>new URLSearchParams(taskCalls().at(-1).query);
+  const submit=(from,to)=>app.events.submit({target:{getAttribute:()=>null,dataset:{logDateForm:"true",logKey:"clientBuilder"},elements:{from_date:{value:from},to_date:{value:to}}},preventDefault(){}});
+  await submit("2026-12-01","2026-12-04");
+  await app.events.click({target:{closest:()=>({dataset:{action:"page-index",scope:"tasks",page:"2"}})}});
+  assert.equal(last().get("page"),"2");
+  assert.equal(last().get("from_date"),"2026-12-01");
+  assert.equal(last().get("to_date"),"2026-12-04");
+  assert.match(app.root.innerHTML,/任务 #82/);
+  await submit("2026-12-03","2026-12-04");
+  assert.equal(last().get("page"),"1");
+  assert.match(app.root.innerHTML,/data-log-key="clientBuilder"/);
+  assert.match(app.root.innerHTML,/name="from_date" type="date" value="2026-12-03"/);
+  assert.match(app.root.innerHTML,/name="to_date" type="date" value="2026-12-04"/);
+  assert.match(app.root.innerHTML,/暂时无法读取构建历史/);
+  assert.doesNotMatch(app.root.innerHTML,/任务 #82|data-action="client-download"|尚未创建安装包任务/);
+  await submit("2026-12-02","2026-12-04");
+  assert.match(app.root.innerHTML,/此日期范围内没有构建任务/);
+  assert.doesNotMatch(app.root.innerHTML,/暂时无法读取构建历史|任务 #82/);
+  assert.equal(last().get("page"),"1");
+  assert(app.calls.filter(x=>x.endpoint==="/client_builder/profiles").every(x=>!new URLSearchParams(x.query).has("from_date")));
+  assert(app.calls.filter(x=>x.endpoint.startsWith("/client_builder/")).every(x=>x.method==="GET"));
+});

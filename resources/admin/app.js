@@ -2591,13 +2591,14 @@
       '<button class="btn btn-sm btn-danger" data-action="client-delete" data-id="'+esc(profile.id)+'">删除配置</button>'+
       '</span></div>').join("")||'<p class="tips">暂无客户端配置，可以填写上方表单创建。</p>';
     const status={pending:"等待处理",building:"正在获取官方安装包",ready:"安装包已准备好",failed:"处理失败"};
-    const history=tasks.map(task=>'<div class="status-row client-task-row"><span><strong>任务 #'+esc(task.id)+'</strong>'+
+    const hasHistoryRange=Object.values(dateBoundsForLog("clientBuilder")).some(Boolean);
+    const history=state.loading?'<p role="status">正在读取构建历史…</p>':tasks.map(task=>'<div class="status-row client-task-row"><span><strong>任务 #'+esc(task.id)+'</strong>'+
       '<span class="cell-sub">'+esc(task.platform)+' · RustDesk '+esc(task.version)+' · '+esc(status[task.status]||task.status)+
       (task.error?' · '+esc(task.error):'')+'</span></span>'+
       (task.status==="ready"?'<button class="btn btn-sm" data-action="client-download" data-id="'+esc(task.id)+'">下载安装程序</button>':
        task.status==="failed"?'<button class="btn btn-sm" data-action="client-retry" data-id="'+esc(task.id)+'">重新处理</button>':
        '<span class="pill muted">'+esc(status[task.status]||"处理中")+'</span>')+
-      '</div>').join("")||'<p class="tips">尚未创建安装包任务。</p>';
+      '</div>').join("")||'<p class="tips">'+(hasHistoryRange?'此日期范围内没有构建任务。':'尚未创建安装包任务。')+'</p>';
     return pageHeading("客户端安装包构建",
       "可选择 RustDesk 已发布的官方版本。Windows 使用包含服务器配置的安装文件名，Linux 和 macOS 提供原始安装程序与配置脚本。",
       '<button type="button" class="btn" data-action="refresh">刷新任务状态</button>')+
@@ -2611,7 +2612,7 @@
       '<section class="panel" style="margin-top:16px"><div class="panel-header"><h2 class="panel-title">已保存的配置</h2></div>'+
       '<div class="tips">'+profileList+'</div>'+pagination({scope:"profiles",current:state.clientProfilePageNo,total:state.clientProfilesTotal})+'</section>'+
       '<section class="panel" style="margin-top:16px"><div class="panel-header"><h2 class="panel-title">历史构建任务及安装包</h2></div>'+logDateForm("clientBuilder")+
-      '<div class="tips">'+history+'</div>'+pagination({scope:"tasks",current:state.clientTaskPageNo,total:state.clientTasksTotal})+'</section>'+
+      '<div class="tips">'+history+'</div>'+(state.loading?"":pagination({scope:"tasks",current:state.clientTaskPageNo,total:state.clientTasksTotal}))+'</section>'+
       '<p class="subtitle" style="margin-top:12px">安装文件来自 RustDesk 官方发行版。对官方公布 SHA-256 的版本核对摘要；未公布摘要的旧版本会在下载时计算并保存 SHA-256。Linux 和 macOS 压缩包内包含原始安装文件与配置脚本，请在目标系统检查安装和连接。</p>';
   }
   function notificationsPage(){
@@ -3039,7 +3040,8 @@
   function renderPage(){
     if(state.error&&state.page==="push")return pageHeading(pages.push.name,"读取数据失败",button("重试","refresh",true))+'<section class="panel">'+logDateForm("push")+'<div class="warning" role="alert">暂时无法读取发送记录。请重新应用日期或重试。 '+esc(state.error)+'</div></section>';
     if(state.error&&state.page==="notifications")return pageHeading(pages.notifications.name,"读取数据失败",button("重试","refresh",true))+'<section class="panel">'+logDateForm("notifications")+'<div class="warning" role="alert">暂时无法读取邮件发送记录或通知设置。请重新应用日期或重试。 '+esc(state.error)+'</div></section>';
-    if(state.error&&["contacts","server","settings","retention","mail","clientBuilder","profile"].includes(state.page))return pageHeading(pages[state.page].name,"读取数据失败",button("重试","refresh",true))+'<div class="warning" role="alert">'+esc(state.error)+'</div>';
+    if(state.error&&state.page==="clientBuilder")return pageHeading(pages.clientBuilder.name,"读取数据失败",button("重试","refresh",true))+'<section class="panel">'+logDateForm("clientBuilder")+'<div class="warning" role="alert">暂时无法读取构建历史或客户端预设配置。请重新应用日期或重试。 '+esc(state.error)+'</div></section>';
+    if(state.error&&["contacts","server","settings","retention","mail","profile"].includes(state.page))return pageHeading(pages[state.page].name,"读取数据失败",button("重试","refresh",true))+'<div class="warning" role="alert">'+esc(state.error)+'</div>';
     if(state.page==="overview")return overview();
     if(state.page==="contacts")return contacts();
     if(state.page==="shared")return shared();
