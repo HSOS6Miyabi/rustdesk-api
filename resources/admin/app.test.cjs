@@ -180,7 +180,7 @@ function createConsole(isAdmin = false, overrides = {}, localValues = {}, behavi
   const context = {
     document: mockDocument, window: mockWindow, location: browserLocation,
     sessionStorage: session, localStorage: local, fetch,
-    AbortController, URLSearchParams,
+    AbortController, URLSearchParams, Date: behavior.Date||Date,
     setTimeout: behavior.setTimeout||(()=>1), clearTimeout: behavior.clearTimeout||(()=>{}),
     console
   };
@@ -3405,4 +3405,49 @@ test("settings date history cursors traverse same-day overflow independently",as
   await nav("settings","next");
   await app.events.submit({target:{getAttribute:()=>"log-date-form",dataset:{logDateForm:"true",logKey:"settings"},elements:{from_date:{value:"2026-12-16"},to_date:{value:"2026-12-16"}}},preventDefault(){}});
   assert.equal(q("/settings/history").has("before_id"),false);assert.equal(q("/settings/outbox").get("from_date"),"2026-12-15");assert.match(app.root.innerHTML,/日期范围共 0 条/);
+});
+test("settings cursor ranges stay pinned until refresh and discard stale completions",async()=>{
+  let now=Date.parse("2026-12-15T23:59:59Z"),release,hold=false;
+  class TestDate extends Date { static now(){return now;} }
+  const app=createConsole(true,{}, {},{Date:TestDate,beforeRequest(route,_opts,url){
+    if(!["/settings/history","/settings/outbox"].includes(route))return;
+    const cursor=url.searchParams.get("before_id"),day=url.searchParams.get("to_date");
+    const id=cursor?3:day==="2026-12-17"?23:day==="2026-12-16"?22:18;
+    const row={id,setting_key:"fixture_"+id,status:"failed"};
+    const response={ok:true,status:200,async json(){return {code:0,data:{list:[row],total:25,has_more:!cursor,next_before_id:cursor?"":"4"}}}};
+    if(hold&&route==="/settings/history"){hold=false;return new Promise(resolve=>{release=()=>resolve(response);});}
+    return response;
+  }});
+  const query=route=>new URLSearchParams(app.calls.filter(x=>x.endpoint===route).at(-1).query);
+  const before=()=>app.calls.filter(x=>[ "/settings/history","/settings/outbox"].includes(x.endpoint)).length;
+  await app.settle();await app.open("settings");
+  for(const name of ["history","outbox"]){assert.equal(query("/settings/"+name).get("from_date"),"2026-11-16");assert.equal(query("/settings/"+name).get("to_date"),"2026-12-15");}
+  now=Date.parse("2026-12-16T00:00:01Z");
+  const n=before();
+  await app.events.click({target:{closest:()=>({dataset:{action:"settings-log-page",key:"settings",direction:"next"}})}});
+  assert.equal(before(),n+2);
+  assert.equal(query("/settings/history").get("before_id"),"4");
+  assert.equal(query("/settings/history").get("to_date"),"2026-12-15");
+  assert.equal(query("/settings/outbox").get("to_date"),"2026-12-15");
+  assert.equal(query("/settings/outbox").has("before_id"),false);
+  await app.events.submit({target:{getAttribute:()=>null,dataset:{logDateForm:"true",logKey:"settingsOutbox"},elements:{from_date:{value:"2026-12-05"},to_date:{value:"2026-12-05"}}},preventDefault(){}});
+  assert.equal(query("/settings/outbox").get("to_date"),"2026-12-05");
+  assert.equal(query("/settings/history").get("before_id"),"4");
+  assert.equal(query("/settings/history").get("to_date"),"2026-12-15");
+  hold=true;const older=app.action("refresh");await app.settle();
+  assert.equal(typeof release,"function");
+  assert.equal(query("/settings/history").has("before_id"),false);
+  assert.equal(query("/settings/history").get("to_date"),"2026-12-16");
+  now=Date.parse("2026-12-17T00:00:01Z");
+  await app.action("refresh");
+  assert.equal(query("/settings/history").get("to_date"),"2026-12-17");
+  assert.equal(query("/settings/outbox").get("to_date"),"2026-12-05");
+  assert.equal(app.hooks.state.settingsHistory[0].id,23);
+  release();await older;
+  assert.equal(app.hooks.state.settingsHistory[0].id,23);
+  assert.equal(app.hooks.state.settingsLogCursors.settings.range.to_date,"2026-12-17");
+  now=Date.parse("2026-12-18T00:00:01Z");await app.open("overview");await app.open("settings");
+  assert.equal(query("/settings/history").get("to_date"),"2026-12-18");
+  assert.equal(query("/settings/history").has("before_id"),false);
+  assert.equal(query("/settings/outbox").get("to_date"),"2026-12-05");
 });
