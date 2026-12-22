@@ -2640,7 +2640,8 @@
     return pageHeading("邮件事件通知","选择需要接收邮件的事件，检查已发送邮件和失败原因。")+
       config+'<section class="panel" style="margin-top:16px">'+
       '<div class="panel-header"><h2 class="panel-title">发送记录</h2><button class="btn btn-sm" data-action="refresh">刷新</button></div>'+
-      logDateForm("notifications")+table(p,state.rows)+pagination()+'</section>';
+      logDateForm("notifications")+(state.loading?'<p class="tips" role="status">正在读取邮件发送记录…</p>':
+        table(p,state.rows,[Object.values(dateBoundsForLog("notifications")).some(Boolean)?"此日期范围内没有邮件发送记录":"暂无邮件发送记录","请调整日期范围或选择全部日期。"])+pagination())+'</section>';
   }
   function mailPage(){
     const m=state.mail||{};
@@ -3037,7 +3038,8 @@
   }
   function renderPage(){
     if(state.error&&state.page==="push")return pageHeading(pages.push.name,"读取数据失败",button("重试","refresh",true))+'<section class="panel">'+logDateForm("push")+'<div class="warning" role="alert">暂时无法读取发送记录。请重新应用日期或重试。 '+esc(state.error)+'</div></section>';
-    if(state.error&&["contacts","server","settings","retention","mail","notifications","clientBuilder","profile"].includes(state.page))return pageHeading(pages[state.page].name,"读取数据失败",button("重试","refresh",true))+'<div class="warning" role="alert">'+esc(state.error)+'</div>';
+    if(state.error&&state.page==="notifications")return pageHeading(pages.notifications.name,"读取数据失败",button("重试","refresh",true))+'<section class="panel">'+logDateForm("notifications")+'<div class="warning" role="alert">暂时无法读取邮件发送记录或通知设置。请重新应用日期或重试。 '+esc(state.error)+'</div></section>';
+    if(state.error&&["contacts","server","settings","retention","mail","clientBuilder","profile"].includes(state.page))return pageHeading(pages[state.page].name,"读取数据失败",button("重试","refresh",true))+'<div class="warning" role="alert">'+esc(state.error)+'</div>';
     if(state.page==="overview")return overview();
     if(state.page==="contacts")return contacts();
     if(state.page==="shared")return shared();
