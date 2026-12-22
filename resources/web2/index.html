@@ -27,7 +27,7 @@
 </header>
 <main class="layout" id="v2-layout">
  <aside id="v2-connection-panel" class="aside" aria-label="连接设置与共享设备">
-  <div class="section-caption">REMOTE ACCESS</div>
+  <div class="section-caption">连接工作台</div>
   <div class="connection-panel-heading">
    <h1 id="v2-connection-heading" tabindex="-1">远程连接</h1>
    <button id="v2-close-connection-panel" class="connection-panel-toggle" type="button" aria-controls="v2-connection-panel">收起</button>
@@ -69,7 +69,7 @@
     <div id="v2-device-results" class="webclient-device-results" role="status" aria-live="polite"></div>
   </div>
   <div class="separator"></div>
-  <div class="section-caption">SHARED DEVICES</div>
+  <div class="section-caption">设备共享</div>
   <div class="row-title"><h2>共享给我的设备</h2><button class="text-button" id="v2-refresh" type="button">刷新</button></div>
   <div id="shared-info" class="helper" role="status">正在读取共享设备…</div>
   <div id="shared-login" hidden>
@@ -83,7 +83,7 @@
       </div><div id="v2-mfa-fields" hidden><label for="v2-mfa-code" id="v2-mfa-label">动态验证码</label><input id="v2-mfa-code" name="code" autocomplete="one-time-code" maxlength="20" disabled><button type="button" class="text-button" id="v2-mfa-cancel">返回密码登录</button></div>
       <button class="secondary wide" type="submit" id="v2-login-submit">登录以查看共享设备</button>
     </form>
-    <a class="secondary wide" id="v2-console-login" href="/_admin/#/login?return=webclient2">在控制台使用 Passkey 登录</a>
+    <a class="secondary wide" id="v2-console-login" href="/_admin/#/login?return=webclient2">在控制台使用通行密钥登录</a>
     <a class="secondary wide" id="sso-login-link" href="/_admin/#/login?return=webclient2" hidden>使用 OIDC / SSO 登录</a>
   </div>
   <div id="shared-items" class="device-list"></div>

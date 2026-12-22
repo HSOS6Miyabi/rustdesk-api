@@ -913,7 +913,7 @@
       sso.hidden=!Array.isArray(options.ops)||options.ops.length===0;
       el("shared-login-form").hidden=!!options.disable_pwd;
       if(options.disable_pwd){
-        if(sso.hidden)el("shared-info").textContent="密码登录已关闭，请在控制台使用 Passkey 登录。";
+        if(sso.hidden)el("shared-info").textContent="密码登录已关闭，请在控制台使用通行密钥登录。";
       }
     }catch(err){if(epoch===accountEpoch)message("无法获取登录方式："+err.message);}
   }
