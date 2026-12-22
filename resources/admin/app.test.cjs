@@ -911,6 +911,8 @@ test("ordinary passkey management keeps unused ordering and manual guidance",asy
   assert.match(app.root.innerHTML,/每个访问域名下最后一把不能移除/);
   assert.match(app.root.innerHTML,/不会自动移除/);
   assert.match(app.root.innerHTML,/Windows · Chrome 通行密钥/);
+  assert.match(app.root.innerHTML,/<input id="passkey-name" maxlength="80" aria-describedby="passkey-name-hint" value="Windows · Chrome 通行密钥">/);
+  assert.match(app.root.innerHTML,/<small id="passkey-name-hint">例如：工作电脑或手机<\/small>/);
   await select("recent");
   ordered(["Recent-workstation","Middle-tablet","Old-laptop","Never-unknown","Never-new","Never-old"]);
   assert.equal(app.calls.filter(x=>x.endpoint==="/passkey/revoke"||x.endpoint.startsWith("/passkey/register")).length,0);
@@ -3599,3 +3601,33 @@ test("settings overview keeps both independent date ranges editable after histor
   assert.equal(q("/settings/outbox").toString(),outbox);
   assert(app.calls.filter(x=>x.endpoint.startsWith("/settings/")).every(x=>x.method==="GET"));
 });
+
+for(const [page,key] of [["connections","audit_conn"],["transfers","audit_file"]]){
+  test(`reversed log dates in ${page} focus the end field without reading until corrected`,async()=>{
+    const app=createConsole(true);
+    await app.settle();
+    await app.open(page);
+    const from={value:"2026-08-22"};
+    let endFocus=0;
+    const to={value:"2026-08-21",focus(){endFocus++;}};
+    const submit=()=>app.events.submit({
+      target:{getAttribute:()=>null,dataset:{logDateForm:"true",logKey:page},elements:{from_date:from,to_date:to}},
+      preventDefault(){}
+    });
+    const before=app.calls.length;
+    await submit();
+    assert.equal(app.calls.length,before);
+    assert.deepEqual([from.value,to.value],["2026-08-22","2026-08-21"]);
+    const messages=Array.from(app.hooks.toastMessages.get(app.hooks.toastScope())||[],entry=>entry.message);
+    assert.ok(messages.includes("开始日期不能晚于结束日期"));
+    assert.equal(endFocus,1);
+    to.value="2026-08-23";
+    await submit();
+    const reads=app.calls.slice(before).filter(x=>x.endpoint===`/${key}/list`);
+    assert.deepEqual(reads.map(x=>{
+      const q=new URLSearchParams(x.query);
+      return [x.method,q.get("from_date"),q.get("to_date")];
+    }),[["GET","2026-08-22","2026-08-23"]]);
+    assert.equal(endFocus,1);
+  });
+}

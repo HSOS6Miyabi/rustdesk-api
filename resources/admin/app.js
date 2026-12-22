@@ -2822,7 +2822,7 @@
       '<p class="panel-sub">使用指纹、面容或屏幕锁验证后登录。</p></div></div>'+
       '<div class="profile-card-body"><p>通行密钥与访问域名绑定。添加后可直接登录。</p>'+
       '<div class="passkey-register-row"><div class="field"><label for="passkey-name">通行密钥名称</label>'+
-      '<input id="passkey-name" maxlength="80" placeholder="例如：工作电脑或手机" value="'+esc(state.passkeyDraft??state.passkeyDefaultName)+'"></div>'+
+      '<input id="passkey-name" maxlength="80" aria-describedby="passkey-name-hint" value="'+esc(state.passkeyDraft??state.passkeyDefaultName)+'"><small id="passkey-name-hint">例如：工作电脑或手机</small></div>'+
       '<button class="btn btn-primary" type="button" data-action="passkey-register"'+(capped?' disabled aria-describedby="passkey-limit"':'')+'>添加通行密钥</button></div>'+
       (capped?'<p id="passkey-limit" class="warning">已达到 25 把通行密钥上限，请先手动移除一把。</p>':"")+
       '<div class="field"><label for="passkey-sort">按使用情况排序</label><select id="passkey-sort" aria-describedby="passkey-sort-hint">'+
@@ -5079,7 +5079,7 @@
       const key=f.dataset?.logKey||state.page;
       if(!dateFilteredLogs.has(key)||!logDateKeyInPage(key))return;
       const from_date=f.elements.from_date.value,to_date=f.elements.to_date.value;
-      if(from_date&&to_date&&from_date>to_date){toast("开始日期不能晚于结束日期",true);return;}
+      if(from_date&&to_date&&from_date>to_date){toast("开始日期不能晚于结束日期",true);f.elements.to_date.focus?.();return;}
       state.logRanges[key]={from_date,to_date};logDatePageReset(key);await load();return;
     }
     if(!["passkey-rename-form","login-form","register-account-form","account-profile-form","edit-form","contact-form","command-form","password-form","notification-form","client-profile-form","push-channel-form","push-stream-key-form","device-transfer-form","reset-password-form","retention-form","mail-settings-form","mail-test-form","forgot-password-form","public-password-reset-form","accept-invitation-form","mfa-login-form","mfa-activate-form","mfa-confirm-form","email-change-form"].includes(formID))return;
