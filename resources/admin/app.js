@@ -824,18 +824,24 @@
     return '<p class="settings-section-intro settings-preview-limit" role="status">按记录编号降序，最多显示 '+limit+' 条。'+
       (count>=limit?"已达到显示上限，可能还有其他匹配记录未显示。可缩小日期范围；同日超限仍会截断。":"")+'</p>';
   }
-  function resetSettingsLogCursor(key){state.settingsLogCursors[key]={stack:[""],total:null,next:""};}
-  function settingsLogCursorParams(key){
+  function resetSettingsLogCursor(key,resetRange=false){
+    const range=resetRange?null:state.settingsLogCursors[key].range;
+    state.settingsLogCursors[key]={stack:[""],total:null,next:"",range};
+  }
+  function resetSettingsLogTraversal(){
+    resetSettingsLogCursor("settings",true);resetSettingsLogCursor("settingsOutbox",true);
+  }
+  function settingsLogCursorParams(key,range){
     const query=new URLSearchParams(key==="settings"?{limit:settingsHistoryPreviewLimit,page_size:settingsHistoryPreviewLimit}:{category:state.settingsFailedCategory,page_size:settingsOutboxPreviewLimit});
     const before=state.settingsLogCursors[key].stack.at(-1);if(before)query.set("before_id",before);
-    return addLogDates(query,key).toString();
+    return addLogDates(query,key,range).toString();
   }
-  function settingsLogCursorResult(key,data){
+  function settingsLogCursorResult(key,data,range){
     const current=state.settingsLogCursors[key];
     const total=Number.isSafeInteger(data?.total)&&data.total>=0?data.total:null;
     const cursor=data?.next_before_id;
     const valid=typeof cursor==="string"&&/^[1-9][0-9]{0,18}$/.test(cursor)&&(cursor.length<19||cursor<="9223372036854775807");
-    return {...current,total,next:total!==null&&data.has_more===true&&valid&&!current.stack.includes(cursor)?cursor:""};
+    return {...current,range,total,next:total!==null&&data.has_more===true&&valid&&!current.stack.includes(cursor)?cursor:""};
   }
   function settingsLogPageNote(key,count,limit){
     const page=state.settingsLogCursors[key];
@@ -851,18 +857,18 @@
   function settingsPreviewLoading(){
     return '<p class="settings-section-intro settings-preview-loading" role="status">正在读取记录…</p>';
   }
-  function dateBoundsForLog(key){
+  function dateBoundsForLog(key,now=Date.now()){
     if(!dateFilteredLogs.has(key))return {};
     if(Object.hasOwn(state.logRanges,key))return state.logRanges[key];
     if(key==="clientBuilder")return {};
-    const now=Date.now();
+    const pinned=state.settingsLogCursors[key]?.range;if(pinned)return pinned;
     const day=timestamp=>new Date(timestamp).toISOString().slice(0,10);
     return {from_date:day(now-29*86400000),to_date:day(now)};
   }
   function logDateKeyInPage(key){return key===state.page||(state.page==="settings"&&key==="settingsOutbox");}
-  function logDatePageReset(key){if(key==="clientBuilder")state.clientTaskPageNo=1;else state.pageNo=1;if(key==="settings"||key==="settingsOutbox")resetSettingsLogCursor(key);}
-  function addLogDates(query,key){
-    for(const [field,value] of Object.entries(dateBoundsForLog(key)))if(value)query.set(field,value);
+  function logDatePageReset(key){if(key==="clientBuilder")state.clientTaskPageNo=1;else state.pageNo=1;if(key==="settings"||key==="settingsOutbox")resetSettingsLogCursor(key,true);}
+  function addLogDates(query,key,range=dateBoundsForLog(key)){
+    for(const [field,value] of Object.entries(range))if(value)query.set(field,value);
     return query;
   }
   function logDateForm(key){
@@ -1136,6 +1142,7 @@
     if(!available(k))return;
     clearTimeout(debounce);
     if(state.page==="server"&&k!=="server")resetServerQuery();
+    if(k==="settings")resetSettingsLogTraversal();
     state.page=k;if(k==="addressbooks")state.bookTab="entries";state.pageNo=1;state.query=query;state.sourceType="all";state.sourceId="0";state.mobile=false;state.modal=null;state.error="";
     pushViewHash("#/"+k+(query?"?search="+encodeURIComponent(query):""));render();load();
   }
@@ -1611,12 +1618,13 @@
       }else if(k==="retention"){
         next.retention=await request("/audit/retention");
       }else if(k==="settings"){
+        const now=Date.now(),historyRange=dateBoundsForLog("settings",now),outboxRange=dateBoundsForLog("settingsOutbox",now);
         const [settings,overview,history,failed]=await Promise.all([
           request("/settings/effective"),request("/settings/overview"),
-          request("/settings/history?"+settingsLogCursorParams("settings")),request("/settings/outbox?"+settingsLogCursorParams("settingsOutbox"))
+          request("/settings/history?"+settingsLogCursorParams("settings",historyRange)),request("/settings/outbox?"+settingsLogCursorParams("settingsOutbox",outboxRange))
         ]);
         next.settings=settings;next.settingsOverview=overview;
-        next.settingsHistory=history.list||[];next.settingsFailed=failed.list||[];next.settingsLogCursors={settings:settingsLogCursorResult("settings",history),settingsOutbox:settingsLogCursorResult("settingsOutbox",failed)};
+        next.settingsHistory=history.list||[];next.settingsFailed=failed.list||[];next.settingsLogCursors={settings:settingsLogCursorResult("settings",history,historyRange),settingsOutbox:settingsLogCursorResult("settingsOutbox",failed,outboxRange)};
       }else if(k==="server"){
         next.server=await request("/config/server");
       }else if(p.endpoint){
@@ -4158,6 +4166,7 @@
     }
     if(a==="refresh"){
       const page=state.page,command=state.commandSelected,sequence=state.serverQuerySequence;
+      if(page==="settings")resetSettingsLogTraversal();
       invalidateReferences();
       await load();
       if(page==="server"&&isServerCommandSelected(command)&&sequence===state.serverQuerySequence)await querySelectedServerCommand(serverSelectedCommand());
@@ -5456,6 +5465,7 @@
     if(available(viewName)&&(state.page!==viewName||state.query!==(params.get("search")||""))){
       clearTimeout(debounce);
       if(state.page==="server"&&viewName!=="server")resetServerQuery();
+      if(viewName==="settings")resetSettingsLogTraversal();
       state.page=viewName;
       state.pageNo=1;
       state.query=params.get("search")||"";
