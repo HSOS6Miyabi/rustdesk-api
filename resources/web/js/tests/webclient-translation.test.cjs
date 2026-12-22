@@ -60,12 +60,26 @@ test("English and other locales retain menu labels and cannot expose the raw adm
   assert.equal(translate("en_US", "verify_rustdesk_password_tip"), "Please enter your password");
 });
 
+const extraDisplayLabels = {"Decrease": "缩小", "Increase": "放大", "True color (4:4:4)": "真彩模式（4:4:4）"};
+
 test("the rebuilt WebClient bundle contains the localized UI and readable English hint", () => {
   // Vite can emit literal Unicode or escape it during minification.
   const bundle = fs.readFileSync(path.join(__dirname, "../dist/index.js"), "utf8")
     .replace(/\\u([0-9a-f]{4})/gi, (_, value) => String.fromCharCode(parseInt(value, 16)));
-  for (const [key, value] of Object.entries(labels)) {
+  for (const [key, value] of Object.entries({...labels, ...extraDisplayLabels})) {
     assert.ok(bundle.includes(value), "stale generated WebClient bundle, missing: " + key);
   }
   assert.ok(bundle.includes("Enter the username and password of an administrator on the remote device."));
+});
+
+test("WebClient display menu localizes scale controls and true-color label without changing fallback", () => {
+  const translate = translator();
+  for (const [key, value] of Object.entries(extraDisplayLabels)) {
+    assert.equal(translate("zh_CN", key), value, key);
+    assert.equal(translator("?lang=zh-Hans")("en_US", key), value, key);
+    assert.equal(translate("en_US", key), key);
+    assert.equal(translator("?lang=en")("zh_CN", key), key);
+  }
+  assert.equal(translate("zh_TW", "Password"), "密碼");
+  assert.equal(translate("zh_CN", "unknown-webclient-display-label"), "unknown-webclient-display-label");
 });
