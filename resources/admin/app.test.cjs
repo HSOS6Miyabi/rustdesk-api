@@ -3451,3 +3451,37 @@ test("settings cursor ranges stay pinned until refresh and discard stale complet
   assert.equal(query("/settings/history").has("before_id"),false);
   assert.equal(query("/settings/outbox").get("to_date"),"2026-12-05");
 });
+
+test("personal push history preserves date scope across pages and distinguishes failure from zero results",async()=>{
+  const successful=(list,total)=>({ok:true,status:200,async json(){return {code:0,data:{list,total}};}});
+  const app=createConsole(false,{}, {},{beforeRequest(route,_opts,url){
+    if(route!=="/push/history")return;
+    const q=url.searchParams;
+    if(q.get("from_date")==="2026-12-02")return successful([],0);
+    if(q.get("from_date")==="2026-12-03")return {ok:false,status:503,async json(){return {error:"synthetic read unavailable"};}};
+    return successful([{id:41,title:q.get("page")==="2"?"fixture-range-second":"fixture-range-first",created_at:1710000000,status:"sent"}],121);
+  }});
+  await app.open("push");
+  const history=()=>{const html=app.root.innerHTML,section=html.lastIndexOf('<h2 class="panel-title">发送记录');return section>=0?html.slice(section):html;};
+  const submit=async(from,to)=>app.events.submit({target:{getAttribute:()=>null,dataset:{logDateForm:"true",logKey:"push"},elements:{from_date:{value:from},to_date:{value:to}}},preventDefault(){}});
+  const last=()=>new URLSearchParams(app.calls.filter(x=>x.endpoint==="/push/history").at(-1).query);
+  await submit("2026-12-01","2026-12-04");
+  await app.events.click({target:{closest:()=>({dataset:{action:"page-index",scope:"",page:"2"}})}});
+  assert.equal(last().get("page"),"2");
+  assert.equal(last().get("from_date"),"2026-12-01");
+  assert.equal(last().get("to_date"),"2026-12-04");
+  assert.match(history(),/fixture-range-second/);
+  const count=app.calls.filter(x=>x.endpoint==="/push/history").length;
+  await submit("2026-12-04","2026-12-01");
+  assert.equal(app.calls.filter(x=>x.endpoint==="/push/history").length,count);
+  assert.match(history(),/fixture-range-second/);
+  await submit("2026-12-03","2026-12-04");
+  assert.equal(last().get("page"),"1");
+  assert.match(history(),/暂时无法读取发送记录/);
+  assert.doesNotMatch(history(),/fixture-range-second|共 0 条发送记录|分页导航/);
+  assert.match(history(),/name="from_date" type="date" value="2026-12-03"/);
+  await submit("2026-12-02","2026-12-04");
+  assert.match(history(),/此日期范围内没有发送记录/);
+  assert.doesNotMatch(history(),/暂时无法读取发送记录|fixture-range-second/);
+  assert.equal(last().get("page"),"1");
+});
