@@ -3043,6 +3043,12 @@
     if(state.error&&state.page==="push")return pageHeading(pages.push.name,"读取数据失败",button("重试","refresh",true))+'<section class="panel">'+logDateForm("push")+'<div class="warning" role="alert">暂时无法读取发送记录。请重新应用日期或重试。 '+esc(state.error)+'</div></section>';
     if(state.error&&state.page==="notifications")return pageHeading(pages.notifications.name,"读取数据失败",button("重试","refresh",true))+'<section class="panel">'+logDateForm("notifications")+'<div class="warning" role="alert">暂时无法读取邮件发送记录或通知设置。请重新应用日期或重试。 '+esc(state.error)+'</div></section>';
     if(state.error&&state.page==="clientBuilder")return pageHeading(pages.clientBuilder.name,"读取数据失败",button("重试","refresh",true))+'<section class="panel">'+logDateForm("clientBuilder")+'<div class="warning" role="alert">暂时无法读取构建历史或客户端预设配置。请重新应用日期或重试。 '+esc(state.error)+'</div></section>';
+    if(state.error&&state.page==="settings"&&state.settingsTab==="overview"){
+      return pageHeading(pages.settings.name,"读取数据失败",button("重试","refresh",true))+
+        '<div class="warning" role="alert">暂时无法读取设置概览。请重新应用对应日期或重试。 '+esc(state.error)+'</div>'+
+        '<section class="panel settings-section"><div class="panel-header"><h2 class="panel-title">设置修改记录</h2></div>'+logDateForm("settings")+'</section>'+
+        '<section class="panel settings-section"><div class="panel-header"><h2 class="panel-title">失败的通知事件</h2></div>'+logDateForm("settingsOutbox")+'</section>';
+    }
     if(state.error&&["contacts","server","settings","retention","mail","profile"].includes(state.page))return pageHeading(pages[state.page].name,"读取数据失败",button("重试","refresh",true))+'<div class="warning" role="alert">'+esc(state.error)+'</div>';
     if(state.page==="overview")return overview();
     if(state.page==="contacts")return contacts();

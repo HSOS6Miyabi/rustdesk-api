@@ -3564,3 +3564,38 @@ test("installer build history can correct failed dates without acting on stale i
   assert(app.calls.filter(x=>x.endpoint==="/client_builder/profiles").every(x=>!new URLSearchParams(x.query).has("from_date")));
   assert(app.calls.filter(x=>x.endpoint.startsWith("/client_builder/")).every(x=>x.method==="GET"));
 });
+
+test("settings overview keeps both independent date ranges editable after history read failure",async()=>{
+  const good=(list,total)=>({ok:true,status:200,async json(){return {code:0,data:{list,total,has_more:false}};}});
+  const app=createConsole(true,{}, {},{beforeRequest(route,_opts,url){
+    if(route==="/settings/outbox")return good([{id:77,status:"failed",attempts:1,last_error:"old synthetic outbox row"}],1);
+    if(route!=="/settings/history")return;
+    if(url.searchParams.get("from_date")==="2026-12-05")return {ok:false,status:503,async json(){return {error:"synthetic settings history unavailable"};}};
+    if(url.searchParams.get("from_date")==="2026-12-06")return good([],0);
+    return good([{id:78,setting_key:"old_synthetic_settings_history",changed_at:"2026-12-04 12:00:00",enabled:true,storage:"application"}],1);
+  }});
+  await app.settle();
+  await app.open("settings");
+  await app.events.click({target:{closest:()=>({dataset:{action:"settings-tab",tab:"overview"}})}});
+  const submit=(key,from,to)=>app.events.submit({target:{getAttribute:()=>null,dataset:{logDateForm:"true",logKey:key},elements:{from_date:{value:from},to_date:{value:to}}},preventDefault(){}});
+  const q=route=>new URLSearchParams(app.calls.filter(x=>x.endpoint===route).at(-1).query);
+  await submit("settingsOutbox","2026-12-01","2026-12-02");
+  await submit("settings","2026-12-03","2026-12-04");
+  assert.match(app.root.innerHTML,/old_synthetic_settings_history/);
+  assert.match(app.root.innerHTML,/old synthetic outbox row/);
+  const outbox=q("/settings/outbox").toString();
+  await submit("settings","2026-12-05","2026-12-07");
+  const html=app.root.innerHTML;
+  assert.match(html,/data-log-key="settings"[^>]*>[\s\S]*?value="2026-12-05"[\s\S]*?value="2026-12-07"/);
+  assert.match(html,/data-log-key="settingsOutbox"[^>]*>[\s\S]*?value="2026-12-01"[\s\S]*?value="2026-12-02"/);
+  assert.match(html,/无法读取设置概览/);
+  assert.doesNotMatch(html,/old_synthetic_settings_history|old synthetic outbox row|settings-log-page|settings-outbox-retry/);
+  assert.equal(q("/settings/outbox").toString(),outbox);
+  await submit("settings","2026-12-06","2026-12-07");
+  assert.match(app.root.innerHTML,/此日期范围内没有设置修改记录/);
+  assert.match(app.root.innerHTML,/old synthetic outbox row/);
+  assert.doesNotMatch(app.root.innerHTML,/无法读取设置概览/);
+  assert.equal(q("/settings/history").get("from_date"),"2026-12-06");
+  assert.equal(q("/settings/outbox").toString(),outbox);
+  assert(app.calls.filter(x=>x.endpoint.startsWith("/settings/")).every(x=>x.method==="GET"));
+});
