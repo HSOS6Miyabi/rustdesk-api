@@ -84,3 +84,13 @@ jobs:
         env:
           RUSTDESK_TEST_TIMESCALE_AVATAR_POLICY_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_gate_avatar_policy?sslmode=disable'
         run: go test -mod=readonly ./cmd -run '^TestRuntimeTimescaleConsoleAvatarPolicy$' -count=1 -v
+      - name: Prepare isolated file audit text migration database
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.timescale.id }}
+        run: |
+          docker exec "$FIXTURE_CONTAINER" psql -Xw -v ON_ERROR_STOP=1 -U rustdesk -d rustdesk_gate_timescale -c 'CREATE DATABASE rustdesk_audit_file_text'
+          docker exec "$FIXTURE_CONTAINER" psql -Xw -v ON_ERROR_STOP=1 -U rustdesk -d rustdesk_audit_file_text -c 'CREATE EXTENSION IF NOT EXISTS timescaledb'
+      - name: Verify file audit widening, historical preservation and UTF-8 roundtrip
+        env:
+          RUSTDESK_TEST_AUDIT_FILE_TEXT_DSN: 'postgres://rustdesk:test-only-password@127.0.0.1:5432/rustdesk_audit_file_text?sslmode=disable'
+        run: go test -mod=readonly ./cmd -run '^TestAuditFileTextMigrationPreservesHistoricalAndLongUTF8$' -count=1 -v

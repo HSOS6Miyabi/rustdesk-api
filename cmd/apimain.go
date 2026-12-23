@@ -29,7 +29,7 @@ import (
 	gLogger "gorm.io/gorm/logger"
 )
 
-const DatabaseVersion = 296
+const DatabaseVersion = 297
 
 // @title 管理系统API
 // @version 1.0
@@ -388,6 +388,9 @@ func databaseSchemaNeedsMigration(db *gorm.DB) (bool, error) {
 		existing := make(map[string]bool, len(columns))
 		for _, column := range columns {
 			existing[strings.ToLower(column.Name())] = true
+			if _, ok := entity.(*model.AuditFile); ok && db.Dialector.Name() == "postgres" && auditFileTextColumn(column.Name()) && !strings.EqualFold(column.DatabaseTypeName(), "text") {
+				return true, nil
+			}
 			if _, ok := entity.(*model.ClientBuildTask); ok && db.Dialector.Name() == "postgres" && strings.EqualFold(column.Name(), "sha256") && !strings.EqualFold(column.DatabaseTypeName(), "bytea") {
 				return true, nil
 			}
@@ -516,14 +519,62 @@ func migrateDatabase(db *gorm.DB, version uint, bootstrap bool) error {
 	return migrateDatabaseTables(db, version, bootstrap)
 }
 
+// Only free-form file audit payload/display fields are widened; identifiers,
+// ownership, existing constraints and indexes retain their original model.
+var auditFileTextColumns = []string{"path", "info", "from_name", "from_device_name", "to_device_name"}
+
+func auditFileTextColumn(name string) bool {
+	for _, target := range auditFileTextColumns {
+		if strings.EqualFold(name, target) { return true }
+	}
+	return false
+}
+
+func widenAuditFileTextColumns(db *gorm.DB) error {
+	if db.Dialector.Name() != "postgres" || !db.Migrator().HasTable(&model.AuditFile{}) {
+		return nil
+	}
+	columns, err := db.Migrator().ColumnTypes(&model.AuditFile{})
+	if err != nil { return fmt.Errorf("inspect file audit text columns: %w", err) }
+	types := make(map[string]string, len(columns))
+	for _, column := range columns { types[strings.ToLower(column.Name())] = strings.ToLower(column.DatabaseTypeName()) }
+	var alterations []string
+	for _, name := range auditFileTextColumns {
+		switch types[name] {
+		case "", "text": // Missing columns are created by normal AutoMigrate.
+		case "varchar", "character varying":
+			alterations = append(alterations, "ALTER COLUMN " + name + " TYPE text")
+		default:
+			return fmt.Errorf("unexpected database type for file audit column %s", name)
+		}
+	}
+	if len(alterations) == 0 { return nil }
+	// The existing startup migration transaction already controls locking.
+	return db.Exec("ALTER TABLE audit_files " + strings.Join(alterations, ", ")).Error
+}
+
 func migrateDatabaseTables(db *gorm.DB, version uint, bootstrap bool) error {
 	global.Logger.Info("Migrating....", version)
 	if err := service.PrepareClientBuildDigest(db); err != nil {
 		return fmt.Errorf("migrate the client installer digest: %w", err)
 	}
+	if err := widenAuditFileTextColumns(db); err != nil {
+		return fmt.Errorf("widen file audit display fields: %w", err)
+	}
 	err := db.AutoMigrate(databaseMigrationModels...)
 	if err != nil {
 		return fmt.Errorf("auto-migrate database tables: %w", err)
+	}
+	if db.Dialector.Name() == "postgres" {
+		columns, err := db.Migrator().ColumnTypes(&model.AuditFile{})
+		if err != nil { return fmt.Errorf("verify file audit text columns: %w", err) }
+		verified := 0
+		for _, column := range columns {
+			if !auditFileTextColumn(column.Name()) { continue }
+			if !strings.EqualFold(column.DatabaseTypeName(), "text") { return fmt.Errorf("file audit text column %s was not widened", column.Name()) }
+			verified++
+		}
+		if verified != len(auditFileTextColumns) { return errors.New("file audit text columns are incomplete") }
 	}
 	if err := ensureAuditCleanupIndexes(db); err != nil {
 		return fmt.Errorf("create audit cleanup indexes: %w", err)
