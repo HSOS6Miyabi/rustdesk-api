@@ -1158,9 +1158,11 @@
     if(k==="settings")resetSettingsLogTraversal();
     const wasMobileNavigation=state.mobile;
     state.page=k;if(k==="addressbooks")state.bookTab="entries";state.pageNo=1;state.query=query;state.sourceType="all";state.sourceId="0";state.mobile=false;state.modal=null;state.error="";
-    pushViewHash("#/"+k+(query?"?search="+encodeURIComponent(query):""));render();
-    if(wasMobileNavigation&&!state.modal)root.querySelector("#mobile-nav-toggle")?.focus({preventScroll:true});
+    pushViewHash("#/"+k+(query?"?search="+encodeURIComponent(query):""));
+    if(!wasMobileNavigation)render();
     load();
+    // load draws its loading shell synchronously; hand focus to that opener, not a transient shell.
+    if(wasMobileNavigation&&!state.modal&&!state.pickerDialog)root.querySelector("#mobile-nav-toggle")?.focus({preventScroll:true});
   }
   const authorizationStorageKey="rustdesk.console.authorization";
   function authorizationRoute(value){

@@ -4667,6 +4667,46 @@ test("mobile navigation is out of the tab order when closed and returns focus",a
   }
 });
 
+test("mobile navigation restores menu focus on the loading and completed contact view",async()=>{
+  const {context,page}=await pageForViewport(320,850,false,async p=>{
+    await p.route(url=>url.origin!==baseUrl,route=>route.abort());
+  });
+  let release;
+  const held=new Promise(resolve=>{release=resolve;});
+  try{
+    let requestStarted;
+    const pending=new Promise(resolve=>{requestStarted=resolve;});
+    let contactReads=0;
+    await page.route("**/api/admin/contact/list",async route=>{
+      contactReads++;requestStarted();await held;
+      await route.fulfill({json:{code:0,data:{incoming:[],outgoing:[]}}});
+    });
+    const menu=page.getByRole("button",{name:"打开导航",exact:true});
+    await menu.press("Enter");
+    await page.evaluate(()=>{
+      window.fixtureNavTransitions=[];
+      document.addEventListener("focusin",event=>{
+        if(event.target.id==="mobile-nav-toggle"){
+          window.fixtureNavTransitions.push({
+            loading:!!document.querySelector(".content .loading-table"),
+            contacts:document.querySelector(".crumb-current")?.textContent==="联系人"
+          });
+        }
+      });
+    });
+    await page.getByRole("navigation",{name:"导航",exact:true}).getByRole("button",{name:"联系人",exact:true}).tap();
+    await pending;
+    await page.getByText("加载中…",{exact:true}).first().waitFor();
+    assert.equal(await menu.evaluate(e=>e===document.activeElement),true,"opener is focused during the real loading draw");
+    assert.deepEqual(await page.evaluate(()=>window.fixtureNavTransitions),[{contacts:true,loading:true}],
+      "do not hand focus to a transient contacts shell that is immediately replaced");
+    release();
+    await page.getByText("暂无联系人",{exact:true}).first().waitFor();
+    assert.equal(await menu.evaluate(e=>e===document.activeElement),true,"async loaded page preserves the same visible opener");
+    assert.equal(contactReads,1);
+  }finally{release();await context.close();}
+});
+
 test("audit export never sends invalid dates or cursor and explains them inside drawer",async()=>{
   for(const [width,height] of [[320,740],[390,844],[1440,900]]){
     const queries=[];
