@@ -44,22 +44,22 @@ type AuditFile struct {
 	ConnId int64 `json:"conn_id" gorm:"default:0;not null;index:idx_audit_file_connection"`
 	EventNonce string `json:"-" gorm:"-"`
 	FromPeer string `json:"from_peer" gorm:"default:'';not null;index"`
-	Info     string `json:"info" gorm:"default:'';not null;"`
+	Info     string `json:"info" gorm:"type:text;default:'';not null;"`
 	IsFile   bool   `json:"is_file" gorm:"default:0;not null;"`
-	Path     string `json:"path" gorm:"default:'';not null;"`
+	Path     string `json:"path" gorm:"type:text;default:'';not null;"`
 	PeerId   string `json:"peer_id" gorm:"default:'';not null;index"`
 	Type     int    `json:"type" gorm:"default:0;not null;"`
 	Uuid     string `json:"uuid" gorm:"default:'';not null;"`
 	Ip       string `json:"ip" gorm:"default:'';not null;"`
 	Num      int    `json:"num" gorm:"default:0;not null;"`
-	FromName string `json:"from_name" gorm:"default:'';not null;"`
+	FromName string `json:"from_name" gorm:"type:text;default:'';not null;"`
 	FromUserId uint `json:"from_user_id" gorm:"default:0;not null;index"`
 	ToUserId uint `json:"to_user_id" gorm:"default:0;not null;index"`
 	FromAccount string `json:"from_account" gorm:"default:'';not null;"`
 	ToAccount string `json:"to_account" gorm:"default:'';not null;"`
-	FromDeviceName string `json:"from_device_name" gorm:"default:'';not null;"`
+	FromDeviceName string `json:"from_device_name" gorm:"type:text;default:'';not null;"`
 	Direction string `json:"direction,omitempty" gorm:"-"`
-	ToDeviceName string `json:"to_device_name" gorm:"default:'';not null;"`
+	ToDeviceName string `json:"to_device_name" gorm:"type:text;default:'';not null;"`
 	TimeModel
 }
 
