@@ -4607,3 +4607,108 @@ for(const spec of keyboardRoutes)test("isolated history keyboard focus "+spec.pa
   assert.deepEqual(negative,[]);
  }finally{await context.close();}
 });
+
+test("mobile navigation is out of the tab order when closed and returns focus",async()=>{
+  for(const width of [320,390,768]){
+    const {context,page}=await pageForViewport(width,850,false,async p=>{
+      await p.route(url=>url.origin!==baseUrl,route=>route.abort());
+    });
+    try{
+      const menu=page.getByRole("button",{name:"打开导航",exact:true});
+      const nav=page.getByRole("navigation",{name:"导航",exact:true});
+      assert.equal(await nav.count(),0,"the closed menu is neither visible nor accessibility-exposed");
+      await page.keyboard.press("Tab");
+      assert.equal(await menu.evaluate(e=>e===document.activeElement),true);
+      assert.equal(await menu.getAttribute("aria-expanded"),"false");
+      await menu.press("Enter");
+      await nav.waitFor();
+      const close=page.getByRole("button",{name:"关闭导航",exact:true});
+      assert.equal(await close.evaluate(e=>e===document.activeElement),true);
+      assert.equal(await page.locator(".workspace>.main").evaluate(e=>e.inert),true);
+      await page.locator("#mobile-nav-toggle").evaluate(e=>e.focus());
+      assert.equal(await close.evaluate(e=>e===document.activeElement),true,"background focus is inert while the drawer is open");
+      const cdp=await context.newCDPSession(page);
+      try{
+        const {root:doc}=await cdp.send("DOM.getDocument");
+        const {nodeId}=await cdp.send("DOM.querySelector",{nodeId:doc.nodeId,selector:"#mobile-nav-toggle"});
+        const {nodes}=await cdp.send("Accessibility.getPartialAXTree",{nodeId,fetchRelatives:false});
+        assert.equal(nodes[0]?.ignored,true,"the inert opener is excluded from the actual Chromium accessibility tree");
+      }finally{await cdp.detach();}
+      assert.equal(await page.locator("#mobile-nav-toggle").getAttribute("aria-expanded"),"true");
+      for(let i=0;i<6;i++){
+        await page.keyboard.press("Tab");
+        assert.equal(await page.evaluate(()=>!!document.activeElement.closest("#console-sidebar")),true);
+      }
+      await page.keyboard.press("Escape");
+      await menu.waitFor();
+      assert.equal(await nav.count(),0);
+      assert.equal(await menu.evaluate(e=>e===document.activeElement),true);
+      await menu.press("Enter");
+      await nav.getByRole("button",{name:"联系人",exact:true}).click();
+      await page.getByRole("heading",{name:"联系人",exact:true}).waitFor();
+      assert.equal(await nav.count(),0);
+      assert.equal(await menu.evaluate(e=>e===document.activeElement),true);
+      await menu.press("Enter");
+      await close.press("Space");
+      assert.equal(await menu.evaluate(e=>e===document.activeElement),true);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+      if(width===390){
+        await menu.press("Enter");
+        await page.setViewportSize({width:1440,height:850});
+        await page.waitForFunction(()=>!document.querySelector(".workspace>.main").inert);
+        await nav.waitFor();
+        assert.equal(await close.count(),0);
+        await page.setViewportSize({width,height:850});
+        await menu.waitFor();
+        assert.equal(await nav.count(),0);
+        assert.equal(await menu.getAttribute("aria-expanded"),"false");
+      }
+    }finally{await context.close();}
+  }
+});
+
+test("audit export never sends invalid dates or cursor and explains them inside drawer",async()=>{
+  for(const [width,height] of [[320,740],[390,844],[1440,900]]){
+    const queries=[];
+    const {context,page}=await pageForViewport(width,height,true,async page=>{
+      await page.route(url=>url.origin!==baseUrl,route=>route.abort());
+      await page.route(url=>url.pathname==="/api/admin/audit/export",route=>{
+        queries.push(Object.fromEntries(new URL(route.request().url()).searchParams));
+        return route.fulfill({status:503,json:{code:101,message:"合成导出不可用"}});
+      });
+    });
+    try{
+      if(width<800)await page.locator('button[data-action="mobile-open"]').click();
+      await page.locator('nav.side-scroll button[data-view="connections"]').click();
+      await page.locator('[data-action="audit-export"]').click();
+      const drawer=page.getByRole("dialog",{name:"筛选并导出审计记录"});
+      const start=drawer.locator("#audit-filter-from_date"),end=drawer.locator("#audit-filter-to_date");
+      const cursor=drawer.locator("#audit-filter-from_id");
+      const submit=drawer.getByRole("button",{name:"下载 CSV",exact:true});
+      const alert=drawer.getByRole("alert");
+      await start.fill("2026-10-07");await end.fill("2026-10-06");
+      await submit.press("Enter");
+      await alert.filter({hasText:"开始日期不能晚于结束日期"}).waitFor({timeout:3000});
+      assert.equal(await end.getAttribute("aria-invalid"),"true");
+      assert.equal(await end.evaluate(e=>document.activeElement===e),true);
+      assert.equal(await end.getAttribute("aria-describedby"),await alert.getAttribute("id"));
+      assert.equal(await end.evaluate(e=>e.closest(".field").contains(document.getElementById(e.getAttribute("aria-describedby")))),true);
+      assert.equal(await drawer.getByLabel("结束日期（含当日）",{exact:true}).count(),1);
+      assert.deepEqual(queries,[]);
+      await end.fill("2026-10-07");await cursor.fill("0");
+      await submit.press("Enter");
+      await alert.filter({hasText:"续页 ID 必须是有效的正整数记录编号"}).waitFor({timeout:3000});
+      assert.equal(await end.getAttribute("aria-invalid"),null);
+      assert.equal(await cursor.getAttribute("aria-invalid"),"true");
+      assert.equal(await cursor.evaluate(e=>document.activeElement===e),true);
+      assert.deepEqual(queries,[]);
+      await cursor.fill("42");
+      await drawer.getByLabel("连接事件",{exact:true}).selectOption("close");
+      const sent=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/admin/audit/export");
+      await submit.press("Enter");await sent;
+      assert.deepEqual(queries,[{kind:"audit_conn",from_date:"2026-10-07",to_date:"2026-10-07",action:"close",from_id:"42"}]);
+      assert.equal(await cursor.getAttribute("aria-invalid"),null);
+      assert.equal(await drawer.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+    }finally{await context.close();}
+  }
+});

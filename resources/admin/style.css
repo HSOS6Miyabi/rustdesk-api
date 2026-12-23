@@ -772,3 +772,7 @@ table .entity-link[data-entity-type="user"]{gap:7px;align-items:center}
 .avatar-policy-action{min-height:44px}
 
 .avatar-policy-notice{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+
+@media(max-width:800px){.sidebar:not(.open){visibility:hidden}.mobile-nav-close{margin-inline-start:auto;flex:0 0 44px;width:44px;height:44px}}
+
+.audit-export-error{margin:0;padding:8px 10px;border-radius:8px;color:var(--danger);background:var(--danger-soft);overflow-wrap:anywhere}

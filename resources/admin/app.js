@@ -993,7 +993,7 @@
       }
       nav+="</div>";
     }
-    return '<div class="workspace"><div class="sidebar-backdrop '+(state.mobile?"show":"")+'" data-action="mobile-close"></div><aside class="sidebar '+(state.mobile?"open":"")+'"><div class="side-head">'+brand()+'</div><nav class="side-scroll" aria-label="导航">'+nav+'</nav><div class="side-bottom"><button type="button" class="side-avatar" data-view="profile" aria-label="打开个人设置">'+userAvatar(state.user.id||state.user.username,username,"avatar",{url:state.user.avatar,byName:!state.user.id})+'<div class="side-account"><strong>'+esc(username)+'</strong><small>'+(state.isAdmin?"系统管理员":"普通用户")+'</small></div></button></div></aside><div class="main"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-only" data-action="mobile-open" aria-label="打开导航">'+icon("menu")+'</button><span>'+esc(pages[state.page].section)+'</span><span>/</span><span class="crumb-current">'+esc(pages[state.page].name)+'</span></div><div class="top-actions"><button class="icon-btn" data-action="refresh" title="刷新">'+icon("refresh")+'</button><button class="icon-btn" data-action="theme" title="切换主题">'+icon(state.theme==="dark"?"sun":"moon")+'</button><button class="top-user" data-view="profile">'+userAvatar(state.user.id||state.user.username,username,"mini-avatar",{url:state.user.avatar,byName:!state.user.id})+'<span class="top-user-name">'+esc(username)+'</span></button><button class="icon-btn" data-action="logout" title="退出登录">'+icon("logout")+'</button></div></header><main class="content">'+avatarPolicyNotice()+renderPage()+'<footer class="data-attribution">IP 地理位置数据：<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a><span class="console-revision"> · 控制台资源版本：'+esc(document.querySelector('meta[name="rustdesk-console-revision"]')?.content?.slice(0,12)||"当前版本")+'</span></footer></main></div></div>'+renderModal();
+    return '<div class="workspace"><div class="sidebar-backdrop '+(state.mobile?"show":"")+'" data-action="mobile-close" aria-hidden="true"></div><aside id="console-sidebar" class="sidebar '+(state.mobile?"open":"")+'"><div class="side-head">'+brand()+'<button id="mobile-nav-close" type="button" class="icon-btn mobile-only mobile-nav-close" data-action="mobile-close" aria-label="关闭导航">'+icon("close")+'</button></div><nav class="side-scroll" aria-label="导航">'+nav+'</nav><div class="side-bottom"><button type="button" class="side-avatar" data-view="profile" aria-label="打开个人设置">'+userAvatar(state.user.id||state.user.username,username,"avatar",{url:state.user.avatar,byName:!state.user.id})+'<div class="side-account"><strong>'+esc(username)+'</strong><small>'+(state.isAdmin?"系统管理员":"普通用户")+'</small></div></button></div></aside><div class="main"'+(state.mobile?' inert':'')+'><header class="topbar"><div class="breadcrumbs"><button id="mobile-nav-toggle" type="button" class="icon-btn mobile-only" data-action="mobile-open" aria-controls="console-sidebar" aria-expanded="'+state.mobile+'" aria-label="打开导航">'+icon("menu")+'</button><span>'+esc(pages[state.page].section)+'</span><span>/</span><span class="crumb-current">'+esc(pages[state.page].name)+'</span></div><div class="top-actions"><button class="icon-btn" data-action="refresh" title="刷新">'+icon("refresh")+'</button><button class="icon-btn" data-action="theme" title="切换主题">'+icon(state.theme==="dark"?"sun":"moon")+'</button><button class="top-user" data-view="profile">'+userAvatar(state.user.id||state.user.username,username,"mini-avatar",{url:state.user.avatar,byName:!state.user.id})+'<span class="top-user-name">'+esc(username)+'</span></button><button class="icon-btn" data-action="logout" title="退出登录">'+icon("logout")+'</button></div></header><main class="content">'+avatarPolicyNotice()+renderPage()+'<footer class="data-attribution">IP 地理位置数据：<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a><span class="console-revision"> · 控制台资源版本：'+esc(document.querySelector('meta[name="rustdesk-console-revision"]')?.content?.slice(0,12)||"当前版本")+'</span></footer></main></div></div>'+renderModal();
   }
   let clientInstallerFile = null;
   function syncInstallerSource(){
@@ -1139,14 +1139,28 @@
   function pushViewHash(hash){
     if(location.hash!==hash)window.history.pushState(null,"",hash);
   }
+  const mobileNavViewport=window.matchMedia?.("(max-width:800px)");
+  mobileNavViewport?.addEventListener?.("change",event=>{
+    if(!event.matches&&state.mobile){state.mobile=false;render();}
+  });
+  function setMobileNavigation(open){
+    if(open&&mobileNavViewport?.matches===false)return;
+    state.mobile=open;
+    render();
+    if(!state.modal&&!state.pickerDialog)
+      root.querySelector(open?"#mobile-nav-close":"#mobile-nav-toggle")?.focus({preventScroll:true});
+  }
   function view(k,query=""){
     if(k==="devices"&&!available("devices"))k="mydevices";
     if(!available(k))return;
     clearTimeout(debounce);
     if(state.page==="server"&&k!=="server")resetServerQuery();
     if(k==="settings")resetSettingsLogTraversal();
+    const wasMobileNavigation=state.mobile;
     state.page=k;if(k==="addressbooks")state.bookTab="entries";state.pageNo=1;state.query=query;state.sourceType="all";state.sourceId="0";state.mobile=false;state.modal=null;state.error="";
-    pushViewHash("#/"+k+(query?"?search="+encodeURIComponent(query):""));render();load();
+    pushViewHash("#/"+k+(query?"?search="+encodeURIComponent(query):""));render();
+    if(wasMobileNavigation&&!state.modal)root.querySelector("#mobile-nav-toggle")?.focus({preventScroll:true});
+    load();
   }
   const authorizationStorageKey="rustdesk.console.authorization";
   function authorizationRoute(value){
@@ -2096,10 +2110,14 @@
     if(event.key==="Enter"&&!event.isComposing&&event.keyCode!==229&&event.target.id==="device-group-query"&&state.modal?.kind==="device-group-devices"){
       event.preventDefault();deviceGroupManager?.handleAction("device-group-search",event.target);return;
     }
-    const top=root.querySelector(".picker-overlay")||root.querySelector("#modal-overlay");
+    const top=root.querySelector(".picker-overlay")||root.querySelector("#modal-overlay")||
+      (state.mobile?root.querySelector("#console-sidebar"):null);
     if(top&&event.key==="Escape"){
       event.preventDefault();event.stopPropagation();
-      if(state.pickerDialog)closePickerDialog();else top.querySelector('[data-action="close-modal"]')?.click();return;
+      if(state.pickerDialog)closePickerDialog();
+      else if(top.id==="console-sidebar")setMobileNavigation(false);
+      else top.querySelector('[data-action="close-modal"]')?.click();
+      return;
     }
     if(top&&event.key==="Tab"){
       const nodes=[...top.querySelectorAll('button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex="0"]')].filter(node=>node.getClientRects().length);
@@ -2522,6 +2540,24 @@
       link.href=url;link.download=filename;
       document.body.append(link);link.click();
     }finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+  }
+  function clearAuditExportError(){
+    const error=document.getElementById("audit-export-error");
+    if(!error)return;
+    const field=error.closest(".drawer")?.querySelector('[aria-describedby="audit-export-error"]');
+    field?.removeAttribute("aria-invalid");
+    field?.removeAttribute("aria-describedby");
+    error.hidden=true;
+    error.textContent="";
+  }
+  function showAuditExportError(name,message){
+    const error=document.getElementById("audit-export-error"),field=document.getElementById("audit-filter-"+name);
+    field.closest(".field").append(error);
+    error.hidden=false;
+    error.textContent=message;
+    field.setAttribute("aria-invalid","true");
+    field.setAttribute("aria-describedby",error.id);
+    field.focus();
   }
   async function exportAudit(kind, filters, current){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),120000);
@@ -3602,7 +3638,7 @@
         (["peer_id","from_peer"].includes(id)?pickerField(id,"",false,{},"audit-filter-"+id):
           '<input id="audit-filter-'+id+'" type="'+type+'" value="'+esc(activeRange[id]||"")+'">')+'</div>';
       const body='<div class="form-grid">'+
-        field("from_date","开始日期","date")+field("to_date","结束日期","date")+
+        field("from_date","开始日期","date")+field("to_date","结束日期（含当日）","date")+
         (["audit_conn","audit_file","audit_alarm"].includes(m.kindName)?
           field("peer_id","目标设备 ID"):"")+
         (["audit_conn","audit_file"].includes(m.kindName)?
@@ -3613,7 +3649,7 @@
         '<div class="field full"><label for="audit-filter-from_id">续页起始 ID（可选）</label>'+
           '<input id="audit-filter-from_id" type="text" inputmode="numeric" maxlength="19" pattern="[0-9]{1,19}" autocomplete="off" placeholder="上一批 CSV 最后一条记录的 ID">'+
           '<small>仅导出 ID 小于此编号的记录；日期及其他筛选请保持一致。</small></div>'+
-        '</div>';
+        '<p class="full audit-export-error" id="audit-export-error" role="alert" hidden></p></div>';
       return modal("筛选并导出审计记录","每批最多导出 10000 条匹配记录（从新到旧）。",body,
         '<button class="btn" data-action="close-modal">取消</button>'+
         '<button type="button" class="btn btn-primary" data-action="audit-export-submit"'+(m.saving?' disabled':'')+'>'+(m.saving?"正在生成…":"下载 CSV")+'</button>');
@@ -4499,7 +4535,7 @@
     if(a==="book-entries"||a==="book-collections"){state.bookTab=a==="book-entries"?"entries":"collections";state.pageNo=1;state.query="";await load();return;}
     if(a==="retry-session"){await bootstrap();return;}
     if(a==="theme"){state.theme=state.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=state.theme;localStorage.setItem("rustdesk.console.theme",state.theme);render();return;}
-    if(a==="mobile-open"||a==="mobile-close"){state.mobile=a==="mobile-open";render();return;}
+    if(a==="mobile-open"||a==="mobile-close"){setMobileNavigation(a==="mobile-open");return;}
     if(a==="close-modal"){
       if(state.modal?.saving||needsProfileCompletion()||avatarPromptRequired())return;
       if(dismissAvatarPrompt())return;
@@ -4938,12 +4974,13 @@
         const value=document.getElementById("audit-filter-"+name)?.value?.trim();
         if(value)filters[name]=value;
       }
+      clearAuditExportError();
       if(filters.from_date&&filters.to_date&&filters.from_date>filters.to_date){
-        toast("开始日期不能晚于结束日期",true);return;
+        showAuditExportError("to_date","开始日期不能晚于结束日期");return;
       }
       if(filters.from_id && (!/^[0-9]{1,19}$/.test(filters.from_id) || /^0+$/.test(filters.from_id) ||
           (filters.from_id.length===19 && filters.from_id>"9223372036854775807"))){
-        toast("续页 ID 必须是有效的正整数记录编号",true);return;
+        showAuditExportError("from_id","续页 ID 必须是有效的正整数记录编号");return;
       }
       const current=()=>epoch===accountEpoch&&state.modal===m;
       const controls=Array.from(document.getElementById("modal-overlay")?.querySelectorAll('[data-action="close-modal"],.drawer-body input,.drawer-body select,.drawer-body button')||[],control=>[control,control.disabled]);
@@ -5362,6 +5399,11 @@
     if(event.target.id==="passkey-name"){state.passkeyDraft=event.target.value;return;}
     if(event.target.id==="passkey-rename-name"){state.passkeyRenameDraft=event.target.value;return;}
     const el=event.target;
+    if(state.modal?.kind==="audit-export"){
+      const invalid=document.querySelector('.drawer [aria-describedby="audit-export-error"]');
+      if(el===invalid||(el.id==="audit-filter-from_date"&&invalid?.id==="audit-filter-to_date"))
+        clearAuditExportError();
+    }
     if(deviceGroupManager?.handleInput(el,event.isComposing))return;
     if(el.classList.contains("picker-query")&&schedulePickerSearch(el,event.isComposing))return;
     if(el.id==="settings-search"){state.settingsSearch=el.value;

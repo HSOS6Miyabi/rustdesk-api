@@ -2419,12 +2419,38 @@ test("device CSV export reports application errors even with HTTP 200",async()=>
 test("audit CSV export retains filters, prevents duplicate requests and permits retry",async()=>{
   const app=createConsole(true);await app.settle();await app.open("connections");
   await app.action("audit-export","audit_conn");
-  const from={value:"2026-01-01",disabled:false},to={value:"2026-01-31",disabled:false};
-  const cursor={value:"9007199254740993",disabled:false};
+  const error={id:"audit-export-error",hidden:true,textContent:""};
+  let focused=null,errorField=null;
+  const fields=[];
+  error.closest=selector=>selector===".drawer"?{
+    querySelector:selector=>selector==='[aria-describedby="audit-export-error"]'?
+      fields.find(field=>field.attributes.get("aria-describedby")===error.id):null
+  }:null;
+  function auditField(value){
+    const attributes=new Map();
+    const field={value,disabled:false,attributes,
+      closest:selector=>selector===".field"?{append(node){assert.equal(node,error);errorField=field;}}:null,
+      focus(){focused=field;},
+      setAttribute(name,value){attributes.set(name,value);},
+      removeAttribute(name){attributes.delete(name);}
+    };
+    fields.push(field);
+    return field;
+  }
+  const from=auditField("2026-01-01"),to=auditField("2026-01-31"),cursor=auditField("9007199254740993");
+  function expectInvalid(field,message){
+    assert.equal(error.hidden,false);
+    assert.equal(error.textContent,message);
+    assert.equal(errorField,field);
+    assert.equal(focused,field);
+    assert.equal(field.attributes.get("aria-invalid"),"true");
+    assert.equal(field.attributes.get("aria-describedby"),error.id);
+    assert.ok(!messages().includes(message),"field validation is not duplicated in a toast");
+  }
   const button={disabled:false},close={disabled:false},unavailable={disabled:true};
   const messages=()=>Array.from(app.hooks.toastMessages.get(app.hooks.toastScope())||[],entry=>entry.message);
   const get=app.document.getElementById.bind(app.document);
-  app.document.getElementById=id=>id==="audit-filter-from_date"?from:id==="audit-filter-to_date"?to:id==="audit-filter-from_id"?cursor:id==="modal-overlay"?{querySelectorAll:()=>[from,to,cursor,close,unavailable]}:get(id);
+  app.document.getElementById=id=>id===error.id?error:id==="audit-filter-from_date"?from:id==="audit-filter-to_date"?to:id==="audit-filter-from_id"?cursor:id==="modal-overlay"?{querySelectorAll:()=>[from,to,cursor,close,unavailable]}:get(id);
   app.document.querySelector=selector=>selector==='[data-action="audit-export-submit"]'?button:null;
   let finish,started;
   const waiting=new Promise(resolve=>{started=resolve;});
@@ -2461,17 +2487,20 @@ test("audit CSV export retains filters, prevents duplicate requests and permits 
   to.value="2025-12-31";
   await app.action("audit-export-submit");
   assert.equal(app.calls.filter(c=>c.endpoint==="/audit/export").length,1);
-  assert.ok(messages().includes("开始日期不能晚于结束日期"));
+  expectInvalid(to,"开始日期不能晚于结束日期");
   to.value="2026-02-01";
   for(const invalid of ["0","9223372036854775808","not-a-number"]){
     cursor.value=invalid;await app.action("audit-export-submit");
     assert.equal(app.calls.filter(c=>c.endpoint==="/audit/export").length,1);
-    assert.ok(messages().includes("续页 ID 必须是有效的正整数记录编号"));
+    expectInvalid(cursor,"续页 ID 必须是有效的正整数记录编号");
   }
   cursor.value="9223372036854775807";
   app.behavior.beforeRequest=route=>route==="/audit/export"?{ok:false,status:503,headers:{get:()=>"text/html"},async blob(){throw Error("Non-CSV response must not be downloaded");}}:undefined;
   await app.action("audit-export-submit");
   assert.equal(app.calls.filter(c=>c.endpoint==="/audit/export").length,2);
+  assert.equal(error.hidden,true);
+  assert.equal(error.textContent,"");
+  assert.ok(fields.every(field=>!field.attributes.has("aria-invalid")&&!field.attributes.has("aria-describedby")));
   assert.equal(new URLSearchParams(app.calls.filter(c=>c.endpoint==="/audit/export")[1].query).get("from_id"),"9223372036854775807");
   assert.equal(app.hooks.state.modal,modal);
   assert.equal(button.disabled,false);

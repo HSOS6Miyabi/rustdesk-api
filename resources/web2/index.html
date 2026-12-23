@@ -74,6 +74,10 @@
   <div id="shared-info" class="helper" role="status">正在读取共享设备…</div>
   <div id="shared-login" hidden>
     <p class="helper">登录后可以查看联系人和群组公开给您的设备。</p>
+    <div class="notice login-options-feedback" id="v2-login-options-feedback" hidden>
+      <p id="v2-login-options-status" role="status"></p>
+      <button class="secondary" type="button" id="v2-retry-login-options">重试读取登录方式</button>
+    </div>
     <form id="shared-login-form">
       <div id="v2-password-fields"><label for="v2-user">账户</label><input id="v2-user" name="username" required autocomplete="username">
       <label for="v2-pass">密码</label><input id="v2-pass" name="password" type="password" required autocomplete="current-password">

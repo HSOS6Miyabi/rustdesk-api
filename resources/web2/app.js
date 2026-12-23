@@ -912,6 +912,30 @@
     pending.promise.then(release,release);
     return pending.promise;
   }
+  const loginOptionsFeedback=el("v2-login-options-feedback");
+  const loginOptionsStatus=el("v2-login-options-status");
+  const retryLoginOptions=el("v2-retry-login-options");
+  let loginOptionsRetryEpoch=null;
+  function hideLoginOptionsFeedback(){
+    if(!loginOptionsFeedback)return;
+    const restoreFocus=document.activeElement===retryLoginOptions&&!loginOptionsFeedback.hidden;
+    loginOptionsFeedback.hidden=true;
+    if(restoreFocus)el("v2-console-login")?.focus();
+  }
+  retryLoginOptions?.addEventListener("click",async()=>{
+    const epoch=accountEpoch;
+    if(state.token||loginOptionsFeedback.hidden||loginOptionsRetryEpoch===epoch)return;
+    loginOptionsRetryEpoch=epoch;
+    retryLoginOptions.setAttribute("aria-disabled","true");
+    loginOptionsStatus.textContent="正在重新读取登录方式…";
+    try{await Promise.all([setupLoginOptions(),showCaptcha()]);}
+    finally{
+      if(loginOptionsRetryEpoch===epoch){
+        loginOptionsRetryEpoch=null;
+        retryLoginOptions.removeAttribute("aria-disabled");
+      }
+    }
+  });
   async function setupLoginOptions(){
     const epoch=accountEpoch;
     try {
@@ -923,7 +947,17 @@
       if(options.disable_pwd){
         if(sso.hidden)el("shared-info").textContent="密码登录已关闭，请在控制台使用通行密钥登录。";
       }
-    }catch(err){if(epoch===accountEpoch)message("无法获取登录方式："+err.message);}
+      hideLoginOptionsFeedback();
+    }catch(err){
+      if(epoch!==accountEpoch)return;
+      if(loginOptionsFeedback&&gatewayStatus(err)){
+        loginOptionsFeedback.hidden=false;
+        loginOptionsStatus.textContent="无法读取登录方式：服务暂不可用（HTTP "+err.httpStatus+"）。";
+        return;
+      }
+      hideLoginOptionsFeedback();
+      message("无法获取登录方式："+err.message);
+    }
   }
   let captchaSequence=0;
   async function showCaptcha(){

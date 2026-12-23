@@ -167,3 +167,9 @@ body.webclient-page-fullscreen{overflow:hidden}
  .aside{scrollbar-width:auto;scrollbar-color:auto}
  .aside::-webkit-scrollbar,.aside::-webkit-scrollbar-track,.aside::-webkit-scrollbar-thumb,.aside:hover::-webkit-scrollbar-thumb{all:revert}
 }
+
+.login-options-feedback{margin-block:12px;overflow-wrap:anywhere}
+.login-options-feedback p{margin:0 0 8px}
+.login-options-feedback button{min-height:44px;max-width:100%}
+.login-options-feedback button:focus-visible{outline:2px solid #3268d1;outline-offset:2px}
+.login-options-feedback button[aria-disabled="true"]{cursor:progress}
