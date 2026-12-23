@@ -326,12 +326,13 @@
     scheduleProgressDismiss();
   }
   progressCancel.addEventListener("click",()=>cancelClipboardDownload());
-  progressMinimize.addEventListener("click",()=>{
-    const collapsed=progressPanel.dataset.collapsed!=="true";
+  function setDownloadProgressCollapsed(collapsed){
     progressPanel.dataset.collapsed=String(collapsed);
     progressMinimize.textContent=collapsed?"展开":"收起";
     progressMinimize.setAttribute("aria-expanded",String(!collapsed));
-  });
+    progressMinimize.setAttribute("aria-label",collapsed?"展开下载进度":"收起下载进度");
+  }
+  progressMinimize.addEventListener("click",()=>setDownloadProgressCollapsed(progressPanel.dataset.collapsed!=="true"));
   const clipboardAPI=()=>window.navigator?.clipboard;
   function clipboardSession(){
     const session=sessions.get(activeSessionKey);
@@ -596,9 +597,7 @@
     if(clipboardTransfer?.busy){
       progressDismissed=false;
       progressPanel.hidden=false;
-      progressPanel.dataset.collapsed="false";
-      progressMinimize.textContent="收起";
-      progressMinimize.setAttribute("aria-expanded","true");
+      setDownloadProgressCollapsed(false);
       return;
     }
     const context=clipboardContext();
@@ -615,9 +614,7 @@
     progressDismissed=false;
     clipboardDownloadButton.disabled=true;
     progressCancel.hidden=false;
-    progressPanel.dataset.collapsed="false";
-    progressMinimize.textContent="收起";
-    progressMinimize.setAttribute("aria-expanded","true");
+    setDownloadProgressCollapsed(false);
     updateDownloadProgress({title:"正在获取剪贴板文件列表",file:"正在读取远程剪贴板",
       received:0,total:100,stats:"下载任务已开始，远程桌面仍可正常操作。"});
     try{
